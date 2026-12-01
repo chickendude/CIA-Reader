@@ -45,6 +45,15 @@ describe('sentenceFromTokens', () => {
     expect(sentenceFromTokens(noPunct, 2)).toBe('bat bi');
   });
 
+  it('keeps the sentence around a dotted Hindi word intact', () => {
+    const tokens = ['उसने', ' ', 'वी. सी. आर.', ' ', 'खरीदा', '।'].map((surface, idx) => ({
+      idx, surface, isWord: idx % 2 === 0,
+    }));
+    for (const idx of [0, 2, 4]) {
+      expect(sentenceFromTokens(tokens, idx)).toBe('उसने वी. सी. आर. खरीदा।');
+    }
+  });
+
   it('splits on an ellipsis', () => {
     const ell = [
       { idx: 0, surface: 'Tira' },

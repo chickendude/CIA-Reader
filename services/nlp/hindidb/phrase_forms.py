@@ -2,7 +2,7 @@
 
 from .headwords import alternative_headwords
 from .morphology import excluded_forms, forms
-from .text import normalize, tokenize
+from .text import normalize, tokenize_form
 
 NEGATION = ('न', 'नहीं')
 
@@ -22,7 +22,7 @@ def verb_forms(entry):
     candidates = forms(entry)
     supported = set()
     for word in candidates:
-        if len(tokenize(word)) != 1 or any(t.kind != 'word' for t in tokenize(word)):
+        if len(tokenize_form(word)) != 1 or any(t.kind != 'word' for t in tokenize_form(word)):
             continue
         evidence = entry.get('form_evidence', {}).get(word, [])
         # A root-link alone may point to a related/derived word, not an inflected
@@ -85,7 +85,7 @@ def build(lexicon, phrase, verb, negative_variants=False):
     words = phrase.split()
     if len(words) < 2 or not verb or len(verb.split()) != 1 or words.count(verb) != 1:
         raise ValueError('The phrase must contain the selected verb exactly once as a whole word')
-    if any(t.kind != 'word' for t in tokenize(phrase)):
+    if any(t.kind != 'word' for t in tokenize_form(phrase)):
         raise ValueError('Enter the phrase without punctuation')
     entry = next((lexicon.entries[key] for pos in ('VERB', 'AUX')
                   if (key := lexical_id(verb, pos)) in lexicon.entries), None)

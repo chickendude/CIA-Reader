@@ -172,6 +172,42 @@ def test_hidden_headword_matches_its_inflections_and_is_omitted_from_display():
     assert row["forms"] == {"कब्जा": 1, "कब्जे": 1, "कब्जों": 1}
 
 
+def test_dotted_hindi_letter_names_are_one_reader_word():
+    lemma = "वी. सी. आर."
+    spellings = ["वी.सी.आर.", "वीसीआर", "वी सी आर"]
+    provider = Provider([entry(lemma, "NOUN", alternative_headwords=spellings)])
+    text = " उसने वी. सी. आर. खरीदा. वह वी.सी.आर. था।"
+    result = HindiDBPipeline(provider).process(text)
+    assert "".join(token.surface for token in result.tokens) == text
+    matches = [token for token in result.tokens if token.candidates]
+    assert [(t.surface, t.sentence_idx) for t in matches] == [(lemma, 0), ("वी.सी.आर.", 1)]
+    for token, occurrence in zip(matches, result.hindi_analysis["occurrences"], strict=True):
+        assert token.is_word and not token.is_oov
+        assert token.candidates[0].lemma == lemma
+        assert occurrence["end_idx"] == occurrence["start_idx"] + 1
+        assert text[occurrence["source_start"]:occurrence["source_end"]] == token.surface
+    assert next(t for t in result.tokens if t.surface == "खरीदा").sentence_idx == 0
+    assert next(t for t in result.tokens if t.surface == "था").sentence_idx == 1
+
+
+def test_only_saved_dotted_spellings_join_in_a_passage(tmp_path):
+    short = "वी. सी."
+    long = "वी. सी. आर."
+    provider = Provider([entry(short, "NOUN"), entry("वीसीआर", "NOUN", forms=[long])])
+    text = "वी.  सी. आर. वी. सी. ए. बी. वी.सी.आर."
+
+    def words(lexicon):
+        return [t["surface"] for t in analyze(text, lexicon)["tokens"] if t["kind"] == "word"]
+
+    assert words(provider.lexicon) == ["वी.  सी. आर.", short, "ए", "बी", "वी", "सी", "आर"]
+    override = tmp_path / "remove-form.json"
+    override.write_text(json.dumps({"entries": [entry("वीसीआर", "NOUN")]}))
+    assert words(provider.lexicon.extended(override)) == [
+        "वी.  सी.", "आर", short, "ए", "बी", "वी", "सी", "आर",
+    ]
+    assert words(Provider([]).lexicon) == ["वी", "सी", "आर", "वी", "सी", "ए", "बी", "वी", "सी", "आर"]
+
+
 def test_original_joiners_and_unicode_offsets_are_preserved():
     provider = Provider([entry("किताब", "NOUN")])
     text = "🙂 कि\u200dताब\nकिताब"

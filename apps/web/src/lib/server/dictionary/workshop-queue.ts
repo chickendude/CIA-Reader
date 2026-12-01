@@ -79,9 +79,9 @@ export async function workshopQueue(
          'after', coalesce(string_agg(surface,'' ORDER BY idx) FILTER (WHERE idx >= b.end_token),'')
        ) FROM text_tokens WHERE chapter_id=b.chapter_id
          AND idx > coalesce((SELECT idx FROM text_tokens WHERE chapter_id=b.chapter_id
-           AND idx < b.token AND surface ~ ${boundary} ORDER BY idx DESC LIMIT 1), -1)
+           AND idx < b.token AND NOT is_word AND surface ~ ${boundary} ORDER BY idx DESC LIMIT 1), -1)
          AND idx <= coalesce((SELECT idx FROM text_tokens WHERE chapter_id=b.chapter_id
-           AND idx >= b.end_token AND surface ~ ${boundary} ORDER BY idx LIMIT 1), 2147483647))
+           AND idx >= b.end_token AND NOT is_word AND surface ~ ${boundary} ORDER BY idx LIMIT 1), 2147483647))
     ) ORDER BY b.count DESC,b.book) samples
     FROM page p JOIN per_book b ON b.word=p.word AND b.kind=p.kind AND b.occurrence=p.occurrence AND b.id IS NOT DISTINCT FROM p.id
     GROUP BY p.word,p.id,p.kind,p.count,p.total,p.occurrence ORDER BY p.count DESC,p.word,p.id,p.kind,p.occurrence`);

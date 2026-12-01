@@ -6,7 +6,7 @@ These limited paradigms are developmental, not a complete Hindi grammar.
 
 import unicodedata
 
-from .text import normalize, tokenize
+from .text import normalize, tokenize_form
 from .headwords import alternative_headwords
 from .spelling import AA_NOUN_PLURAL, AA_NOUN_E_GLIDE, aa_plural_spellings, aa_e_spellings
 
@@ -221,7 +221,7 @@ def inflectable_alternatives(entry):
         return
     for word in alternative_headwords(entry):
         # Entries may also list a romanization or a spelling with a different ending.
-        tokens = tokenize(word)
+        tokens = tokenize_form(word)
         if tokens and tokens[-1].kind == 'word' and pattern_fits_ending(word, pattern):
             yield word
 

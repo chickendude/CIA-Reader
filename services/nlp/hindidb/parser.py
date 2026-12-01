@@ -8,12 +8,12 @@ from .examples import add_example_spans
 from .constructions import is_construction
 from .text import NORMALIZATION_VERSION, context, tokenize
 
-PARSER_VERSION = "0.4.3"
+PARSER_VERSION = "0.4.5"
 
 
 def analyze(text: str, lexicon: Lexicon | None = None) -> dict:
     lexicon = lexicon or Lexicon()
-    tokens = tokenize(text)
+    tokens = tokenize(text, dotted_forms=lexicon.dotted_forms)
     occurrences = []
     constructions = []
     covered = set()

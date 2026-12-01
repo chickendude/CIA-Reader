@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from .morphology import forms
 from .spelling import omitted_nukta_match
-from .text import normalize, tokenize
+from .text import normalize, tokenize_form
 
 
 def entry_hash(entry):
@@ -22,7 +22,7 @@ def uncovered_form(entry, dependencies, core, lexicon):
     """Retiring a phrase must not hide a spelling only supported by that phrase."""
     base_ids = {e['id'] for e in dependencies}
     for form in forms(entry):
-        tokens = tokenize(form)
+        tokens = tokenize_form(form)
         covered = any(base['id'] in base_ids and end + 1 < len(tokens) and
                       any(verb['id'] == core['id'] and last == len(tokens) - 1
                           for last, verb, _ in lexicon.matches(form, tokens, end + 1))

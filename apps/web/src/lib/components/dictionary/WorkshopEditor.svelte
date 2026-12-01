@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatHeadwords } from '$lib/dictionary/headwords';
+  import { formatHeadwords, visibleAlternatives } from '$lib/dictionary/headwords';
   import MeaningInput from '$lib/components/input/MeaningInput.svelte';
   import { numberedMeanings } from '$lib/dictionary/meanings';
   import { untrack } from 'svelte';
@@ -216,6 +216,9 @@
     group = a;
   }
   const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(word.draft));
+  const heading = $derived(draft.lemma
+    ? formatHeadwords(draft.lemma, visibleAlternatives(draft.lemma, draft))
+    : 'Edit a word');
   const questionWord = $derived(context?.match ?? draft.lemma.trim());
   const sentence = $derived(context ? (context.before + context.match + context.after).trim() : '');
   const question = $derived(
@@ -227,7 +230,7 @@
 <svelte:window onkeydown={keyboard} />
 <fieldset class="editor" disabled={working}>
   <div class="heading">
-    <h2 lang={language} dir="auto">{draft.lemma || 'Edit a word'}</h2>
+    <h2 lang={language} dir="auto">{heading}</h2>
     {#if questionWord}<a
         href={'https://chatgpt.com/?q=' + encodeURIComponent(question)}
         target="_blank"
@@ -440,6 +443,7 @@
     justify-content: space-between;
   }
   .heading h2 {
+    overflow-wrap: anywhere;
     margin: 0.5rem 0;
   }
   .heading a {

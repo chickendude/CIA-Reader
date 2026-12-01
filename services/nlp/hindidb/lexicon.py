@@ -1,14 +1,16 @@
+from functools import cached_property
 from itertools import groupby
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from parhiba_dictionary.matching import matching_prefixes
 
 from .morphology import excluded_forms
 from .phrase_forms import phrase_verb_inflections, reading_forms, verb_frames
-from .text import normalize, tokenize
+from .text import normalize, tokenize_form
 from .spelling import nukta_key, omitted_nukta_match, OMITTED_NUKTA
 from .entry_groups import apply_groups
 from .headwords import alternative_headwords
@@ -54,7 +56,7 @@ class Lexicon:
         self.verb_inflections = phrase_verb_inflections(self.entries.values())
         for entry in self.entries.values():
             for form, rules in reading_forms(entry, self.verb_inflections).items():
-                words = tokenize(form)
+                words = tokenize_form(form)
                 if not words or any(t.kind not in {"word", "foreign"} and t.surface not in {"-", "–"} for t in words):
                     raise ValueError(f"Unsupported lexical form: {form}")
                 node = self.trie
@@ -132,7 +134,7 @@ class Lexicon:
 
         # Combine equivalent normalized token paths exactly as __init__ does.
         def paths(entry, inflections):
-            return {tuple(t.normalized for t in tokenize(form)): rules
+            return {tuple(t.normalized for t in tokenize_form(form)): rules
                     for form, rules in reading_forms(entry, inflections).items()} if entry else {}
 
         keys = override.entries.keys() | deleted
@@ -154,6 +156,16 @@ class Lexicon:
         result._document_hash.update(json.dumps(override.documents[0], ensure_ascii=False, sort_keys=True).encode())
         result._finish_fingerprint()
         return result
+
+    @cached_property
+    def dotted_forms(self):
+        # Only a complete dictionary reading can join the printed letters into one word.
+        # Longer spellings take priority when an entry is a prefix of another.
+        words = sorted((word for word, node in self.trie.items() if word.endswith(".") and None in node),
+                       key=len, reverse=True)
+        if not words:
+            return None
+        return re.compile("|".join(re.escape(word).replace(r"\ ", r"[ \t\u00a0]+") for word in words))
 
     def matches(self, text, tokens, start):
         def spellings():

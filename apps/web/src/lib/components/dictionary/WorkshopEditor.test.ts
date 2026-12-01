@@ -32,7 +32,7 @@ it('leaves Enter available for another meaning and saves both meanings with Ctrl
 });
 
 it('keeps a hidden headword editable and saves the spelling without its marker', async () => {
-  const draft = { ...emptyDraft('अलग-अलग', 'ADJ'), alternatives: ['अलग अलग'], hiddenAlternatives: ['अलग अलग'] };
+  const draft = { ...emptyDraft('अलग-अलग', 'ADJ'), alternatives: ['अलग अलग', 'अलगअलग'], hiddenAlternatives: ['अलग अलग'] };
   vi.mocked(workshop).mockImplementation(async (action) =>
     action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
@@ -40,7 +40,8 @@ it('keeps a hidden headword editable and saves the spelling without its marker',
     draft, working: false, observed: '', review: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const input = screen.getByRole('textbox', { name: 'Alternative headwords' }) as HTMLInputElement;
-  expect(input.value).toBe('.अलग अलग');
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('अलग-अलग / अलगअलग');
+  expect(input.value).toBe('.अलग अलग, अलगअलग');
   await fireEvent.input(input, { target: { value: 'अलग अलग, .alag ' } });
   expect(input.value).toBe('अलग अलग, .alag ');
   await fireEvent.input(input, { target: { value: 'अलग अलग, .alag alag' } });
