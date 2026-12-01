@@ -2,10 +2,11 @@
  * The dictionary page and correction editor use the same search. Readers can enter a word in its
  * own script or type a romanized spelling.
  */
-import { and, asc, count, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, getTableColumns, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import { definitionWordPrefix } from './definition-search.js';
+import { alternativeHeadwordColumns, visibleAlternatives, type StoredHeadwords } from './alternative-headwords.js';
 import type { Lemma } from '../db/schema.js';
 import {
   latinToNative,
@@ -37,7 +38,7 @@ export type BrowseQuery = {
 };
 
 export type BrowseResult = {
-  lemmas: Lemma[];
+  lemmas: (Lemma & StoredHeadwords)[];
   totalCount: number;
   limit: number;
   offset: number;
@@ -157,14 +158,15 @@ async function runSearchTier(
   searchClause: SearchClause,
   limit: number,
   offset: number,
-): Promise<{ rows: Lemma[]; totalCount: number }> {
+) {
   const conditions = baseConditions(language, query);
   if (searchClause) conditions.push(searchClause);
   const where = conditions.length === 1 ? conditions[0] : and(...conditions);
 
   const rows = await db
-    .select()
+    .select({ ...getTableColumns(schema.lemmas), ...alternativeHeadwordColumns })
     .from(schema.lemmas)
+    .leftJoin(schema.dictionaryEntries, eq(schema.dictionaryEntries.lemmaId, schema.lemmas.id))
     .where(where)
     .orderBy(
       ...(query.matchEntryText && query.q?.trim()
@@ -185,7 +187,7 @@ async function runSearchTier(
     .from(schema.lemmas)
     .where(where);
 
-  return { rows: rows as Lemma[], totalCount: Number(n) };
+  return { rows, totalCount: Number(n) };
 }
 
 /**
@@ -304,11 +306,12 @@ export async function listDictionaryLemmas(
  * that only matter to internal tooling (`source_id`) and rename
  * `source` to `provenanceSource` to match the reader pop-up badge vocab.
  */
-export function publicLemma(row: Lemma) {
+export function publicLemma(row: Lemma & StoredHeadwords) {
   return {
     id: row.id,
     language: row.language,
     headword: row.headword,
+    alternativeHeadwords: visibleAlternatives(row.headword, row),
     pos: row.pos,
     script: row.script,
     glossDefault: row.glossDefault,

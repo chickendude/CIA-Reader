@@ -1,7 +1,7 @@
 import type { LanguageCode } from '@ciareader/shared-types';
 import { assumedKnownWords } from './book-comparison.js';
 import { studyFrequencies } from './study-frequencies.js';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import type { StudyBand, StudyEntry } from '$lib/library/study-deck.js';
 
@@ -9,7 +9,9 @@ type DeckRow = StudyEntry & { matches: number; id: string | null; word: string |
 
 export type KnownBook = { id: string; coverage: number };
 
-export async function officialDeckRows(book: { id: string; language: LanguageCode }, userId?: string, knownBook?: KnownBook) {
+export async function officialDeckRows(
+  book: { id: string; language: LanguageCode }, userId?: string, knownBook?: KnownBook, appearances?: SQL,
+) {
   const books = sql`SELECT id FROM texts WHERE id = ${book.id} AND visibility = 'official' AND language = ${book.language}`;
   const deckRows = db.execute<DeckRow>(sql`
     WITH matches AS (${studyFrequencies(books, book.language, userId)}), frequencies AS (
@@ -25,7 +27,8 @@ export async function officialDeckRows(book: { id: string; language: LanguageCod
     FROM frequencies f LEFT JOIN lemmas l ON l.id = f.lemma_id
     LEFT JOIN user_known_lemmas k ON k.lemma_id = l.id AND k.user_id = ${userId ?? null}::uuid
     LEFT JOIN hindi_entries h ON h.lemma_id = l.id
-    ORDER BY f.frequency DESC, l.headword, l.pos, l.id
+    ${appearances ? sql`LEFT JOIN (${appearances}) appearance ON appearance.lemma_id=f.lemma_id` : sql``}
+    ORDER BY f.frequency DESC, ${appearances ? sql`appearance.position,` : sql``} l.headword, l.pos, l.id
   `);
   if (!knownBook) return deckRows;
   const [rows, known] = await Promise.all([deckRows, assumedKnownWords(book, knownBook.id, knownBook.coverage, userId)]);

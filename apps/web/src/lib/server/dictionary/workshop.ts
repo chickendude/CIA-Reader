@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
+import { visibleAlternatives, type StoredHeadwords } from './alternative-headwords.js';
 import { definitionWordPrefix } from './definition-search.js';
 import { archiveKey, workshopAdapter } from './workshop-adapters';
 import { replacePatternForms } from './pattern-forms.js';
@@ -151,16 +152,18 @@ export async function searchWorkshop(
   offset = 0,
 ) {
   const term = query.replace(/[\\%_]/g, '\\$&') + '%';
-  return [
-    ...(await db.execute<Match>(sql`SELECT l.id,l.headword lemma,l.pos,coalesce(l.gloss_default,'') meaning
+  const rows = await db.execute<Match & StoredHeadwords>(sql`SELECT l.id,l.headword lemma,l.pos,coalesce(l.gloss_default,'') meaning,
+      h.entry->'alternative_headwords' AS alternatives, h.entry->'hidden_alternative_headwords' AS "hiddenAlternatives"
     FROM lemmas l LEFT JOIN dictionary_entries h ON h.lemma_id=l.id WHERE l.language=${language}
       AND (NOT ${dictionaryProfile(language).requiresStoredEntry}::boolean OR h.lemma_id IS NOT NULL) AND
     (l.headword ILIKE ${term} OR l.gloss_default ~* ${definitionWordPrefix(query)} OR ${workshopAdapter(language).searchSpelling?.(term) ?? sql`FALSE`}
       OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(h.entry->'alternative_headwords') alt WHERE alt ILIKE ${term})
       OR EXISTS(SELECT 1 FROM dictionary_pattern_forms f WHERE f.lemma_id=l.id AND f.surface=${query})
       OR EXISTS(SELECT 1 FROM lemma_forms f WHERE f.lemma_id=l.id AND f.surface=${query} AND f.quarantined_at IS NULL))
-    ORDER BY (l.headword=${query}) DESC,l.headword,l.pos,l.id LIMIT ${limit} OFFSET ${offset}`)),
-  ];
+    ORDER BY (l.headword=${query}) DESC,l.headword,l.pos,l.id LIMIT ${limit} OFFSET ${offset}`);
+  return rows.map(({ alternatives, hiddenAlternatives, ...match }) => ({
+    ...match, alternativeHeadwords: visibleAlternatives(match.lemma, { alternatives, hiddenAlternatives }),
+  }));
 }
 function lexicalEntry(language: LanguageCode, d: Draft, raw: Source) {
   if (

@@ -27,6 +27,7 @@ const whereClause = vi.fn<(condition: SQL) => void>();
 function makeSelectChain() {
   const chain: Record<string, unknown> = {};
   chain.from = vi.fn(() => chain);
+  chain.leftJoin = vi.fn(() => chain);
   chain.where = (condition: SQL) => {
     whereClause(condition);
     return chain;

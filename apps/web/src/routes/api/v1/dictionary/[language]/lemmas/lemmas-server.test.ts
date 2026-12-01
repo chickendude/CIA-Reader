@@ -50,10 +50,12 @@ describe('GET /api/v1/dictionary/:language/lemmas', () => {
         {
           id: 'lemma-1',
           language: 'hi',
-          headword: 'बोलना',
-          pos: 'verb',
+          headword: 'पटाका',
+          alternatives: ['पटाख़ा', 'पटाखा'],
+          hiddenAlternatives: ['पटाखा'],
+          pos: 'noun',
           script: 'Deva',
-          glossDefault: 'to speak',
+          glossDefault: 'firecracker',
           frequencyRank: 42,
           source: 'official_dictionary',
           sourceAttribution: 'Hindi WordNet',
@@ -69,13 +71,14 @@ describe('GET /api/v1/dictionary/:language/lemmas', () => {
       usedNuktaFallback: false,
     });
     const res = (await callGet(
-      'http://x/api/v1/dictionary/hi/lemmas?q=%E0%A4%AC%E0%A5%8B%E0%A4%B2',
+      'http://x/api/v1/dictionary/hi/lemmas?q=पटाखा',
     )) as Response;
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.language).toBe('hi');
     expect(json.lemmas[0]).toMatchObject({
-      headword: 'बोलना',
+      headword: 'पटाका',
+      alternativeHeadwords: ['पटाख़ा'],
       provenanceSource: 'official_dictionary',
     });
     expect(json.lemmas[0].sourceId).toBeUndefined();
@@ -85,6 +88,9 @@ describe('GET /api/v1/dictionary/:language/lemmas', () => {
         "language": "string",
         "lemmas": [
           {
+            "alternativeHeadwords": [
+              "string",
+            ],
             "curatorLocked": "boolean",
             "frequencyRank": "number",
             "glossDefault": "string",

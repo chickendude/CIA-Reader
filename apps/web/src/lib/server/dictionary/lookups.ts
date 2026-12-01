@@ -7,6 +7,7 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import { stripNukta } from '@ciareader/shared-types';
 
 import { db, schema } from '../db/index.js';
+import { alternativeHeadwordColumns, visibleAlternatives, type StoredHeadwords } from './alternative-headwords.js';
 import type { Lemma, Translation, User } from '../db/schema.js';
 import type { TranslationVoteValue } from './votes.js';
 
@@ -67,16 +68,12 @@ export type PublicLemma = {
   frequencyRank: number | null;
 };
 
-function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' | 'script' | 'glossDefault' | 'frequencyRank'> & {
-  alternatives: string[] | null;
-  hiddenAlternatives: string[] | null;
-}): PublicLemma {
-  const hidden = new Set(row.hiddenAlternatives);
+function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' | 'script' | 'glossDefault' | 'frequencyRank'> & StoredHeadwords): PublicLemma {
   return {
     id: row.id,
     language: row.language,
     headword: row.headword,
-    alternativeHeadwords: (row.alternatives ?? []).filter((word) => word !== row.headword && !hidden.has(word)),
+    alternativeHeadwords: visibleAlternatives(row.headword, row),
     pos: row.pos,
     script: row.script,
     glossDefault: row.glossDefault,
@@ -300,8 +297,7 @@ export async function getLemmaTranslations(
       script: schema.lemmas.script,
       glossDefault: schema.lemmas.glossDefault,
       frequencyRank: schema.lemmas.frequencyRank,
-      alternatives: sql<string[] | null>`${schema.dictionaryEntries.entry}->'alternative_headwords'`,
-      hiddenAlternatives: sql<string[] | null>`${schema.dictionaryEntries.entry}->'hidden_alternative_headwords'`,
+      ...alternativeHeadwordColumns,
     })
     .from(schema.lemmas)
     .leftJoin(schema.dictionaryEntries, eq(schema.dictionaryEntries.lemmaId, schema.lemmas.id))

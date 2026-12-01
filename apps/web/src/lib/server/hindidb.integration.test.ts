@@ -530,6 +530,55 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
       await client.end();
     }
   });
+  it('breaks Anki frequency ties by the first counted occurrence in reading order', async () => {
+    if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
+      throw new Error('Use a local test database');
+    }
+    const client = postgres(url, { max: 1 });
+    const rollback = new Error('rollback deck order fixture');
+    try {
+      await expect(drizzle(client, { schema }).transaction(async tx => {
+        state.db = tx as unknown as DB;
+        const { getAnkiCards } = await import('./anki.js');
+        const { getOfficialBookCards } = await import('./texts/official.js');
+        const [user] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid' }).returning();
+        const [book, preface] = await tx.insert(schema.texts).values(['Book', 'Preface'].map(title => ({
+          title, ownerId: user!.id, language: 'eu' as const, sourceType: 'paste' as const, visibility: 'official' as const,
+        }))).returning();
+        const [last, first, intro] = await tx.insert(schema.textChapters).values([
+          { textId: book!.id, idx: 1, body: 'argi' }, { textId: book!.id, idx: 0, body: 'argi zubi etxe ur ur' },
+          { textId: preface!.id, idx: 0, body: 'mendi' },
+        ]).returning();
+        const words = await tx.insert(schema.lemmas).values(['argi', 'zubi', 'etxe', 'ur', 'mendi'].map(headword => ({
+          headword, language: 'eu' as const, script: 'Latn', pos: 'NOUN', source: 'curator' as const,
+        }))).returning();
+        const tokens = await tx.insert(schema.textTokens).values([
+          ...[0, 1, 2, 3, 3].map((word, idx) => ({ chapterId: first!.id, idx, lemmaId: words[word]!.id, surface: words[word]!.headword })),
+          { chapterId: last!.id, idx: 0, lemmaId: words[0]!.id, surface: 'argi' },
+          { chapterId: intro!.id, idx: 0, lemmaId: words[4]!.id, surface: 'mendi' },
+        ]).returning();
+        await tx.insert(schema.readerIgnoredTokens).values({ userId: user!.id, tokenId: tokens[0]!.id });
+        const [collection] = await tx.insert(schema.collections).values({ ownerId: user!.id, title: 'Book', language: 'eu' }).returning();
+        await tx.insert(schema.collectionItems).values([
+          { collectionId: collection!.id, textId: book!.id, position: 1 },
+          { collectionId: collection!.id, textId: preface!.id, position: 0 },
+        ]);
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        const personal = await getAnkiCards(user!.id, { textId: book!.id });
+        expect(personal.cards.map(card => card.word)).toEqual(['ur', 'mendi', 'zubi', 'etxe', 'argi']);
+        const catalog = await getOfficialBookCards(book!.id, user!.id, 'all');
+        expect(catalog.map(card => card.word)).toEqual(['ur', 'zubi', 'etxe', 'argi']);
+        const target = await getOfficialBookCards(book!.id, user!.id, 'target', {
+          target: 60, ignoreProper: false, ignoreLoans: false,
+        });
+        expect(target.map(card => card.word)).toEqual(['ur', 'zubi']);
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('compares ambiguous Hindi words and compound spans against a book with ordinary token counts', async () => {
     if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
       throw new Error('Use a local test database');

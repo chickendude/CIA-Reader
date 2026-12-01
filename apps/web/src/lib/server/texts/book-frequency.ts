@@ -30,7 +30,8 @@ export async function resolveBookChapterScope(textId: string, userId?: string): 
   const ownChapters = await db
     .select({ id: schema.textChapters.id })
     .from(schema.textChapters)
-    .where(eq(schema.textChapters.textId, textId));
+    .where(eq(schema.textChapters.textId, textId))
+    .orderBy(schema.textChapters.idx);
   const textChapterIds = ownChapters.map((c) => c.id);
 
   const [item] = await db
@@ -60,7 +61,9 @@ export async function resolveBookChapterScope(textId: string, userId?: string): 
       ? await db
           .select({ id: schema.textChapters.id })
           .from(schema.textChapters)
-          .where(inArray(schema.textChapters.textId, bookTextIds))
+          .innerJoin(schema.collectionItems, eq(schema.collectionItems.textId, schema.textChapters.textId))
+          .where(and(eq(schema.collectionItems.collectionId, item.collectionId), inArray(schema.textChapters.textId, bookTextIds)))
+          .orderBy(schema.collectionItems.position, schema.textChapters.textId, schema.textChapters.idx)
       : [];
 
   return { bookChapterIds: bookChapters.map((c) => c.id), textChapterIds };

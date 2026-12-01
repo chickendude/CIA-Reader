@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatHeadwords } from '$lib/dictionary/headwords';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy, untrack } from 'svelte';
@@ -65,7 +66,7 @@
       {#each data.lemmas as row (row.id)}
         <a href={resultUrl(row.id, data.offset)} class:chosen={entry?.id === row.id}
           aria-current={entry?.id === row.id ? 'true' : undefined} data-sveltekit-noscroll>
-          <strong lang={language} dir="auto">{row.headword}</strong> <small>{row.pos.toLowerCase()}</small>
+          <strong lang={language} dir="auto">{formatHeadwords(row.headword, row.alternativeHeadwords)}</strong> <small>{row.pos.toLowerCase()}</small>
           {#if row.glossDefault}<span>{numberedMeanings(row.glossDefault)}</span>{/if}
         </a>
       {:else}
@@ -78,11 +79,8 @@
   </aside>
   {#if entry}
     <article aria-labelledby="dictionary-headword">
-      <h2 id="dictionary-headword" lang={language} dir="auto">{entry.headword}</h2>
+      <h2 id="dictionary-headword" lang={language} dir="auto">{formatHeadwords(entry.headword, entry.alternativeHeadwords)}</h2>
       <p class="part-of-speech">{partsOfSpeech[entry.pos] ?? entry.pos.toLowerCase()}{#if data.canEdit && language === 'hi' && entry.paradigm && entry.paradigm !== 'invariant'}, {patternLabel(entry.paradigm)}{/if}</p>
-      {#if entry.alternativeHeadwords.length}
-        <p lang={language} dir="auto">{entry.alternativeHeadwords.join(', ')}</p>
-      {/if}
       {#if entry.meanings.length}
         <ol aria-label="Meanings">
           {#each entry.meanings as meaning}

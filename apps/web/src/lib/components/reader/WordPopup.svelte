@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatHeadwords } from '$lib/dictionary/headwords';
   import { getContext, untrack } from 'svelte';
   import Button from '$lib/components/input/Button.svelte';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
@@ -540,7 +541,7 @@
   // dictionary live (results listed below; click one to load it into the
   // Translations section) and, after a longer pause, re-runs the admin
   // reference lookup — a recovery path when the NLP parsed the wrong lemma.
-  type InternalHit = { id: string; headword: string; pos: string; glossDefault: string | null };
+  type InternalHit = { id: string; headword: string; alternativeHeadwords?: string[]; pos: string; glossDefault: string | null };
   let headwordInput = $state('');
   let headwordEdited = $state(false);
   let internalResults = $state<InternalHit[]>([]);
@@ -1615,11 +1616,11 @@
                 }}
               />
             </span>
+            {#if payload && headwordInput === payload.lemma.headword && payload.lemma.alternativeHeadwords?.length}
+              <span class="sp-alternative-headwords" lang={language} dir="auto">/ {payload.lemma.alternativeHeadwords.join(' / ')}</span>
+            {/if}
             {#if payload?.lemma.romanization && headwordInput === payload.lemma.headword}
               <span class="sp-roman">{payload.lemma.romanization}</span>
-            {/if}
-            {#if payload && headwordInput === payload.lemma.headword && payload.lemma.alternativeHeadwords?.length}
-              <span class="sp-alternative-headwords" lang={language} dir="auto">{payload.lemma.alternativeHeadwords.join(', ')}</span>
             {/if}
           </span>
           {#if payload}
@@ -1637,7 +1638,7 @@
                     aria-selected="false"
                     onclick={() => void selectInternalLemma(r)}
                   >
-                    <span class="sp-word-result-hw">{r.headword}</span>
+                    <span class="sp-word-result-hw">{formatHeadwords(r.headword, r.alternativeHeadwords)}</span>
                     {#if r.pos}<span class="sp-word-result-pos">{r.pos.toLowerCase()}</span>{/if}
                     {#if r.glossDefault}<span class="sp-word-result-gloss">{numberedMeanings(r.glossDefault)}</span
                       >{/if}

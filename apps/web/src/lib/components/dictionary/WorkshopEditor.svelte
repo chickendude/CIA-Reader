@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatHeadwords } from '$lib/dictionary/headwords';
   import MeaningInput from '$lib/components/input/MeaningInput.svelte';
   import { numberedMeanings } from '$lib/dictionary/meanings';
   import { untrack } from 'svelte';
@@ -296,7 +297,7 @@
       >
       {#each matches.filter((m) => m.id !== draft.id) as m}<button
           class="result"
-          onclick={() => choose(m)}>{m.lemma} <small>{m.pos}</small> {numberedMeanings(m.meaning)}</button
+          onclick={() => choose(m)}>{formatHeadwords(m.lemma, m.alternativeHeadwords)} <small>{m.pos}</small> {numberedMeanings(m.meaning)}</button
         >{/each}
     </div>
   {/if}

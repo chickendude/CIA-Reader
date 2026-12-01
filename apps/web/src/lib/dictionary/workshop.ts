@@ -83,7 +83,7 @@ export function emptyDraft(lemma = '', pos = 'NOUN'): Draft {
     excerpts: [],
   };
 }
-export type Match = { id: string; lemma: string; pos: string; meaning: string };
+export type Match = { id: string; lemma: string; alternativeHeadwords?: string[]; pos: string; meaning: string };
 export type WorkshopWord = {
   draft: Draft;
   external: string;

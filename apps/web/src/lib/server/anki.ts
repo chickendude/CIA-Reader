@@ -9,6 +9,7 @@ import JSZip from 'jszip';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { db, schema } from './db/index.js';
+import { deckAppearances } from './texts/deck-appearances.js';
 import { readerFrequencies } from './texts/reader-frequencies';
 import { resolveBookChapterScope } from './texts/book-frequency.js';
 import { sentenceFromTokens } from './texts/sentences.js';
@@ -159,14 +160,16 @@ export async function getAnkiCards(
   const chapterIds = opts.textId ? (await resolveBookChapterScope(opts.textId, userId)).bookChapterIds : [];
   if (opts.textId && !chapterIds.length) return { language, cards: [] };
   const frequency = sql<number>`sum(${chapterWordFrequencies.occurrences})::int`;
+  const chapters = sql`SELECT * FROM unnest(${sql.param(chapterIds)}::uuid[]) WITH ORDINALITY AS c(id, book_order)`;
   const rows = opts.textId
     ? await db.select({ ...fields, frequency })
         .from(sql`${readerFrequencies('chapter', userId)} AS chapter_word_frequencies`)
         .innerJoin(lemmas, eq(lemmas.id, chapterWordFrequencies.lemmaId))
         .leftJoin(userKnownLemmas, savedByUser)
+        .leftJoin(sql`(${deckAppearances(chapters, userId, 'reader')}) appearance`, sql`appearance.lemma_id = ${lemmas.id}`)
         .where(and(selection, inArray(chapterWordFrequencies.chapterId, chapterIds)))
-        .groupBy(lemmas.id, userKnownLemmas.minedSentence)
-        .orderBy(desc(frequency), asc(lemmas.headword), asc(lemmas.id))
+        .groupBy(lemmas.id, userKnownLemmas.minedSentence, sql`appearance.position`)
+        .orderBy(desc(frequency), sql`appearance.position`, asc(lemmas.headword), asc(lemmas.id))
     : await db.select({ ...fields, frequency: sql<number>`0` })
         .from(lemmas)
         .innerJoin(userKnownLemmas, savedByUser)

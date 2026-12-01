@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatHeadwords } from '$lib/dictionary/headwords';
   import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
   import Modal from '$lib/components/overlay/Modal.svelte';
   import ScriptAwareInput from '$lib/components/input/ScriptAwareInput.svelte';
@@ -15,6 +16,7 @@
   type DictionaryHit = {
     id: string;
     headword: string;
+    alternativeHeadwords?: string[];
     pos: string;
     glossDefault: string | null;
   };
@@ -227,7 +229,7 @@
           {#each searchHits as hit (hit.id)}
             <li class="cm-row">
               <div class="cm-row-meta">
-                <span class="cm-h">{hit.headword}</span>
+                <span class="cm-h">{formatHeadwords(hit.headword, hit.alternativeHeadwords)}</span>
                 <span class="cm-pos">{hit.pos}</span>
                 {#if hit.glossDefault}
                   <span class="cm-gloss">{hit.glossDefault}</span>

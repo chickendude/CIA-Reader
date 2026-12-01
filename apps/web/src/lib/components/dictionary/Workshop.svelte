@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatHeadwords } from '$lib/dictionary/headwords';
   import { readerChapterHref } from '$lib/components/reader/url-anchor.js';
   import { numberedMeanings } from '$lib/dictionary/meanings';
   import Pagination from '$lib/components/input/Pagination.svelte';
@@ -411,7 +412,7 @@
               class:chosen={isSelected(row)}
               disabled={working || pending}
               onclick={() => { updateListUrl(row.id); void openResult(row); }}
-              ><strong lang={language} dir="auto">{row.lemma}</strong> <small>{row.pos}</small><span
+              ><strong lang={language} dir="auto">{formatHeadwords(row.lemma, row.alternativeHeadwords)}</strong> <small>{row.pos}</small><span
                 >{numberedMeanings(row.meaning)}</span
               ></button
             >{/each}
