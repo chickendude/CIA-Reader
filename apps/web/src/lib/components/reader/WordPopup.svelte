@@ -2324,15 +2324,16 @@
     {/if}
 
     {#if isDesktop && language === 'hi' && token.candidates.length > 0}
-      <button class="alt-toggle" type="button" aria-expanded={showAlternates}
-        onclick={() => showAlternates = !showAlternates}>Other dictionary entries ({token.candidates.length})</button>
-      {#if showAlternates}
-        <div class="hindi-candidates" data-testid="hindi-candidates">
-          {#each token.candidates as candidate (candidate.lemmaId)}
-            <HindiCandidateCard {candidate} {token} {textId} {isOwner} {onStatusChange} />
-          {/each}
-        </div>
-      {/if}
+      <details class="dictionary-entries" bind:open={showAlternates}>
+        <summary>Other dictionary entries ({token.candidates.length})</summary>
+        {#if showAlternates}
+          <div class="hindi-candidates" data-testid="hindi-candidates">
+            {#each token.candidates as candidate (candidate.lemmaId)}
+              <HindiCandidateCard {candidate} {token} {textId} {isOwner} {onStatusChange} />
+            {/each}
+          </div>
+        {/if}
+      </details>
     {:else if isDesktop && token.isAmbiguous && token.candidates.length > 0}
       <button
         type="button"
@@ -3368,6 +3369,15 @@
     align-items: center;
     gap: 0.5rem;
     margin-top: 0.85rem;
+  }
+  .dictionary-entries {
+    margin-top: 0.85rem;
+  }
+  .dictionary-entries summary {
+    padding-block: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--ink-3, var(--color-fg-muted));
+    cursor: pointer;
   }
   .alt-toggle {
     margin-top: 0.85rem;
