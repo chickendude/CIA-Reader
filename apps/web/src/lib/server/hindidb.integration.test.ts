@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { eq, sql } from 'drizzle-orm';
+import type { ReviewFilter } from '$lib/dictionary/review-status';
 import type { DB } from './db/index.js';
 import * as schema from './db/schema.js';
 
@@ -116,6 +117,47 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
     }
   });
 
+  it('keeps review pages in book order after one chapter changes or is removed', async () => {
+    if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+      throw new Error('Use a local database with the HindiDB migrations applied');
+    const client = postgres(url, { max: 1 });
+    const rollback = new Error('rollback review pagination');
+    try {
+      await expect(drizzle(client, { schema }).transaction(async tx => {
+        state.db = tx as unknown as DB;
+        const { bookAttention } = await import('./texts/hindi-attention');
+        const [book] = await tx.insert(schema.texts).values({
+          language: 'hi', title: 'Review pagination', sourceType: 'paste',
+        }).returning();
+        const chapters = await tx.insert(schema.textChapters).values([0, 1].map(idx => ({
+          textId: book!.id, idx, body: 'क'.repeat(12),
+        }))).returning();
+        const tokens = await tx.insert(schema.textTokens).values(chapters.flatMap(chapter =>
+          Array.from({ length: 12 }, (_, idx) => ({ chapterId: chapter.id, idx, surface: 'क', isWord: true, isOov: true })),
+        )).returning();
+        await tx.insert(schema.hindiDictionaryState).values({ id: 1 }).onConflictDoNothing();
+        const [dictionary] = await tx.select().from(schema.hindiDictionaryState);
+        await tx.insert(schema.hindiChapterAnalyses).values(chapters.map(chapter => ({
+          chapterId: chapter.id, revision: dictionary!.revision, parserVersion: 'test',
+          sourceWords: 12, unresolvedWords: 12, stats: {},
+        })));
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        const viewer = randomUUID();
+        const lastPage = () => bookAttention(book!.id, viewer, '', 20, 'unparsed');
+        expect(await lastPage()).toMatchObject({ total: 24, rows: [8, 9, 10, 11].map(idx => ({ chapter_idx: 1, idx })) });
+        await tx.update(schema.textTokens).set({ isWord: false }).where(eq(schema.textTokens.id, tokens[0]!.id));
+        expect(await lastPage()).toMatchObject({ total: 23, rows: [9, 10, 11].map(idx => ({ chapter_idx: 1, idx })) });
+        await tx.delete(schema.textChapters).where(eq(schema.textChapters.id, chapters[0]!.id));
+        const remaining = await lastPage();
+        expect(remaining).toMatchObject({ total: 12, offset: 0 });
+        expect(remaining.rows.every(row => row.chapter_id === chapters[1]!.id)).toBe(true);
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('counts each occurrence once and follows valid context choices and study state', async () => {
     if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
       throw new Error('Use a local database with the HindiDB migrations applied');
@@ -215,8 +257,12 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           const { loadHindiContextChoices } = await import('./texts/hindi-context.js');
           const { loadChapterTokens } = await import('./texts/tokens.js');
           const { reviewPage } = await import('./texts/hindi-review.js');
-          const attention = (status: 'attention' | 'ai_suggested' | 'confirmed' = 'attention') =>
+          const attention = (status: ReviewFilter = 'attention') =>
             reviewPage(text!.id, { ...user!, role: 'admin' }, 0, '', status);
+          expect(await attention('uncertain')).toMatchObject({
+            total: 1, attentionCounts: { attention: 1, uncertain: 1, unconfirmed: 1 },
+            occurrences: [{ surface: 'खाना', status: 'unconfirmed' }],
+          });
           // An imported review can remember two spellings even if only one entry survived.
           const [removed] = await tx.delete(schema.hindiOccurrences)
             .where(eq(schema.hindiOccurrences.lemmaId, entries[1]!.id)).returning();
@@ -256,6 +302,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(await attention('confirmed')).toMatchObject({
             total: 1, occurrences: [{ status: 'confirmed' }], attentionCounts: { attention: 0, confirmed: 1 },
           });
+          expect(await attention('uncertain')).toMatchObject({ total: 0, occurrences: [] });
           expect(await attention('ai_suggested')).toMatchObject({ total: 0, occurrences: [] });
           await expect(saveHindiContextChoice(confirmed!.id,[entries[0]!.id],confirmed!.contextVersion!,{...user!,role:'admin'},
             {model:'test',reason:'test',outcome:'selected'})).rejects.toMatchObject({status:409});
