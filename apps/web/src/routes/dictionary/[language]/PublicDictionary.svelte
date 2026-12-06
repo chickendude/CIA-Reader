@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -64,11 +65,14 @@
     {/if}
     <div class="results">
       {#each data.lemmas as row (row.id)}
-        <a href={resultUrl(row.id, data.offset)} class:chosen={entry?.id === row.id}
-          aria-current={entry?.id === row.id ? 'true' : undefined} data-sveltekit-noscroll>
-          <strong lang={language} dir="auto">{formatHeadwords(row.headword, row.alternativeHeadwords)}</strong> <small>{row.pos.toLowerCase()}</small>
-          {#if row.glossDefault}<span>{numberedMeanings(row.glossDefault)}</span>{/if}
-        </a>
+        <div class="dictionary-result" class:marked={row.englishLoan}>
+          <a href={resultUrl(row.id, data.offset)} class:chosen={entry?.id === row.id}
+            aria-current={entry?.id === row.id ? 'true' : undefined} data-sveltekit-noscroll>
+            <strong lang={language} dir="auto">{formatHeadwords(row.headword, row.alternativeHeadwords)}</strong> <small>{row.pos.toLowerCase()}</small>
+            {#if row.glossDefault}<span>{numberedMeanings(row.glossDefault)}</span>{/if}
+          </a>
+          {#if row.englishLoan}<div class="result-flag"><EnglishLoanFlag /></div>{/if}
+        </div>
       {:else}
         <p role="status">No matching entries.</p>
       {/each}
@@ -79,7 +83,10 @@
   </aside>
   {#if entry}
     <article aria-labelledby="dictionary-headword">
-      <h2 id="dictionary-headword" lang={language} dir="auto">{formatHeadwords(entry.headword, entry.alternativeHeadwords)}</h2>
+      <div class="entry-title">
+        <h2 id="dictionary-headword" lang={language} dir="auto">{formatHeadwords(entry.headword, entry.alternativeHeadwords)}</h2>
+        {#if entry.englishLoan}<EnglishLoanFlag />{/if}
+      </div>
       <p class="part-of-speech">{partsOfSpeech[entry.pos] ?? entry.pos.toLowerCase()}{#if data.canEdit && language === 'hi' && entry.paradigm && entry.paradigm !== 'invariant'}, {patternLabel(entry.paradigm)}{/if}</p>
       {#if entry.meanings.length}
         <ol aria-label="Meanings">
@@ -115,6 +122,7 @@
     border-radius: 0.4rem;
     padding: 0.45rem 0.65rem;
   }
+  .entry-title { display: flex; align-items: center; gap: 0.25rem; }
   .results a {
     color: inherit;
     text-decoration: none;

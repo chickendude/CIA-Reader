@@ -261,12 +261,13 @@ class ReaderScreenTest {
     }
 
     @Test
-    fun wordPopupHeaderShowsFrequencyBadge() {
+    fun wordPopupHeaderShowsFrequencyAndLoanLabel() {
         compose.setContent {
             CiaReaderTheme {
                 WordPopupHeader(
-                    headword = "aldatu",
-                    pos = "VERB",
+                    headword = "कोट",
+                    englishLoan = true,
+                    pos = "NOUN",
                     romanization = null,
                     frequency = 7,
                     showRadial = true,
@@ -283,6 +284,8 @@ class ReaderScreenTest {
             }
         }
         compose.onNodeWithText("7×").assertIsDisplayed()
+        compose.onNodeWithContentDescription("English loan").performClick()
+        assertEquals("English loan", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
     }
 
     @Test

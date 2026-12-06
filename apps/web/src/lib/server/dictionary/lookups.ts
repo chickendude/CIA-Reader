@@ -7,6 +7,7 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import { stripNukta } from '@ciareader/shared-types';
 
 import { db, schema } from '../db/index.js';
+import { englishLoanColumn } from './english-loan.js';
 import { alternativeHeadwordColumns, visibleAlternatives, type StoredHeadwords } from './alternative-headwords.js';
 import type { Lemma, Translation, User } from '../db/schema.js';
 import type { TranslationVoteValue } from './votes.js';
@@ -61,6 +62,7 @@ export type PublicLemma = {
   id: string;
   language: Lemma['language'];
   headword: string;
+  englishLoan: boolean;
   alternativeHeadwords: string[];
   pos: string;
   script: string;
@@ -68,11 +70,12 @@ export type PublicLemma = {
   frequencyRank: number | null;
 };
 
-function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' | 'script' | 'glossDefault' | 'frequencyRank'> & StoredHeadwords): PublicLemma {
+function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' | 'script' | 'glossDefault' | 'frequencyRank'> & StoredHeadwords & { englishLoan: boolean }): PublicLemma {
   return {
     id: row.id,
     language: row.language,
     headword: row.headword,
+    englishLoan: row.englishLoan,
     alternativeHeadwords: visibleAlternatives(row.headword, row),
     pos: row.pos,
     script: row.script,
@@ -297,6 +300,7 @@ export async function getLemmaTranslations(
       script: schema.lemmas.script,
       glossDefault: schema.lemmas.glossDefault,
       frequencyRank: schema.lemmas.frequencyRank,
+      englishLoan: englishLoanColumn,
       ...alternativeHeadwordColumns,
     })
     .from(schema.lemmas)

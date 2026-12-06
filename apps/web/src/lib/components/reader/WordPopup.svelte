@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { getContext, untrack } from 'svelte';
   import Button from '$lib/components/input/Button.svelte';
@@ -64,6 +65,7 @@
       id: string;
       headword: string;
       alternativeHeadwords?: string[];
+      englishLoan?: boolean;
       romanization: string | null;
       pos: string;
       glossDefault: string | null;
@@ -1646,6 +1648,7 @@
             {/if}
           </span>
           {#if payload}
+            {#if payload.lemma.englishLoan && headwordInput === payload.lemma.headword}<EnglishLoanFlag />{/if}
             <PosPill pos={payload.lemma.pos} class="sp-pos-pill" />
             {#if token.selectionStatus === 'needs_review'}<small>Selection needs review</small>{/if}
           {/if}
@@ -2350,6 +2353,7 @@
             <li class="alt" data-lemma-id={cand.lemmaId}>
               <div class="alt-head">
                 <span class="alt-h">{cand.headword}</span>
+                {#if cand.englishLoan}<EnglishLoanFlag />{/if}
                 <PosPill pos={cand.pos} class="alt-pos-pill" />
               </div>
               {#if cand.glossDefault}

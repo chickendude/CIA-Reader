@@ -549,6 +549,7 @@ internal fun ReaderScreenContent(
                     Column(Modifier.fillMaxSize()) {
                         WordPopupHeader(
                             headword = headword,
+                            englishLoan = state.wordTranslations?.englishLoan == true,
                             pos = pos,
                             romanization = romanization,
                             frequency = state.wordFrequency,
@@ -601,6 +602,7 @@ internal fun ReaderScreenContent(
                     Column(Modifier.fillMaxSize()) {
                         WordPopupHeader(
                             headword = headword,
+                            englishLoan = state.wordTranslations?.englishLoan == true,
                             pos = pos,
                             romanization = romanization,
                             frequency = state.wordFrequency,
@@ -2622,6 +2624,7 @@ private class WordAnchorPositionProvider(
 @Composable
 internal fun WordPopupHeader(
     headword: String,
+    englishLoan: Boolean = false,
     pos: String?,
     romanization: String?,
     /** Book-wide occurrence count; shows an "N×" badge before the action icons.
@@ -2647,6 +2650,15 @@ internal fun WordPopupHeader(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(headword, style = MaterialTheme.typography.titleLarge)
+                if (englishLoan) {
+                    val context = LocalContext.current
+                    IconButton(
+                        onClick = { Toast.makeText(context, "English loan", Toast.LENGTH_SHORT).show() },
+                        modifier = Modifier.size(28.dp).semantics { contentDescription = "English loan" },
+                    ) {
+                        Text("🇬🇧", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
                 // POS sits small + muted just to the right of the word.
                 if (!pos.isNullOrBlank()) {
                     Spacer(Modifier.width(6.dp))

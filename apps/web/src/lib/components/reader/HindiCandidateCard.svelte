@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { untrack } from 'svelte';
   import { isIgnoredHere, readerOccurrenceIgnores } from './ignored-occurrences';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
@@ -99,6 +100,7 @@
 >
   <header>
     <span class="headword">{candidate.headword}</span>
+    {#if candidate.englishLoan}<EnglishLoanFlag />{/if}
     <PosPill pos={candidate.pos} />
     {#if frequency !== null}<span class="frequency" title="Occurrences in this book"
         >{frequency.toLocaleString()}×</span

@@ -32,6 +32,7 @@ data class LemmaTranslations(
     val personal: List<WordTranslation>,
     val official: List<WordTranslation>,
     val community: List<WordTranslation>,
+    val englishLoan: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = personal.isEmpty() && official.isEmpty() && community.isEmpty()
@@ -241,6 +242,7 @@ private fun LemmaTranslationsDto.toDomain() = LemmaTranslations(
     headword = lemma.headword,
     pos = lemma.pos,
     gloss = lemma.glossDefault,
+    englishLoan = lemma.englishLoan,
     personal = translations.personal.map {
         WordTranslation(it.body, it.sourceAttribution, it.id, it.isPrivate)
     },

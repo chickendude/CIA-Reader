@@ -16,6 +16,7 @@ data class LemmaDto(
     val headword: String,
     val pos: String? = null,
     val glossDefault: String? = null,
+    val englishLoan: Boolean = false,
 )
 
 @Serializable

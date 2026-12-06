@@ -30,6 +30,14 @@ export async function getHeadwordRomanization(lemma: Pick<Lemma, 'id' | 'languag
   }
 }
 
+export async function loadHeadwordReading(id: string) {
+  const { lemmas } = schema;
+  const [lemma] = await db.select({ id: lemmas.id, language: lemmas.language, headword: lemmas.headword })
+    .from(lemmas).where(eq(lemmas.id, id)).limit(1);
+  if (!lemma) return null;
+  return { headword: lemma.headword, romanization: await getHeadwordRomanization(lemma) };
+}
+
 export type LemmaFormRow = {
   id: string;
   surface: string;

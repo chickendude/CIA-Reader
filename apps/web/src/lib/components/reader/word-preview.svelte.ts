@@ -17,12 +17,12 @@ export class WordPreview {
       if (!word) return;
       const outside = (event: PointerEvent) => {
         const target = event.target;
-        if (target instanceof Element && !word.contains(target) && !target.closest('[role="tooltip"]')) {
+        if (target instanceof Element && !word.contains(target) && !target.closest('[data-word-preview]')) {
           this.close();
         }
       };
       const onScroll = (event: Event) => {
-        if (!(event.target instanceof Element && event.target.closest('[role="tooltip"]'))) this.close();
+        if (!(event.target instanceof Element && event.target.closest('[data-word-preview]'))) this.close();
       };
       document.addEventListener('pointerdown', outside, true);
       document.addEventListener('scroll', onScroll, true);

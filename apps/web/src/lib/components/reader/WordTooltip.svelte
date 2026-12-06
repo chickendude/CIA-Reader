@@ -1,17 +1,8 @@
-<!--
-  Hover tooltip.
-
-  Lightweight read-only popover that follows the cursor on word
-  hover. Shows the surface form, romanization (when present), and
-  the lemma's gloss/definition if it's already on the token row. No
-  fetch — this surface stays cheap so hovering through a paragraph
-  doesn't trigger N network calls. Click on the same word opens the
-  full side panel (WordPopup), which does fetch.
--->
 <script lang="ts">
+  import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
   import PosPill from './PosPill.svelte';
-  import type { LanguageCode } from '@ciareader/shared-types';
+  import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
   import {
     looksLikeNumberToken,
     type ServerToken,
@@ -36,6 +27,7 @@
   const hindiCandidates = $derived.by(() => {
     const primary = {
       lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '',
+      englishLoan: token.englishLoan,
       glossDefault: token.glossDefault, personalGloss: token.personalGloss, selectedBy: token.selectedBy,
     };
     if (token.correctedByViewer) return [primary];
@@ -64,6 +56,44 @@
   const isLegacyNumber = $derived(
     !token.numberForms && looksLikeNumberToken(token.surface),
   );
+
+  const entry = $derived(language === 'hi' && token.lemmaId ? hindiCandidates[0] : token);
+  const dictionaryWord = $derived(entry?.headword);
+  let headwordReading = $state<string | null>(null);
+  $effect(() => {
+    const id = entry?.lemmaId;
+    const headword = dictionaryWord;
+    headwordReading = null;
+    if (!id || !headword || !language || !LANGUAGES[language].defaultRomanization ||
+        token.numberForms || isLegacyNumber || (headword === token.surface && token.romanization)) return;
+
+    const controller = new AbortController();
+    // Moving the pointer across a line can briefly preview several words.
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/v1/lemmas/${id}/reading`, { signal: controller.signal });
+        if (!res.ok) return;
+        const reading = await res.json();
+        if (!controller.signal.aborted && reading.headword === headword) headwordReading = reading.romanization;
+      } catch {
+        // The definition is still available if the reading lookup fails.
+      }
+    }, 100);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  });
+  let contextTokenId = $state<string | null>(null);
+  $effect(() => {
+    if (contextTokenId !== token.id) contextTokenId = null;
+  });
+  const canToggleForm = $derived(!!dictionaryWord && dictionaryWord !== token.surface && !token.numberForms && !isLegacyNumber);
+  const shownWord = $derived(contextTokenId === token.id || !canToggleForm ? token.surface : dictionaryWord);
+
+  const shownReading = $derived(shownWord === token.surface
+    ? token.romanization || (shownWord === dictionaryWord ? headwordReading : null)
+    : headwordReading);
 
   let tipEl: HTMLDivElement | null = $state(null);
   let measured = $state<{ w: number; h: number } | null>(null);
@@ -109,18 +139,24 @@
 
   $effect(() => {
     if (!tipEl) return;
-    measured = {
-      w: tipEl.offsetWidth || 240,
-      h: tipEl.offsetHeight || 80,
+    const node = tipEl;
+    const measure = () => {
+      measured = { w: node.offsetWidth || 240, h: node.offsetHeight || 80 };
     };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
   });
 </script>
 
 <div
   bind:this={tipEl}
   class="tip"
-  role="tooltip"
-  aria-hidden="false"
+  data-word-preview
+  role="group"
+  aria-label="Word preview"
   onpointerleave={(event) => { if (event.pointerType !== 'touch') onClose?.(); }}
   use:portal
   style:top="{placement.top}px"
@@ -128,9 +164,20 @@
 >
   <div class="tip-title">
     <div class="tip-head">
-      <span class="tip-w">{token.surface}</span>
-      {#if token.romanization && !numberForm && !isLegacyNumber}
-        <span class="tip-roman">{token.romanization}</span>
+      {#if canToggleForm}
+        <button
+          type="button"
+          class="tip-w"
+          lang={language}
+          title={contextTokenId === token.id ? 'Show dictionary form' : 'Show form in text'}
+          onclick={() => { contextTokenId = contextTokenId === token.id ? null : token.id; }}
+        >{shownWord}</button>
+      {:else}
+        <span class="tip-w" lang={language}>{shownWord}</span>
+      {/if}
+      {#if language !== 'hi' && token.englishLoan}<EnglishLoanFlag />{/if}
+      {#if shownReading && !token.numberForms && !isLegacyNumber}
+        <span class="tip-roman">{shownReading}</span>
       {/if}
     </div>
     {#if token.bookFrequency && token.bookFrequency > 0}
@@ -156,7 +203,7 @@
   {:else if language === 'hi' && token.lemmaId}
     {#each hindiCandidates as candidate (candidate.lemmaId)}
       <section class="tip-candidate" data-lemma-id={candidate.lemmaId}>
-        <div class="tip-head">{#if hindiCandidates.length > 1 || candidate.headword !== token.surface}<span class="tip-w">{candidate.headword}</span>{/if}<PosPill pos={candidate.pos} /></div>
+        <div class="tip-head">{#if candidate.headword !== dictionaryWord}<span class="tip-w">{candidate.headword}</span>{/if}<PosPill pos={candidate.pos} />{#if candidate.englishLoan}<EnglishLoanFlag />{/if}</div>
         {#if candidate.personalGloss || candidate.glossDefault}
           <div class="tip-def"><DefinitionMeanings text={candidate.personalGloss || candidate.glossDefault || ''} /></div>
         {:else}
@@ -246,6 +293,19 @@
     font-family: var(--font-serif-dev, var(--font-serif, serif));
     font-size: 1rem;
     line-height: 1.1;
+  }
+  button.tip-w {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  button.tip-w:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
   }
   .tip-roman {
     font-family: var(--font-mono-display, var(--font-mono, monospace));

@@ -6,6 +6,7 @@ import { and, asc, count, eq, getTableColumns, gte, ilike, inArray, lte, or, sql
 
 import { db, schema } from '../db/index.js';
 import { definitionWordPrefix } from './definition-search.js';
+import { englishLoanColumn } from './english-loan.js';
 import { alternativeHeadwordColumns, visibleAlternatives, type StoredHeadwords } from './alternative-headwords.js';
 import type { Lemma } from '../db/schema.js';
 import {
@@ -38,7 +39,7 @@ export type BrowseQuery = {
 };
 
 export type BrowseResult = {
-  lemmas: (Lemma & StoredHeadwords)[];
+  lemmas: (Lemma & StoredHeadwords & { englishLoan: boolean })[];
   totalCount: number;
   limit: number;
   offset: number;
@@ -164,7 +165,7 @@ async function runSearchTier(
   const where = conditions.length === 1 ? conditions[0] : and(...conditions);
 
   const rows = await db
-    .select({ ...getTableColumns(schema.lemmas), ...alternativeHeadwordColumns })
+    .select({ ...getTableColumns(schema.lemmas), englishLoan: englishLoanColumn, ...alternativeHeadwordColumns })
     .from(schema.lemmas)
     .leftJoin(schema.dictionaryEntries, eq(schema.dictionaryEntries.lemmaId, schema.lemmas.id))
     .where(where)
@@ -306,11 +307,12 @@ export async function listDictionaryLemmas(
  * that only matter to internal tooling (`source_id`) and rename
  * `source` to `provenanceSource` to match the reader pop-up badge vocab.
  */
-export function publicLemma(row: Lemma & StoredHeadwords) {
+export function publicLemma(row: Lemma & StoredHeadwords & { englishLoan?: boolean }) {
   return {
     id: row.id,
     language: row.language,
     headword: row.headword,
+    englishLoan: row.englishLoan,
     alternativeHeadwords: visibleAlternatives(row.headword, row),
     pos: row.pos,
     script: row.script,

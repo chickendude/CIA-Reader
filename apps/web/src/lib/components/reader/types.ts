@@ -10,6 +10,7 @@ export type ServerCandidate = {
   lemmaId: string;
   headword: string;
   pos: string;
+  englishLoan?: boolean;
   glossDefault: string | null;
   personalGloss?: string | null;
   status?: 'known' | 'learning' | 'ignored' | 'unknown';
@@ -107,6 +108,7 @@ export type ServerToken = {
   headword?: string;
   pos?: string;
   romanization: string | null;
+  englishLoan?: boolean;
   /** Canonical short gloss for the lemma — surfaced in the hover
    *  tooltip. Null when there's no lemma or no gloss yet. */
   glossDefault: string | null;
@@ -153,6 +155,7 @@ export function withReaderCandidate(token: ServerToken, chosen: ServerCandidate)
     candidates.push({
       bookFrequency: token.bookFrequency,
       lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '',
+      englishLoan: token.englishLoan,
       glossDefault: token.glossDefault, personalGloss: token.personalGloss, status: token.status,
       score: 0, features: token.features, selectedBy: token.selectedBy,
     });
@@ -161,6 +164,7 @@ export function withReaderCandidate(token: ServerToken, chosen: ServerCandidate)
     ...token,
     bookFrequency: chosen.bookFrequency,
     lemmaId, headword: chosen.headword, pos: chosen.pos, features: chosen.features,
+    englishLoan: chosen.englishLoan,
     glossDefault: chosen.glossDefault, personalGloss: chosen.personalGloss ?? null,
     status: chosen.status ?? 'unknown', selectedBy: chosen.selectedBy,
     hasDefinition: chosen.glossDefault != null, isAmbiguous: candidates.length > 0, candidates,

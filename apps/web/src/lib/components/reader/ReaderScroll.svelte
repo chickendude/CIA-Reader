@@ -335,7 +335,7 @@
     if (related && (event.currentTarget as HTMLElement).contains(related)) {
       return;
     }
-    if (related?.closest?.('[role=tooltip]')) return;
+    if (related?.closest?.('[data-word-preview]')) return;
     preview.close();
   }
 

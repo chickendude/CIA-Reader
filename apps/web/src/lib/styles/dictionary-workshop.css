@@ -29,7 +29,10 @@
     max-height: 62vh;
     overflow: auto;
   }
-  .results :is(button, a) {
+  .dictionary-result { position: relative; }
+  .dictionary-result.marked > :is(a, button) { padding-inline-end: 2.5rem; }
+  .result-flag { position: absolute; inset-inline-end: 0.4rem; top: 0.25rem; }
+  .results > button, .dictionary-result > :is(button, a) {
     display: block;
     border: 0;
     border-bottom: 1px solid var(--rule);
@@ -42,7 +45,7 @@
     background: var(--surface-2, var(--paper));
     box-shadow: inset 3px 0 var(--accent);
   }
-  .results span {
+  .results > button span, .dictionary-result > :is(button, a) span {
     display: block;
     font-size: 0.84rem;
     color: var(--ink-3);

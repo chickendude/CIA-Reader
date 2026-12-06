@@ -14,6 +14,7 @@ function nextStaged(): unknown[] {
 
 function makeSelectChain() {
   const chain: Record<string, unknown> = {};
+  chain.leftJoin = vi.fn(() => chain);
   chain.from = vi.fn(() => chain);
   chain.where = vi.fn(() => chain);
   chain.orderBy = vi.fn(() => chain);
@@ -55,6 +56,7 @@ vi.mock('../db/index.js', () => ({
       userId: 'token_corrections.user_id',
       tokenId: 'token_corrections.token_id',
     },
+    dictionaryEntries: { lemmaId: 'dictionary_entries.lemma_id' },
     lemmas: {
       id: 'lemmas.id',
       glossDefault: 'lemmas.gloss_default',
@@ -304,16 +306,17 @@ describe('loadChapterTokens', () => {
       {
         id: 'lem-primary',
         language: 'hi',
-        headword: 'पाठ',
+        headword: 'कोट',
         pos: 'NOUN',
-        glossDefault: 'lesson',
+        glossDefault: 'fort',
       },
       {
         id: 'lem-alt',
         language: 'hi',
-        headword: 'पाठ',
-        pos: 'VERB',
-        glossDefault: 'to read',
+        headword: 'कोट',
+        pos: 'NOUN',
+        englishLoan: true,
+        glossDefault: 'coat',
       },
     ]);
     stage([]); // personal translations
@@ -321,8 +324,9 @@ describe('loadChapterTokens', () => {
     expect(result![0]).toMatchObject({
       id: 't1',
       isAmbiguous: true,
-      glossDefault: 'lesson',
+      glossDefault: 'fort',
     });
+    expect(result![0]!.englishLoan).toBeFalsy();
     // The primary's lemma is excluded from the candidate list (the
     // popup never offers the user their already-active pick), the
     // null-lemmaId candidate is dropped, and what remains carries
@@ -330,9 +334,10 @@ describe('loadChapterTokens', () => {
     expect(result![0]!.candidates).toEqual([
       {
         lemmaId: 'lem-alt',
-        headword: 'पाठ',
-        pos: 'VERB',
-        glossDefault: 'to read',
+        headword: 'कोट',
+        pos: 'NOUN',
+        englishLoan: true,
+        glossDefault: 'coat',
         personalGloss: null,
         status: 'unknown',
         score: 0.3,

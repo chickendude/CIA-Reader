@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnglishLoanFlag from './EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { readerChapterHref } from '$lib/components/reader/url-anchor.js';
   import { numberedMeanings } from '$lib/dictionary/meanings';
@@ -408,14 +409,16 @@
       </div>
       <div class="results" aria-busy={pending}>
         {#if tab === 'dictionary'}
-          {#each rows.slice(0, limit) as row}<button
-              class:chosen={isSelected(row)}
-              disabled={working || pending}
-              onclick={() => { updateListUrl(row.id); void openResult(row); }}
-              ><strong lang={language} dir="auto">{formatHeadwords(row.lemma, row.alternativeHeadwords)}</strong> <small>{row.pos}</small><span
-                >{numberedMeanings(row.meaning)}</span
-              ></button
-            >{/each}
+          {#each rows.slice(0, limit) as row (row.id)}
+            <div class="dictionary-result" class:marked={row.englishLoan}>
+              <button class:chosen={isSelected(row)} disabled={working || pending}
+                onclick={() => { updateListUrl(row.id); void openResult(row); }}>
+                <strong lang={language} dir="auto">{formatHeadwords(row.lemma, row.alternativeHeadwords)}</strong>
+                <small>{row.pos}</small><span>{numberedMeanings(row.meaning)}</span>
+              </button>
+              {#if row.englishLoan}<div class="result-flag"><EnglishLoanFlag /></div>{/if}
+            </div>
+          {/each}
           {#if !rows.length && !pending}<p>No matching entries.</p>{/if}
         {:else}
           {#each queue.slice(0, limit) as row}<button

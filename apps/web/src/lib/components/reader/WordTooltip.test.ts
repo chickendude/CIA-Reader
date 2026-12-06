@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 
 import WordTooltip from './WordTooltip.svelte';
 import type { ServerToken } from './types.js';
@@ -43,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   // Belt + braces: clear any portaled tooltip the cleanup didn't.
   document.body.querySelectorAll('.tip').forEach((el) => el.remove());
 });
@@ -50,6 +51,35 @@ afterEach(() => {
 // WordTooltip portals its DOM to <body>, so we query the
 // document body rather than the testing-library `container`.
 describe('WordTooltip gloss display', () => {
+  it('toggles between the dictionary and passage forms for the current word', async () => {
+    const request = vi.fn(async () => Response.json({ headword: 'पंख', romanization: 'paṁkh' }));
+    vi.stubGlobal('fetch', request);
+    const token = makeToken({ surface: 'पंखों', headword: 'पंख', romanization: 'paṁkhoṁ', glossDefault: 'wing' });
+    const view = render(WordTooltip, { token, language: 'hi', anchorRect: ANCHOR });
+    const toggle = view.getByRole('button', { name: 'पंख' });
+    expect(view.queryByText('पंखों')).toBeNull();
+    expect(view.queryByText('paṁkhoṁ')).toBeNull();
+    expect(view.getAllByText('पंख')).toHaveLength(1);
+
+    await view.findByText('paṁkh');
+    expect(request).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(toggle);
+    expect(toggle.textContent).toBe('पंखों');
+    expect(view.getByText('paṁkhoṁ')).toBeTruthy();
+    expect(view.queryByText('paṁkh')).toBeNull();
+    expect(view.getByText('wing')).toBeTruthy();
+    await fireEvent.click(toggle);
+    expect(toggle.textContent).toBe('पंख');
+    expect(view.getByText('paṁkh')).toBeTruthy();
+
+    await fireEvent.click(toggle);
+    await view.rerender({ token: { ...token, id: 't2' } });
+    expect(toggle.textContent).toBe('पंख');
+    await view.rerender({ token: { ...token, surface: 'पंख' } });
+    expect(view.queryByRole('button')).toBeNull();
+  });
+
   it('shows the book count on the preview and clears it for a word without a count', async () => {
     const view = render(WordTooltip, {
       token: makeToken({ bookFrequency: 6 }),
@@ -58,6 +88,23 @@ describe('WordTooltip gloss display', () => {
     expect(document.querySelector('.tip-title .tip-count [aria-hidden]')?.textContent).toBe('x6');
     await view.rerender({ token: makeToken({ lemmaId: null }), anchorRect: ANCHOR });
     expect(document.querySelector('.tip-count')).toBeNull();
+  });
+
+  it('labels only the English loan when two senses share a spelling', async () => {
+    const token = makeToken({
+      lemmaId: 'fort', surface: 'कोट', headword: 'कोट', pos: 'NOUN', glossDefault: 'fort',
+      candidates: [{ lemmaId: 'coat', headword: 'कोट', pos: 'NOUN', glossDefault: 'coat',
+        englishLoan: true, score: 1, features: {} }],
+    });
+    const view = render(WordTooltip, { token, anchorRect: ANCHOR, language: 'hi' });
+    const flag = view.getByRole('button', { name: 'English loan' });
+    expect(flag.closest('section')?.dataset.lemmaId).toBe('coat');
+    await fireEvent.click(flag);
+    expect(view.getByRole('tooltip', { name: 'English loan' }).textContent).toBe('English loan');
+    await fireEvent.keyDown(flag, { key: 'Escape' });
+    expect(view.queryByRole('tooltip', { name: 'English loan' })).toBeNull();
+    await view.rerender({ token: { ...token, selectedBy: 'human' } });
+    expect(view.queryByRole('button', { name: 'English loan' })).toBeNull();
   });
 
   it('shows only the selected entry when a Hindi occurrence has been confirmed', () => {

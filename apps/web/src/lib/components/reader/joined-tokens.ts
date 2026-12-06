@@ -85,7 +85,7 @@ function applyDictionarySplits(tokens: ServerToken[]) {
     if (token.lemmaId && blocked.has(token.lemmaId)) {
       const alternative = token.candidates.find(c => !blocked.has(c.lemmaId));
       reading = alternative ? withReaderCandidate(token, alternative) : {
-        ...token, lemmaId: null, headword: undefined, pos: undefined, glossDefault: null, personalGloss: null,
+        ...token, lemmaId: null, englishLoan: undefined, headword: undefined, pos: undefined, glossDefault: null, personalGloss: null,
         selectedBy: undefined, features: {}, bookFrequency: undefined, status: 'unknown', hasDefinition: false, isOov: true,
       };
     }

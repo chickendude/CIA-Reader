@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords, visibleAlternatives } from '$lib/dictionary/headwords';
   import MeaningInput from '$lib/components/input/MeaningInput.svelte';
   import { numberedMeanings } from '$lib/dictionary/meanings';
@@ -232,6 +233,7 @@
 <fieldset class="editor" disabled={working}>
   <div class="heading">
     <h2 lang={language} dir="auto">{heading}</h2>
+    {#if draft.loan}<EnglishLoanFlag />{/if}
     {#if questionWord}<a
         href={'https://chatgpt.com/?q=' + encodeURIComponent(question)}
         target="_blank"
@@ -443,14 +445,12 @@
     flex-wrap: wrap;
     gap: 0.55rem;
   }
-  .heading {
-    justify-content: space-between;
-  }
   .heading h2 {
     overflow-wrap: anywhere;
     margin: 0.5rem 0;
   }
   .heading a {
+    margin-inline-start: auto;
     color: var(--accent);
   }
   .identity {

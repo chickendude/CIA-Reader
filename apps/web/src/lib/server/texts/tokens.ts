@@ -15,6 +15,7 @@ import { and, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import type { LanguageCode } from '@ciareader/shared-types';
 
+import { englishLoanColumn } from '../dictionary/english-loan.js';
 import { liveDictionaryMatches } from '../dictionary/live-matches';
 import { db, schema } from '../db/index.js';
 import type { TextToken, TokenCorrection, UserKnownLemma } from '../db/schema.js';
@@ -41,6 +42,7 @@ export type RenderedCandidate = {
   lemmaId: string;
   headword: string;
   pos: string;
+  englishLoan?: boolean;
   glossDefault: string | null;
   personalGloss?: string | null;
   status?: 'known' | 'learning' | 'ignored' | 'unknown';
@@ -104,6 +106,7 @@ export type RenderedToken = {
   headword?: string;
   pos?: string;
   romanization: string | null;
+  englishLoan?: boolean;
   /** Canonical short gloss for the lemma — surfaced in the hover
    *  tooltip so a reader can scan a paragraph without
    *  locking the side panel. Null when the lemma has no glossDefault
@@ -303,7 +306,7 @@ export async function loadChapterTokens(
   const glossByLemma = new Map<string, string | null>();
   const lemmaMetaById = new Map<
     string,
-    { language: string; headword: string; pos: string }
+    { language: string; headword: string; pos: string; englishLoan: boolean }
   >();
   const lemmaHeadwords: Array<{
     id: string;
@@ -317,14 +320,17 @@ export async function loadChapterTokens(
         language: schema.lemmas.language,
         headword: schema.lemmas.headword,
         pos: schema.lemmas.pos,
+        englishLoan: englishLoanColumn,
         glossDefault: schema.lemmas.glossDefault,
       })
       .from(schema.lemmas)
+      .leftJoin(schema.dictionaryEntries, eq(schema.dictionaryEntries.lemmaId, schema.lemmas.id))
       .where(inArray(schema.lemmas.id, lemmaIds))) as Array<{
       id: string;
       language: string;
       headword: string;
       pos: string;
+      englishLoan: boolean;
       glossDefault: string | null;
     }>;
     for (const r of lemmaRows) {
@@ -333,6 +339,7 @@ export async function loadChapterTokens(
         language: r.language,
         headword: r.headword,
         pos: r.pos,
+        englishLoan: r.englishLoan,
       });
       if (!r.glossDefault && r.language !== 'hi') {
         lemmaHeadwords.push({
@@ -474,6 +481,7 @@ export async function loadChapterTokens(
         lemmaId,
         headword: meta.headword,
         pos: meta.pos,
+        ...(meta.englishLoan && { englishLoan: true }),
         glossDefault: glossByLemma.get(lemmaId) ?? null,
         personalGloss: personalGlossByLemma.get(lemmaId) ?? null,
         status: statusByLemma.get(lemmaId) ?? 'unknown',
@@ -500,6 +508,7 @@ export async function loadChapterTokens(
     candidates.sort((a, b) => b.score - a.score);
 
     // Use the same definition for the tooltip and the marker for words missing a definition.
+    const meta = effectiveLemmaId ? lemmaMetaById.get(effectiveLemmaId) : undefined;
     const effectiveGloss = effectiveLemmaId
       ? glossByLemma.get(effectiveLemmaId) ?? null
       : null;
@@ -540,9 +549,10 @@ export async function loadChapterTokens(
       isOov: isMarkedNonWord ? false : t.isOov,
       lemmaId: effectiveLemmaId,
       bookFrequency: effectiveLemmaId ? bookFrequencies?.get(effectiveLemmaId) : undefined,
-      headword: effectiveLemmaId ? lemmaMetaById.get(effectiveLemmaId)?.headword : undefined,
-      pos: effectiveLemmaId ? lemmaMetaById.get(effectiveLemmaId)?.pos : undefined,
+      headword: meta?.headword,
+      pos: meta?.pos,
       romanization: t.romanization,
+      ...(meta?.englishLoan && { englishLoan: true }),
       glossDefault: effectiveGloss,
       personalGloss: effectiveLemmaId
         ? personalGlossByLemma.get(effectiveLemmaId) ?? null

@@ -9,6 +9,7 @@ import { archiveKey, workshopAdapter } from './workshop-adapters';
 import { replacePatternForms } from './pattern-forms.js';
 import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
 import { dictionaryProfile } from '$lib/dictionary/profiles';
+import { englishLoan } from './english-loan.js';
 import { canMatchAfterPossessive, type Draft, type Inventory, type Match, type Excerpt } from '$lib/dictionary/workshop';
 
 export function draftInputFor(language: LanguageCode) {
@@ -156,6 +157,7 @@ export async function searchWorkshop(
 ) {
   const term = query.replace(/[\\%_]/g, '\\$&') + '%';
   const rows = await db.execute<Match & StoredHeadwords>(sql`SELECT l.id,l.headword lemma,l.pos,coalesce(l.gloss_default,'') meaning,
+      ${englishLoan(sql`h.entry`, sql`${archiveKey(language, 'loan:')} || h.lemma_id`)} AS "englishLoan",
       h.entry->'alternative_headwords' AS alternatives, h.entry->'hidden_alternative_headwords' AS "hiddenAlternatives"
     FROM lemmas l LEFT JOIN dictionary_entries h ON h.lemma_id=l.id WHERE l.language=${language}
       AND (NOT ${dictionaryProfile(language).requiresStoredEntry}::boolean OR h.lemma_id IS NOT NULL) AND
