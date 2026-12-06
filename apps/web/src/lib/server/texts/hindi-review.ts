@@ -7,7 +7,7 @@ import { db, schema } from '../db/index.js';
 import type { User } from '../db/schema.js';
 import { canReadText } from '../auth/can-read.js';
 import { isCuratorOrAdmin } from '../dictionary/permissions.js';
-import { ContextChoiceError, saveHindiContextChoice } from './hindi-context.js';
+import { ContextChoiceError, currentHindiChoiceStatus, saveHindiContextChoice } from './hindi-context.js';
 import { loadChapterTokens } from './tokens.js';
 import { hindiContextPassage, suggestHindiContext } from '../hindi-ai.js';
 
@@ -61,6 +61,22 @@ export async function reviewPage(
     return [chapterId, { tokens: new Map(rendered?.map(token => [token.id, token])), words }] as const;
   })));
 
+  // Decisions for an individual word and a phrase can start at the same letter.
+  // Look up the explanation for the exact occurrence shown on this page.
+  const reasons = rows.length ? await db.execute<{ id: string; stop: number; reason: string }>(sql`
+    SELECT DISTINCT ON (r.id,r.stop) r.id,r.stop,coalesce(history.reason,nullif(c.metadata->>'reason','')) AS reason
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+      r(id uuid, chapter_id uuid, start int, stop int, ids jsonb, status text)
+    JOIN hindi_context_choices c ON c.chapter_id=r.chapter_id AND c.source_start=r.start AND c.source_end=r.stop
+    JOIN text_chapters ch ON ch.id=r.chapter_id
+    LEFT JOIN LATERAL (
+      SELECT nullif(review->>'reason','') AS reason
+      FROM jsonb_array_elements(c.metadata->'context_reviews') WITH ORDINALITY item(review,ord)
+      WHERE nullif(review->>'reason','') IS NOT NULL ORDER BY ord DESC LIMIT 1
+    ) history ON true
+    WHERE ${currentHindiChoiceStatus(sql`coalesce(r.ids,'[]')`, sql`md5(ch.body)`)}=r.status
+    ORDER BY r.id,r.stop,reason NULLS LAST,c.source_occurrence_id`) : [];
+  const reasonBySpan = new Map(reasons.map(r => [r.id + ':' + r.stop, r.reason]));
   const occurrences = rows.flatMap(row => {
     const chapter = details.get(row.chapter_id)!;
     const token = chapter.tokens.get(row.id);
@@ -71,7 +87,7 @@ export async function reviewPage(
       context.match = row.surface;
     }
     return [{ token, context, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
-      chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
+      reason: reasonBySpan.get(token.id + ':' + row.stop), chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
   });
   return { book: { id: text.id, title: text.title }, attentionCounts: counts, total, offset: pageOffset, occurrences };
 }

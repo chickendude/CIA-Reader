@@ -198,6 +198,27 @@
     // A chapter refresh can replace the token object while the same word is open.
     if (editor && editor.tokenId !== selectedTokenId) editor = null;
   });
+  let savingSplit = $state(false);
+  async function toggleDictionarySplit() {
+    const group = token?.dictionaryGroup;
+    if (!token?.chapterId || !group || savingSplit) return;
+    savingSplit = true;
+    try {
+      const response = await fetch(`/api/v1/chapters/${token.chapterId}/dictionary-split`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ first: token.idx, last: group.last, surface: group.surface, separated: !group.separated }),
+      });
+      if (!response.ok) throw new Error((await response.json()).message ?? 'Could not change this grouping.');
+      pushToast({ kind: 'success', message: group.separated ? 'Split undone.' : 'Words separated.' });
+      mergeSaved();
+    } catch (error) {
+      pushToast({ kind: 'error', message: (error as Error).message });
+    } finally {
+      savingSplit = false;
+    }
+  }
+
   function mergeSaved() {
     window.dispatchEvent(new Event('reader-words-merged'));
     onClose();
@@ -935,6 +956,7 @@
   const canChooseDefinition = $derived(isAdmin && !!token?.lemmaId && token.candidates.length > 0 &&
     (language === 'hi' ? !!(token.canVerifyContext && token.contextVersion) : isOwner));
   const canEditEntry = $derived(dictionaryEditor && token?.isWord && !isNumberToken && !pendingSelection);
+  const canSplit = $derived(token?.dictionaryGroup && token.canVerifyContext && !pendingSelection);
   const canIgnoreOccurrence = $derived(token?.ignoredHere !== undefined && token.isWord && !isNumberToken && !pendingSelection);
   const compactOfficial = $derived(payload?.translations.official.find(
     (row) => !row.hidden && isDefLangVisible(row.targetLanguage),
@@ -2348,7 +2370,7 @@
         {/if}
       {/if}
     {/if}
-    {#if isOwner || canIgnoreOccurrence || canEditEntry || (token.confirmedMerge && !pendingSelection)}
+    {#if isOwner || canIgnoreOccurrence || canEditEntry || canSplit || (token.confirmedMerge && !pendingSelection)}
       <div class="sp-correction-actions">
         {#if isOwner}
           <Button aria-haspopup="dialog" onclick={() => (showCorrectionModal = true)}
@@ -2368,6 +2390,11 @@
               headword: headwordInput.trim() || token.surface,
             };
           }}>{displayedLemmaId ? 'Edit entry' : 'Add entry'}</Button>
+        {/if}
+        {#if canSplit}
+          <Button disabled={savingSplit} onclick={toggleDictionarySplit}>
+            {token.dictionaryGroup?.separated ? 'Undo split' : 'Split'}
+          </Button>
         {/if}
         {#if token.chapterId && token.confirmedMerge && !pendingSelection}
           {#key token.id}

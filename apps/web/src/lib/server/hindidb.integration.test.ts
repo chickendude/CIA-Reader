@@ -239,7 +239,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             chapterId: chapter!.id, sourceOccurrenceId: 'source-word', sourceStart: 0, sourceEnd: 4,
             selectedLemmaIds: [entries[1]!.id], candidateLemmaIds: entries.map((e) => e.id),
             origin: 'ai', status: 'ai_suggested',
-            metadata: { chapter_hash: createHash('md5').update(chapter!.body).digest('hex') },
+            metadata: { chapter_hash: createHash('md5').update(chapter!.body).digest('hex'), reason: 'Imported reading.' },
           });
           expect((await loadHindiContextChoices(chapter!.id)).get(0)).toMatchObject({
             selectedLemmaIds: [entries[1]!.id], status: 'ai_suggested',
@@ -248,7 +248,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(selectedToken).toMatchObject({ lemmaId: entries[1]!.id, selectedBy: 'ai', bookFrequency: 1 });
           expect(selectedToken!.candidates.map((c) => c.lemmaId)).toContain(entries[0]!.id);
           expect(await attention()).toMatchObject({ total: 0, occurrences: [], attentionCounts: { attention: 0, ai_suggested: 1 } });
-          expect(await attention('ai_suggested')).toMatchObject({ total: 1, occurrences: [{ status: 'ai_suggested' }] });
+          expect(await attention('ai_suggested')).toMatchObject({ total: 1, occurrences: [{ status: 'ai_suggested', reason: 'Imported reading.' }] });
           const { saveHindiContextChoice } = await import('./texts/hindi-context.js');
           await saveHindiContextChoice(selectedToken!.id,[entries[1]!.id],selectedToken!.contextVersion!,user!);
           const [confirmed] = (await loadChapterTokens(chapter!.id,user!.id))!;
@@ -455,8 +455,8 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           const workaround = await getWorkshopWord(loanId, 'hi');
           expect(await saveDraft({ ...workaround.draft, pos: 'NOUN' }, user!.id, 'hi')).toBe(loanId);
           expect((await searchWorkshop('hi', native.lemma, 10))).toEqual(expect.arrayContaining([
-            { id: nativeId, lemma: native.lemma, pos: 'NOUN', meaning: native.meaning },
-            { id: loanId, lemma: native.lemma, pos: 'NOUN', meaning: loan.meaning },
+            { id: nativeId, lemma: native.lemma, pos: 'NOUN', meaning: native.meaning, alternativeHeadwords: [] },
+            { id: loanId, lemma: native.lemma, pos: 'NOUN', meaning: loan.meaning, alternativeHeadwords: [] },
           ]));
           await expect(saveDraft(loan, user!.id, 'hi')).rejects.toMatchObject({ status: 409 });
           const third = await saveDraft({ ...native, meaning: 'another meaning' }, user!.id, 'hi');

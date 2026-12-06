@@ -83,6 +83,7 @@ export type ServerToken = {
   confirmedMerge?: HindiMerge;
   /** Exclusive source-token end for each multiword dictionary reading starting here. */
   dictionarySpanEnds?: Record<string, number>;
+  dictionaryGroup?: { last: number; surface: string; separated: boolean };
   /** Lookup shared by the printed parts of a phrase separated by a negative particle. */
   phraseReading?: ServerToken;
   lastTokenIdx?: number;

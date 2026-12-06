@@ -49,7 +49,7 @@
       : 'Mark this entry correct in this context.'}
     onclick={() => void toggle()}
     >{selectedBy === 'ai' ? '✦' : '✓'}
-    {saving ? 'Saving…' : selectedBy === 'human' ? 'Confirmed here' : 'Confirm here'}</button
+    {saving ? 'Saving…' : selectedBy === 'human' ? 'Entry confirmed' : 'Confirm entry'}</button
   >
   {#if error}<span role="alert">{error}</span>{/if}
 {/if}

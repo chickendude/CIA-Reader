@@ -82,7 +82,7 @@ export async function importOfficialBook(textId: string, userId: string): Promis
     for (const chapter of chapters) {
       const chapterId = randomUUID();
       await tx.insert(schema.textChapters).values({ id: chapterId, textId: copyId, idx: chapter.idx,
-        title: chapter.title, body: chapter.body, tokenCount: chapter.tokenCount });
+        title: chapter.title, body: chapter.body, tokenCount: chapter.tokenCount, dictionarySplits: chapter.dictionarySplits });
       await tx.execute(sql`INSERT INTO text_tokens(chapter_id,idx,surface,lemma_id,lemma_candidates,features,
           is_ambiguous,is_oov,is_word,sentence_idx,romanization,number_forms,bbox)
         SELECT ${chapterId},idx,surface,lemma_id,lemma_candidates,features,is_ambiguous,is_oov,is_word,

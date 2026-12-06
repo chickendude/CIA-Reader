@@ -134,7 +134,7 @@
       ? `AI checks send the passages and candidate definitions to ${data.aiModel}.`
       : 'Set OPENAI_API_KEY to enable AI checks.'}</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    {#each rows as { token, chapterIdx, context, surface, status, key, spanEntries } (key)}
+    {#each rows as { token, chapterIdx, context, surface, status, key, spanEntries, reason } (key)}
       {@const candidates = [{ lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '', glossDefault: token.glossDefault, selectedBy: token.selectedBy }, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
       <article>
         <header>
@@ -143,6 +143,7 @@
           <a href={readerChapterHref(data.result.book.id, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
         <p class="sentence" lang="hi">{context.before}<mark>{context.match}</mark>{context.after}</p>
+        {#if reason}<p class="review-note"><strong>Saved review note</strong> {reason}</p>{/if}
         {#if status === 'unparsed' || candidates.length === 0}
           <Button href={`/dictionary/hi?view=review&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>
         {:else}

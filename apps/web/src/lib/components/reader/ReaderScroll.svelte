@@ -91,7 +91,8 @@
       return tokens;
     }
     return tokens.map((t) => {
-      t = contextOverrides.get(t.id) ?? t;
+      const choice = contextOverrides.get(t.id);
+      if (choice) t = { ...choice, dictionaryGroup: t.dictionaryGroup };
       let next = withLemmaCorrection(t, lemmaCorrections.get(t.id));
       if (next.lemmaId && statusOverrides.has(next.lemmaId)) {
         next = { ...next, status: statusOverrides.get(next.lemmaId)! };

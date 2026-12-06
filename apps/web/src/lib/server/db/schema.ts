@@ -1163,6 +1163,7 @@ export const textChapters = pgTable(
     title: text('title'),
     body: text('body').notNull(),
     hindiReviewRevision: uuid('hindi_review_revision'),
+    dictionarySplits: jsonb('dictionary_splits').$type<{ start: number; end: number; surface: string }[]>().notNull().default([]),
     // Cheap precompute on insert. The reader's library cards and
     // progress bars need it; computing it on read is wasteful.
     tokenCount: integer('token_count').notNull().default(0),

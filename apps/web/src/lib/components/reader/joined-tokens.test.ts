@@ -63,6 +63,33 @@ describe('multiword Hindi dictionary entries in the reader', () => {
     expect(result[2]).toBe(printed[4]);
   });
 
+  it('keeps an ordinal पहले separate but joins the temporal reading of के पहले', () => {
+    const before = { ...compound, lemmaId: 'before', headword: 'के पहले', pos: 'ADP' };
+    const words = [
+      token(0, 'के', { lemmaId: 'of', selectedBy: 'ai', candidates: [before], dictionarySpanEnds: { before: 3 } }),
+      token(1, ' ', { isWord: false }),
+      token(2, 'पहले', { lemmaId: 'first', headword: 'पहला', pos: 'ADJ', selectedBy: 'ai' }),
+    ];
+    expect(joinDictionaryEntries(words)).toMatchObject([
+      { surface: 'के', lemmaId: 'of', candidates: [] }, { surface: ' ' }, { surface: 'पहले', lemmaId: 'first' },
+    ]);
+    expect(joinDictionaryEntries([...words.slice(0, 2), { ...words[2]!, headword: 'पहले', pos: 'ADV' }]))
+      .toMatchObject([{ surface: 'के पहले' }]);
+  });
+
+  it('restores individual readings for a saved split, including words with no standalone entry', () => {
+    const split = { last: 2, surface: 'अस्त-व्यस्त', separated: true };
+    const first = { ...printed[0]!, dictionaryGroup: split };
+    expect(joinDictionaryEntries([first, ...printed.slice(1)])[0]).toMatchObject({
+      surface: 'अस्त', lemmaId: 'part', candidates: [], dictionaryGroup: split,
+    });
+    const noEntry = { ...first, lemmaId: compound.lemmaId, candidates: [] };
+    expect(joinDictionaryEntries([noEntry, ...printed.slice(1)])[0])
+      .toMatchObject({ surface: 'अस्त', lemmaId: null, isOov: true, candidates: [] });
+    const stale = { ...first, dictionaryGroup: { ...split, surface: 'different passage' } };
+    expect(joinDictionaryEntries([stale, ...printed.slice(1)])[0]).toMatchObject({ surface: 'अस्त-व्यस्त' });
+  });
+
   it('retains alternative entries for the whole word', () => {
     const other = { ...compound, lemmaId: 'other', pos: 'NOUN' };
     const first = { ...printed[0]!, candidates: [compound, other], dictionarySpanEnds: { compound: 3, other: 3 } };

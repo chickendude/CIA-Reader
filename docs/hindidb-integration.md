@@ -129,8 +129,10 @@ a previously unparsed word, the review lists and unparsed count reflect it on th
 next load. The other review lists show unparsed spellings by frequency and ambiguous
 reader tokens, including overlapping phrases.
 
-In the reader or review page, **Confirm here** saves a human context choice;
-click a confirmed entry again to clear it. Multiple entries can be confirmed.
+On the review page, **Confirm entry** records that the entry fits this occurrence.
+Click a confirmed entry again to clear it. The review page shows the saved reason
+when one is available. In the reader, **Split** separates a dictionary phrase
+for that occurrence. Open the first word and choose **Undo split** to restore grouping. Multiple entries can be confirmed.
 Book owners can review their own books, and staff can review Official books.
 Changes update the reader immediately, retain imported evidence and review
 history, and use a version check to reject stale saves.

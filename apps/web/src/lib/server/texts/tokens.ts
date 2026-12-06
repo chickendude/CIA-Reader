@@ -83,6 +83,7 @@ export type RenderedToken = {
   confirmedMerge?: HindiMerge;
   /** Exclusive source-token end for each multiword dictionary reading starting here. */
   dictionarySpanEnds?: Record<string, number>;
+  dictionaryGroup?: { last: number; surface: string; separated: boolean };
   lastTokenIdx?: number;
   bookFrequency?: number;
   correctedByViewer?: boolean;
@@ -194,6 +195,7 @@ export async function loadChapterTokens(
 
   const [analysis] = await db.select({
     language: schema.texts.language,
+    dictionarySplits: schema.textChapters.dictionarySplits,
     stale: sql<boolean>`${schema.hindiChapterAnalyses.revision} IS DISTINCT FROM
       (SELECT revision FROM hindi_dictionary_state WHERE id=1)`,
     hasHindiAnalysis: sql<boolean>`${schema.hindiChapterAnalyses.chapterId} IS NOT NULL`,
@@ -561,14 +563,18 @@ export async function loadChapterTokens(
   ]);
   if (analysis?.hasHindiAnalysis && grouped.some(t => t.features.Compound === 'Yes' ||
     t.candidates.some(c => c.features.Compound === 'Yes'))) {
-    const compounds = await db.execute<{ start_idx: number; end_idx: number; lemma_id: string }>(sql`
-      SELECT start_idx, max(end_idx)::int end_idx, lemma_id FROM hindi_occurrences
+    const compounds = await db.execute<{ start_idx: number; end_idx: number; source_start: number; source_end: number; lemma_id: string }>(sql`
+      SELECT start_idx, max(end_idx)::int end_idx, min(source_start)::int source_start, max(source_end)::int source_end, lemma_id FROM hindi_occurrences
       WHERE chapter_id=${chapterId} AND end_idx > start_idx + 1
       GROUP BY start_idx, lemma_id`);
     const byIndex = new Map(grouped.map(t => [t.idx, t]));
+    const splits = new Map(analysis.dictionarySplits.map(s => [s.start + '/' + s.end, s]));
     for (const match of compounds) {
       const anchor = byIndex.get(match.start_idx);
-      if (anchor) (anchor.dictionarySpanEnds ??= {})[match.lemma_id] = match.end_idx;
+      if (!anchor) continue;
+      (anchor.dictionarySpanEnds ??= {})[match.lemma_id] = match.end_idx;
+      const split = splits.get(match.source_start + '/' + match.source_end);
+      if (split) anchor.dictionaryGroup = { last: match.end_idx - 1, surface: split.surface, separated: true };
     }
   }
   if (canVerifyContext && analysis?.hasHindiAnalysis) {

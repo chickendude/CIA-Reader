@@ -93,17 +93,43 @@ export async function persistHindiTokens(
   });
 }
 
-async function mergeChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
-  const { chapter, hash, analysis } = await lockChapter(tx, chapterId);
+export async function setDictionarySplit(
+  chapterId: string,
+  first: number,
+  last: number,
+  surface: string,
+  separated: boolean,
+  actor: Pick<User, 'id' | 'role'>,
+) {
+  await db.transaction(async tx => {
+    const { chapter } = await editableHindiChapter(tx, chapterId, actor);
+    const [match] = await tx.select({ start: schema.hindiOccurrences.sourceStart, end: schema.hindiOccurrences.sourceEnd })
+      .from(schema.hindiOccurrences).where(and(eq(schema.hindiOccurrences.chapterId, chapterId),
+        eq(schema.hindiOccurrences.startIdx, first), eq(schema.hindiOccurrences.endIdx, last + 1))).limit(1);
+    if (!match || last <= first || [...chapter.body].slice(match.start, match.end).join('') !== surface)
+      error(409, 'This phrase changed. Reopen it before saving.');
+    const remaining = chapter.dictionarySplits.filter(s => s.start !== match.start || s.end !== match.end);
+    if (separated) remaining.push({ ...match, surface });
+    await tx.update(schema.textChapters).set({ dictionarySplits: remaining }).where(eq(schema.textChapters.id, chapterId));
+  });
+}
+
+async function editableHindiChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
+  const locked = await lockChapter(tx, chapterId);
   const [book] = await tx
     .select()
     .from(schema.texts)
-    .where(eq(schema.texts.id, chapter.textId))
+    .where(eq(schema.texts.id, locked.chapter.textId))
     .for('share');
   if (!book || book.language !== 'hi' || !(await canReadText(actor, book)))
     error(404, 'Book not found');
   if (book.visibility === 'official' ? !isCuratorOrAdmin(actor) : actor.id !== book.ownerId)
-    error(403, 'Only the owner or Official library staff can merge this occurrence');
+    error(403, 'Only the owner or Official library staff can change this grouping.');
+  return locked;
+}
+
+async function mergeChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
+  const { chapter, hash, analysis } = await editableHindiChapter(tx, chapterId, actor);
   if (!analysis) error(409, 'Process the chapter before merging its words.');
   const tokens = await tx
     .select({
