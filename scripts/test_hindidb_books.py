@@ -89,6 +89,15 @@ class ImportTests(unittest.TestCase):
             )[2],
             "confirmed",
         )
+        multiple = {**choice, "selected_entries": ["noun", "verb"]}
+        self.assertEqual(
+            choice_status(multiple, "खाना", 3, supported, identities),
+            ([], ["uuid-noun", "uuid-verb"], "uncertain"),
+        )
+        self.assertEqual(
+            choice_status({**multiple, "origin": "human"}, "खाना", 3, supported, identities)[2],
+            "confirmed",
+        )
         for change in ({"current_sentence": "खाना था।"}, {"current_surface": "खाने"}):
             self.assertEqual(
                 choice_status({**choice, **change}, "खाना", 3, supported, identities)[

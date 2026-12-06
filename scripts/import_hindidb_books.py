@@ -170,7 +170,13 @@ def choice_status(choice, body, offset, supported, identities):
     )
     status = "needs_review" if stale else choice["outcome"]
     if not stale and status == "selected":
-        status = "confirmed" if choice["origin"] == "human" else "ai_suggested"
+        if choice["origin"] == "human":
+            status = "confirmed"
+        else:
+            selected = sorted(set(selected))
+            if len(selected) != 1:
+                return [], sorted(expected), "uncertain"
+            status = "ai_suggested"
     return selected, sorted(expected), status
 
 

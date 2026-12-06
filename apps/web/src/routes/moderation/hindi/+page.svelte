@@ -19,13 +19,8 @@
   let busy = $state(false);
   let message = $state('');
   const rows = $derived(data.result?.occurrences ?? []);
-  const queue = $derived(rows.filter(({ token, status, spanEntries }, index) =>
-    token.canVerifyContext && token.lemmaId && token.candidates.length > 0
-    && spanEntries.length === token.candidates.length + 1
-    && status !== 'unparsed' && status !== 'none_fit' && status !== 'uncertain'
-    && rows.findIndex(row => row.token.id === token.id) === index
-    && !token.selectedBy && !token.candidates.some((candidate) => candidate.selectedBy),
-  ).slice(0, 5));
+  const nextChecks = $derived(data.result?.nextAiChecks ?? []);
+  let stopping = $state(false);
   let draft = $state<string | null>(null);
   const word = $derived(draft ?? data.query);
   let timer: ReturnType<typeof setTimeout>;
@@ -33,6 +28,7 @@
   let searchVersion = 0;
 
   beforeNavigate(({ type }) => {
+    if (busy) stopping = true;
     if (type === 'link' || type === 'popstate') {
       clearTimeout(timer);
       searchVersion++;
@@ -66,26 +62,52 @@
     }, value ? 180 : 0);
   }
 
-  async function runAi() {
+  async function runAi(all: boolean) {
+    if (busy || !data.result) return;
     busy = true;
+    stopping = false;
     let saved = 0;
-    const batch = [...queue];
+    let skipped = 0;
     try {
-      for (const row of batch) {
-        message = `Checking ${saved + 1} of ${batch.length}…`;
-        const res = await fetch(`/api/v1/tokens/${row.token.id}/hindi-context/ai`, { method: 'POST' });
+      let batch = nextChecks;
+      if (all) {
+        message = 'Finding eligible occurrences…';
+        const params = new URLSearchParams({ status: data.status, q: data.query });
+        const res = await fetch(`/api/v1/texts/${data.result.book.id}/hindi-review/ai-queue?${params}`);
+        if (!res.ok) throw new Error((await res.json()).message ?? 'Could not load eligible occurrences');
+        batch = await res.json();
+      }
+      if (!batch.length) {
+        message = 'No eligible occurrences for these filters.';
+        return;
+      }
+      for (const check of batch) {
+        if (stopping) break;
+        message = `Checking ${saved + skipped + 1} of ${batch.length}…`;
+        const res = await fetch(`/api/v1/tokens/${check.id}/hindi-context/ai?version=${check.version}`, { method: 'POST' });
+        // A word can disappear or acquire a saved choice while a longer batch runs.
+        if (res.status === 204 || (all && (res.status === 404 || res.status === 409))) {
+          skipped++;
+          continue;
+        }
         if (!res.ok) throw new Error((await res.json()).message ?? 'AI verification failed');
         saved++;
       }
       message = '';
-      pushToast({ kind: 'success', message: `Saved ${saved} AI ${saved === 1 ? 'suggestion' : 'suggestions'}.` });
+      const summary = `${saved} AI ${saved === 1 ? 'check' : 'checks'} saved.`;
+      pushToast({ kind: 'success', message: [stopping && 'Stopped.', summary, skipped && `${skipped} skipped.`].filter(Boolean).join(' ') });
     } catch (e) {
       message = `${saved} saved. ${(e as Error).message}`;
     } finally {
-      if (saved) await invalidateAll();
-      busy = false;
+      try {
+        if (saved || skipped) await invalidateAll();
+      } finally {
+        busy = false;
+        stopping = false;
+      }
     }
   }
+
 </script>
 
 <svelte:head><title>Hindi dictionary review | Parhiba</title></svelte:head>
@@ -124,9 +146,15 @@
 
     <div class="summary">
       {#if rows.length}
-        <Button disabled={busy || !data.aiConfigured || queue.length === 0} onclick={() => void runAi()}>
-          {busy ? 'Checking…' : `AI check next ${queue.length}`}
+        <Button disabled={busy || !data.aiConfigured || nextChecks.length === 0} onclick={() => void runAi(false)}>
+          AI check next {nextChecks.length}
         </Button>
+        <Button disabled={busy || !data.aiConfigured || !data.result.hasAiAlternatives} onclick={() => void runAi(true)}>
+          AI check all
+        </Button>
+        {#if busy}
+          <Button disabled={stopping} onclick={() => stopping = true}>{stopping ? 'Stopping…' : 'Stop'}</Button>
+        {/if}
       {/if}
     </div>
     {#if !rows.length}<p class="count">No occurrences match this filter.</p>{/if}
@@ -139,7 +167,7 @@
       <article>
         <header>
           <h2 lang="hi">{surface}</h2>
-          <span class="status">{reviewStatusLabels[status]}</span>
+          <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)' : reviewStatusLabels[status]}</span>
           <a href={readerChapterHref(data.result.book.id, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
         <p class="sentence" lang="hi">{context.before}<mark>{context.match}</mark>{context.after}</p>
@@ -168,7 +196,7 @@
   .heading, .summary, header, .candidate {
     display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1rem;
   }
-  .heading, .summary, .candidate { justify-content: space-between; }
+  .heading, .candidate { justify-content: space-between; }
   .heading { margin-bottom: 1rem; }
   .heading :global(header) { margin-bottom: 0; }
   .filters {

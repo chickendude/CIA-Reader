@@ -145,7 +145,11 @@ async function reviewIndex(connection: Pick<DB, 'execute'>, textId: string) {
   }
 }
 
-export async function bookAttention(textId: string, userId: string, query: string, offset: number, filter: ReviewFilter) {
+function hasAiAlternatives(row: ReviewOccurrence) {
+  return (row.status === 'unconfirmed' || row.status === 'needs_review') && (row.ids?.length ?? 0) > 1;
+}
+
+export async function bookAttention(textId: string, userId: string, query: string, offset: number | 'ai', filter: ReviewFilter) {
   // A concurrent edit must not put new occurrences under an older version.
   const [index, ignored] = await db.transaction(async tx => Promise.all([
     reviewIndex(tx, textId),
@@ -163,13 +167,17 @@ export async function bookAttention(textId: string, userId: string, query: strin
     if (ignoredIds.has(row.id)) continue;
     if (needle && !row.surface.toLowerCase().includes(needle)) continue;
     const filters: ReviewFilter[] = [row.status];
-    // An unconfirmed span has competing entries, even before a reviewer records uncertainty.
-    if (row.status === 'unconfirmed') filters.push('uncertain');
+    // A missing entry is a specific reason the AI could not choose.
+    if (row.status === 'none_fit') filters.push('uncertain');
     if (row.status !== 'ai_suggested' && row.status !== 'confirmed') filters.push('attention');
     for (const key of filters) counts[key] = (counts[key] ?? 0) + 1;
     if (filters.includes(filter)) matches.push(row);
   }
   const total = matches.length;
+  if (offset === 'ai') {
+    const rows = matches.filter(hasAiAlternatives);
+    return { counts, total, offset: 0, rows, hasAiAlternatives: rows.length > 0 };
+  }
   offset = Math.min(offset, Math.max(0, Math.ceil(total / 20) - 1) * 20);
-  return { counts, total, offset, rows: matches.slice(offset, offset + 20) };
+  return { counts, total, offset, rows: matches.slice(offset, offset + 20), hasAiAlternatives: matches.some(hasAiAlternatives) };
 }

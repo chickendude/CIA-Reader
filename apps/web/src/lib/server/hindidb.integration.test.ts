@@ -256,13 +256,34 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           ]);
           const { loadHindiContextChoices } = await import('./texts/hindi-context.js');
           const { loadChapterTokens } = await import('./texts/tokens.js');
-          const { reviewPage } = await import('./texts/hindi-review.js');
+          const { reviewPage, reviewAiQueue } = await import('./texts/hindi-review.js');
           const attention = (status: ReviewFilter = 'attention') =>
             reviewPage(text!.id, { ...user!, role: 'admin' }, 0, '', status);
-          expect(await attention('uncertain')).toMatchObject({
-            total: 1, attentionCounts: { attention: 1, uncertain: 1, unconfirmed: 1 },
+          expect(await attention('uncertain')).toMatchObject({ total: 0, occurrences: [] });
+          expect(await attention('unconfirmed')).toMatchObject({
+            total: 1, attentionCounts: { attention: 1, unconfirmed: 1 },
             occurrences: [{ surface: 'खाना', status: 'unconfirmed' }],
           });
+          const actor = { ...user!, role: 'admin' as const };
+          const pendingChecks = await reviewAiQueue(text!.id, actor, 'खाना', 'unconfirmed');
+          expect(pendingChecks).toHaveLength(1);
+          expect(pendingChecks).toEqual((await attention('unconfirmed')).nextAiChecks);
+          expect(await reviewAiQueue(text!.id, actor, 'different', 'unconfirmed')).toEqual([]);
+          const { saveHindiContextChoice } = await import('./texts/hindi-context.js');
+          const { id, version } = pendingChecks[0]!;
+          await expect(saveHindiContextChoice(id, entries.map(e => e.id), version, actor,
+            { model: 'test', reason: 'Two readings', outcome: 'selected' })).rejects.toMatchObject({ status: 400 });
+          for (const outcome of ['uncertain', 'none_fit'] as const) {
+            await saveHindiContextChoice(id, [], version, actor, { model: 'test', reason: 'Cannot choose', outcome });
+            expect(await attention('uncertain')).toMatchObject({
+              total: 1, attentionCounts: { attention: 1, uncertain: 1 },
+              occurrences: [{ status: outcome, reason: 'Cannot choose' }],
+            });
+            expect(await attention('unconfirmed')).toMatchObject({ total: 0 });
+            expect(await attention('ai_suggested')).toMatchObject({ total: 0 });
+            expect((await loadHindiContextChoices(chapter!.id)).get(0)?.selectedLemmaIds).toEqual([]);
+            await tx.delete(schema.hindiContextChoices).where(eq(schema.hindiContextChoices.chapterId, chapter!.id));
+          }
           // An imported review can remember two spellings even if only one entry survived.
           const [removed] = await tx.delete(schema.hindiOccurrences)
             .where(eq(schema.hindiOccurrences.lemmaId, entries[1]!.id)).returning();
@@ -295,7 +316,6 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(selectedToken!.candidates.map((c) => c.lemmaId)).toContain(entries[0]!.id);
           expect(await attention()).toMatchObject({ total: 0, occurrences: [], attentionCounts: { attention: 0, ai_suggested: 1 } });
           expect(await attention('ai_suggested')).toMatchObject({ total: 1, occurrences: [{ status: 'ai_suggested', reason: 'Imported reading.' }] });
-          const { saveHindiContextChoice } = await import('./texts/hindi-context.js');
           await saveHindiContextChoice(selectedToken!.id,[entries[1]!.id],selectedToken!.contextVersion!,user!);
           const [confirmed] = (await loadChapterTokens(chapter!.id,user!.id))!;
           expect(confirmed!.selectedBy).toBe('human');
@@ -303,6 +323,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             total: 1, occurrences: [{ status: 'confirmed' }], attentionCounts: { attention: 0, confirmed: 1 },
           });
           expect(await attention('uncertain')).toMatchObject({ total: 0, occurrences: [] });
+          expect(await reviewAiQueue(text!.id, actor, '', 'confirmed')).toEqual([]);
           expect(await attention('ai_suggested')).toMatchObject({ total: 0, occurrences: [] });
           await expect(saveHindiContextChoice(confirmed!.id,[entries[0]!.id],confirmed!.contextVersion!,{...user!,role:'admin'},
             {model:'test',reason:'test',outcome:'selected'})).rejects.toMatchObject({status:409});

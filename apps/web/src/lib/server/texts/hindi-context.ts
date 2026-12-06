@@ -88,7 +88,7 @@ export async function saveHindiContextChoice(
     const [offset] = await tx.execute(sql`SELECT COALESCE(sum(char_length(surface)),0)::int AS start
       FROM text_tokens WHERE chapter_id=${token.chapterId} AND idx<${token.idx}`);
     const start = Number(offset?.start ?? 0);
-    const choices = await loadHindiContextChoices(token.chapterId);
+    const choices = await loadHindiContextChoices(token.chapterId, [start]);
     const candidateIds = token.lemmaCandidates.flatMap((c) => (c.lemmaId ? [c.lemmaId] : []));
     if (contextVersion(candidateIds, choices.get(start)) !== expectedVersion)
       throw new ContextChoiceError('This selection changed. Reopen the word before saving.', 409);
@@ -116,6 +116,8 @@ export async function saveHindiContextChoice(
     const ids = [...new Set(selected)];
     if (ids.some((id) => !supported.has(id)))
       throw new ContextChoiceError('Choose a supported dictionary entry', 400);
+    if (ai && ids.length !== (ai.outcome === 'selected' ? 1 : 0))
+      throw new ContextChoiceError('An AI suggestion requires exactly one entry. Abstentions require none.', 400);
     const spans = new Map<number, string[]>();
     for (const o of occurrences)
       spans.set(o.sourceEnd, [...(spans.get(o.sourceEnd) ?? []), o.lemmaId]);

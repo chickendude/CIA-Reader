@@ -1,4 +1,4 @@
-import type { ReviewFilter } from '$lib/dictionary/review-status';
+import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
 import { bookAttention } from './hindi-attention.js';
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -8,7 +8,7 @@ import type { User } from '../db/schema.js';
 import { canReadText } from '../auth/can-read.js';
 import { isCuratorOrAdmin } from '../dictionary/permissions.js';
 import { ContextChoiceError, currentHindiChoiceStatus, saveHindiContextChoice } from './hindi-context.js';
-import { loadChapterTokens } from './tokens.js';
+import { loadChapterTokens, type RenderedToken } from './tokens.js';
 import { hindiContextPassage, suggestHindiContext } from '../hindi-ai.js';
 
 type Actor = Pick<User, 'id' | 'role'>;
@@ -29,13 +29,7 @@ export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
     .orderBy(schema.texts.title);
 }
 
-export async function reviewPage(
-  textId: string,
-  actor: Actor,
-  offset = 0,
-  query = '',
-  filter: ReviewFilter = 'attention',
-) {
+async function reviewBook(textId: string, actor: Actor) {
   if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
   const [text] = await db
     .select()
@@ -44,7 +38,58 @@ export async function reviewPage(
     .limit(1);
   if (!text || !(await canReadText(actor, text)))
     throw new ContextChoiceError('Book not found', 404);
-  const { rows, counts, total, offset: pageOffset } = await bookAttention(textId, actor.id, query, offset, filter);
+  return text;
+}
+
+type AiCheck = { id: string; version: string };
+
+function aiCheck(token: RenderedToken, status: ReviewStatus, ids: string[]): AiCheck | undefined {
+  if ((status === 'unconfirmed' || status === 'needs_review') && token.canVerifyContext
+      && token.contextVersion && token.lemmaId && !token.selectedBy && !token.ignoredHere
+      && ids.includes(token.lemmaId) && token.candidates.length > 0 && ids.length === token.candidates.length + 1
+      && token.candidates.every(c => !c.selectedBy && ids.includes(c.lemmaId))) {
+    return { id: token.id, version: token.contextVersion };
+  }
+}
+
+// Take a snapshot before any checks change the filtered list or its pagination.
+export async function reviewAiQueue(textId: string, actor: Actor, query: string, filter: ReviewFilter) {
+  await reviewBook(textId, actor);
+  const { rows } = await bookAttention(textId, actor.id, query, 'ai', filter);
+  if (!rows.length) return [];
+  const current = await db.execute<{ id: string }>(sql`
+    SELECT ch.id FROM text_chapters ch JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
+    JOIN hindi_dictionary_state d ON d.id=1 AND d.revision=a.revision WHERE ch.text_id=${textId}`);
+  const currentChapters = new Set(current.map(ch => ch.id));
+  const byChapter = Map.groupBy(rows.filter(row => currentChapters.has(row.chapter_id)), row => row.chapter_id);
+  const checks = new Map<string, AiCheck>();
+  for (const [chapterId, chapterRows] of byChapter) {
+    // Limit the token IDs in each database query for books with many unresolved entries.
+    for (let i = 0; i < chapterRows.length; i += 250) {
+      const batch = chapterRows.slice(i, i + 250);
+      const starts = new Map(batch.map(row => [row.id, row.start]));
+      const tokens = await loadChapterTokens(chapterId, actor.id, undefined, false, starts);
+      const byId = new Map(tokens?.map(token => [token.id, token]));
+      for (const row of batch) {
+        const token = byId.get(row.id);
+        const check = token && aiCheck(token, row.status, row.ids ?? []);
+        if (check) checks.set(row.id, check);
+      }
+    }
+  }
+  // Follow review order even when the same chapter has several different statuses.
+  return [...new Set(rows.map(row => row.id))].flatMap(id => checks.get(id) ?? []);
+}
+
+export async function reviewPage(
+  textId: string,
+  actor: Actor,
+  offset = 0,
+  query = '',
+  filter: ReviewFilter = 'attention',
+) {
+  const text = await reviewBook(textId, actor);
+  const { rows, counts, total, offset: pageOffset, hasAiAlternatives } = await bookAttention(textId, actor.id, query, offset, filter);
   const chapters = new Map<string, Map<string, number>>();
   for (const row of rows) {
     const starts = chapters.get(row.chapter_id) ?? new Map<string, number>();
@@ -89,10 +134,16 @@ export async function reviewPage(
     return [{ token, context, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
       reason: reasonBySpan.get(token.id + ':' + row.stop), chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
   });
-  return { book: { id: text.id, title: text.title }, attentionCounts: counts, total, offset: pageOffset, occurrences };
+  const next = new Map<string, AiCheck>();
+  for (const row of occurrences) {
+    const check = aiCheck(row.token, row.status, row.spanEntries);
+    if (check) next.set(check.id, check);
+    if (next.size === 5) break;
+  }
+  return { book: { id: text.id, title: text.title }, nextAiChecks: [...next.values()], hasAiAlternatives, attentionCounts: counts, total, offset: pageOffset, occurrences };
 }
 
-export async function reviewTokenWithAi(tokenId: string, actor: Actor) {
+export async function reviewTokenWithAi(tokenId: string, actor: Actor, expectedVersion?: string) {
   if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
   const [row] = await db
     .select({ token: schema.textTokens, text: schema.texts })
@@ -110,6 +161,7 @@ export async function reviewTokenWithAi(tokenId: string, actor: Actor) {
     throw new ContextChoiceError('Reprocess this chapter before verifying its entries', 409);
   const tokens = await loadChapterTokens(row.token.chapterId, actor.id);
   const token = tokens?.find((t) => t.id === tokenId);
+  if (expectedVersion && (token?.contextVersion !== expectedVersion || token.ignoredHere)) return null;
   if (!token?.canVerifyContext || !token.contextVersion || !token.lemmaId)
     throw new ContextChoiceError('Cannot verify this occurrence', 403);
   if (token.selectedBy === 'human' || token.candidates.some((c) => c.selectedBy === 'human'))
@@ -138,6 +190,8 @@ export async function reviewTokenWithAi(tokenId: string, actor: Actor) {
     actor,
     suggestion,
   );
+  // The batch reloads the review page once after saving its checks.
+  if (expectedVersion) return { reason: suggestion.reason };
   return {
     token: (await loadChapterTokens(token.chapterId, actor.id, row.text.id))?.find((t) => t.id === tokenId),
     reason: suggestion.reason,

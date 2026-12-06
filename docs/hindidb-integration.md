@@ -137,12 +137,17 @@ Book owners can review their own books, and staff can review Official books.
 Changes update the reader immediately, retain imported evidence and review
 history, and use a version check to reject stale saves.
 
-The staff review page offers **AI check next N** for up to five unselected
-occurrences on the current page. It uses `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and
-`OPENAI_MODEL` only when clicked. The precise occurrence, surrounding passage,
+Staff can use **AI check next N** for up to five eligible occurrences on the
+current page or **AI check all** for every eligible occurrence matching the book,
+word, and status filters across all pages. Keep the page open while checks run.
+**Stop** finishes the current check and keeps saved results. The checks use
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` when started. The precise occurrence, surrounding passage,
 and supported dictionary candidates are sent to the configured provider.
 Suggestions remain labelled as AI; human confirmations are never overwritten.
-Unsupported IDs are rejected and uncertain or no-match answers are retained.
+An AI check suggests one entry only when the passage identifies it. Competing
+readings and a possible missing entry appear under **Uncertain**. The **No
+fitting entry** filter narrows that list to explicit no-match answers. Choices
+still awaiting a decision appear under **Unconfirmed**.
 The original HindiDB directory is not needed for these review tools.
 
 ## Counts

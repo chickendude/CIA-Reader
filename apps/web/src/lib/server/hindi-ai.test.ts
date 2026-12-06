@@ -48,6 +48,15 @@ it('keeps supported AI suggestions distinct from human confirmation', async () =
   const request = JSON.parse(fetchImpl.mock.calls[0]![1].body);
   expect(JSON.parse(request.messages[1].content)).toEqual(input);
 });
+it('records competing entries as uncertain without picking either', async () => {
+  const options = {
+    apiKey: 'test',
+    fetchImpl: response({ outcome: 'selected', entryIds: ['number', 'adjective'], reason: 'Both readings fit.' }),
+  };
+  expect(await suggestHindiContext(input, options)).toMatchObject({
+    outcome: 'uncertain', entryIds: [], reason: 'Both readings fit.',
+  });
+});
 it('rejects invented IDs and accepts explicit abstentions', async () => {
   await expect(
     suggestHindiContext(input, {
