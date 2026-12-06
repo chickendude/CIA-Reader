@@ -528,8 +528,8 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           const workaround = await getWorkshopWord(loanId, 'hi');
           expect(await saveDraft({ ...workaround.draft, pos: 'NOUN' }, user!.id, 'hi')).toBe(loanId);
           expect((await searchWorkshop('hi', native.lemma, 10))).toEqual(expect.arrayContaining([
-            { id: nativeId, lemma: native.lemma, pos: 'NOUN', meaning: native.meaning, alternativeHeadwords: [] },
-            { id: loanId, lemma: native.lemma, pos: 'NOUN', meaning: loan.meaning, alternativeHeadwords: [] },
+            { id: nativeId, lemma: native.lemma, pos: 'NOUN', meaning: native.meaning, englishLoan: false, alternativeHeadwords: [] },
+            { id: loanId, lemma: native.lemma, pos: 'NOUN', meaning: loan.meaning, englishLoan: true, alternativeHeadwords: [] },
           ]));
           await expect(saveDraft(loan, user!.id, 'hi')).rejects.toMatchObject({ status: 409 });
           const third = await saveDraft({ ...native, meaning: 'another meaning' }, user!.id, 'hi');
@@ -670,8 +670,8 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           { textId: source!.id, idx: 0, body: 'एक दो तीन' },
           { textId: target!.id, idx: 0, body: 'एक' },
         ]).returning();
-        const [first, second, compound] = await tx.insert(schema.lemmas).values([0, 1, 2].map(() => ({
-          headword: randomUUID(), language: 'hi' as const, source: 'curator' as const, script: 'Deva', pos: 'NOUN',
+        const [first, second, compound] = await tx.insert(schema.lemmas).values(['एक', 'दो', 'एक दो'].map(word => ({
+          headword: word + randomUUID(), language: 'hi' as const, source: 'curator' as const, script: 'Deva', pos: 'NOUN',
         }))).returning();
         await tx.insert(schema.textTokens).values([
           ...['एक', ' ', 'दो', ' ', 'तीन'].map((surface, idx) => ({
@@ -688,6 +688,15 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           { chapterId: chapter!.id, startIdx: 0, endIdx: 3, sourceStart: 0, sourceEnd: 5, lemmaId: compound!.id, rules: [] },
         ]);
         await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        const { lemmaBookFrequency, lemmaBookFrequencies } = await import('./texts/book-frequency.js');
+        const phraseId = compound!.id;
+        expect((await lemmaBookFrequencies(source!.id, [phraseId])).get(phraseId)).toBe(1);
+        expect(await lemmaBookFrequency(source!.id, phraseId)).toEqual({ book: 1, text: 1 });
+        expect(await lemmaBookFrequency(target!.id, phraseId)).toEqual({ book: 1, text: 1 });
+        await tx.update(schema.textChapters).set({ dictionarySplits: [{ start: 0, end: 5, surface: 'एक दो' }] })
+          .where(eq(schema.textChapters.id, chapter!.id));
+        expect(await lemmaBookFrequency(source!.id, phraseId)).toEqual({ book: 0, text: 0 });
+        await tx.update(schema.textChapters).set({ dictionarySplits: [] }).where(eq(schema.textChapters.id, chapter!.id));
         // The first word splits its weight between two readings. The second is matched only by the phrase.
         expect(await compareBooks(target!, source!.id, 33, 100)).toMatchObject({ kind: 'estimate', coverage: 100 });
         const limit = await compareBooks(target!, source!.id, 67, 100);
@@ -717,6 +726,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
         // Ignoring an ambiguous word removes both weighted readings for this reader.
         await tx.execute(sql`INSERT INTO reader_ignored_tokens (user_id,token_id)
           SELECT ${reader!.id},id FROM text_tokens WHERE chapter_id=${chapter!.id} AND idx IN (0,4)`);
+        expect(await lemmaBookFrequency(source!.id, phraseId, reader!.id)).toEqual({ book: 0, text: 0 });
         const personal = await officialDeckRows(source!, reader!.id);
         expect(personal.map(row => [row.id,row.frequency,row.matches])).toEqual([[compound!.id,1,1]]);
         expect(await compareBooks(source!, target!.id, 100, 100, reader!.id)).toMatchObject({ coverage: 100, additionalWords: 0 });

@@ -1036,12 +1036,12 @@ describe('WordPopup — book frequency', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('shows "appears N× in this book" for a lemma token', async () => {
+  it.each([0, 5])('shows a book frequency of %i for a lemma token', async (count) => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: unknown) => {
         const url = String(input);
-        if (url.includes('/frequency')) return jres({ book: 5, text: 2 });
+        if (url.includes('/frequency')) return jres({ book: count, text: count });
         return jres({
           lemma: { id: 'lem-1', headword: 'etxe', pos: 'NOUN', glossDefault: null },
           translations: { personal: [], official: [], community: [] },
@@ -1057,7 +1057,7 @@ describe('WordPopup — book frequency', () => {
     });
     await waitFor(() => {
       const el = document.body.querySelector('[data-testid="book-frequency"]');
-      expect(el?.textContent).toContain('5');
+      expect(el?.querySelector('.sp-freq-count')?.textContent).toBe('x' + count);
     });
   });
 

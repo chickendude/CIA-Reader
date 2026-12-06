@@ -71,6 +71,46 @@ export async function resolveBookChapterScope(textId: string, userId?: string): 
 
 type HeadwordKey = { id?: string; headword: string; language: LanguageCode };
 
+// A phrase can be visible in the reader even when its first word has a separate
+// reading in the vocabulary totals. Count the dictionary spans for phrase entries.
+async function hindiPopupFrequencies(
+  chapterIds: string[],
+  entries: { id: string; headword: string }[],
+  userId?: string,
+) {
+  const phraseIds = entries.filter(entry => /\s/u.test(entry.headword)).map(entry => entry.id);
+  const entryIds = entries.map(entry => entry.id);
+  const storedCounts = sql`
+    SELECT f.lemma_id, f.occurrences FROM ${readerFrequencies('chapter', userId)} f
+    WHERE ${inArray(sql`f.chapter_id`, chapterIds)} AND ${inArray(sql`f.lemma_id`, entryIds)}
+  `;
+  // Older chapters only have token counts. Keep those when a book also has analyzed chapters.
+  const counts = phraseIds.length ? sql`
+    ${storedCounts} AND NOT (${inArray(sql`f.lemma_id`, phraseIds)} AND EXISTS (
+      SELECT FROM hindi_chapter_analyses a WHERE a.chapter_id=f.chapter_id
+    ))
+    UNION ALL
+    SELECT o.lemma_id, count(*) FROM hindi_occurrences o
+    JOIN text_chapters ch ON ch.id=o.chapter_id
+    JOIN hindi_chapter_analyses a ON a.chapter_id=o.chapter_id
+    WHERE ${inArray(sql`o.chapter_id`, chapterIds)} AND ${inArray(sql`o.lemma_id`, phraseIds)}
+      AND NOT EXISTS (
+        SELECT FROM jsonb_to_recordset(ch.dictionary_splits) split(start int, "end" int, surface text)
+        WHERE o.end_idx > o.start_idx+1 AND o.source_start < split."end" AND o.source_end > split.start
+          AND substring(ch.body FROM split.start+1 FOR split."end"-split.start)=split.surface
+      )
+      ${userId ? sql`AND NOT EXISTS (
+        SELECT FROM reader_ignored_tokens i JOIN text_tokens t ON t.id=i.token_id
+        WHERE i.user_id=${userId} AND t.chapter_id=o.chapter_id AND t.idx BETWEEN o.start_idx AND o.end_idx-1
+      )` : sql``}
+    GROUP BY o.lemma_id
+  ` : storedCounts;
+  const rows = await db.execute<{ id: string; n: number }>(sql`
+    SELECT lemma_id AS id, sum(occurrences)::int AS n FROM (${counts}) counted GROUP BY lemma_id
+  `);
+  return new Map(rows.map(row => [row.id, row.n]));
+}
+
 /**
  * Count occurrences of a *word* (by headword) — not a single lemma row — so the
  * tally rolls up every lemma row that shares the headword. The NLP and the
@@ -88,12 +128,8 @@ async function countHeadwordInChapters(
 ): Promise<number> {
   if (chapterIds.length === 0) return 0;
   if (lemma.language === 'hi' && lemma.id) {
-    const [row] = await db.select({ n: sql<number>`coalesce(sum(${schema.chapterWordFrequencies.occurrences}),0)::int` })
-      .from(userId ? sql`${readerFrequencies('chapter', userId)} AS chapter_word_frequencies` : schema.chapterWordFrequencies).where(and(
-        inArray(schema.chapterWordFrequencies.chapterId, chapterIds),
-        eq(schema.chapterWordFrequencies.lemmaId, lemma.id),
-      ));
-    return row?.n ?? 0;
+    const counts = await hindiPopupFrequencies(chapterIds, [{ id: lemma.id, headword: lemma.headword }], userId);
+    return counts.get(lemma.id) ?? 0;
   }
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
@@ -123,6 +159,10 @@ export async function lemmaBookFrequency(
     .limit(1);
   if (!lemma) return { book: 0, text: 0 };
   const { bookChapterIds, textChapterIds } = await resolveBookChapterScope(textId);
+  if (bookChapterIds === textChapterIds) {
+    const book = await countHeadwordInChapters(bookChapterIds, lemma, userId);
+    return { book, text: book };
+  }
   const [book, text] = await Promise.all([
     countHeadwordInChapters(bookChapterIds, lemma, userId),
     countHeadwordInChapters(textChapterIds, lemma, userId),
@@ -183,17 +223,10 @@ export async function lemmaBookFrequencies(
       counts.set(r.id, byHeadword.get(`${r.language}\0${r.headword}`) ?? 0);
     }
   }
-  const hindiIds = requested.filter((r) => r.language === 'hi').map((r) => r.id);
-  if (hindiIds.length) {
-    const hindiRows = await db.select({ id: sql<string>`${schema.chapterWordFrequencies.lemmaId}`, n: sql<number>`sum(${schema.chapterWordFrequencies.occurrences})::int` })
-      .from(userId ? sql`${readerFrequencies('chapter', userId)} AS chapter_word_frequencies` : schema.chapterWordFrequencies).where(and(
-        inArray(schema.chapterWordFrequencies.chapterId, bookChapterIds),
-        inArray(schema.chapterWordFrequencies.lemmaId, hindiIds),
-      )).groupBy(schema.chapterWordFrequencies.lemmaId);
-    for (const id of hindiIds) counts.set(id, 0);
-    for (const row of hindiRows) {
-      if (row.id !== null) counts.set(row.id, row.n);
-    }
+  const hindi = requested.filter(entry => entry.language === 'hi');
+  if (hindi.length) {
+    const frequencies = await hindiPopupFrequencies(bookChapterIds, hindi, userId);
+    for (const entry of hindi) counts.set(entry.id, frequencies.get(entry.id) ?? 0);
   }
   return counts;
 }

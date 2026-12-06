@@ -86,6 +86,8 @@ describe('WordTooltip gloss display', () => {
       anchorRect: ANCHOR,
     });
     expect(document.querySelector('.tip-title .tip-count [aria-hidden]')?.textContent).toBe('x6');
+    await view.rerender({ token: makeToken({ bookFrequency: 0 }), anchorRect: ANCHOR });
+    expect(document.querySelector('.tip-count [aria-hidden]')?.textContent).toBe('x0');
     await view.rerender({ token: makeToken({ lemmaId: null }), anchorRect: ANCHOR });
     expect(document.querySelector('.tip-count')).toBeNull();
   });

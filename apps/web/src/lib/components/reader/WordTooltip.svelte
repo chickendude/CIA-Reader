@@ -180,7 +180,7 @@
         <span class="tip-roman">{shownReading}</span>
       {/if}
     </div>
-    {#if token.bookFrequency && token.bookFrequency > 0}
+    {#if token.bookFrequency != null}
       <span class="tip-count">
         <span aria-hidden="true">x{token.bookFrequency}</span>
         <span class="sr-only">Appears {token.bookFrequency} {token.bookFrequency === 1 ? 'time' : 'times'} in this book</span>

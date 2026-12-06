@@ -1556,7 +1556,7 @@
   {#if token}
     <header class="sp-head">
       <div class="sp-title-actions">
-        {#if bookFrequency !== null && bookFrequency > 0}
+        {#if bookFrequency !== null}
           <span
             class="sp-freq-badge"
             data-testid="book-frequency"
