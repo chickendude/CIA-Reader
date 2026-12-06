@@ -76,6 +76,8 @@ def main():
         group_ids = {e['group_id']: str(uuid4()) for e in entries if e.get('group_id')}
         with conn.cursor().copy('COPY hindi_stage FROM STDIN') as copy:
             for entry in entries:
+                if entry['lemma'] == 'के बावजूद' and entry['pos'] == 'ADP':
+                    entry.setdefault('after_possessive_pronoun', True)
                 if entry.get('group_id'):
                     entry = {**entry, 'group_id': group_ids[entry['group_id']],
                              'group_primary': str(ids[entry['group_primary']]),

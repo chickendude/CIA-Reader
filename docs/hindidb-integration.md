@@ -7,6 +7,11 @@ editable PostgreSQL dictionary. To set up entries for another supported language
 speech, and meaning. Enter additional spellings in **Other forms**, separated by commas. Alternative headwords and exclusions also affect
 reader matching. Reprocess an existing book to refresh its saved matches.
 
+On a Hindi entry beginning with के, select **Also match after possessive pronouns**
+to match the rest of the phrase after forms such as मेरे, इसके, and उनके. For
+example, के बावजूद opens as one phrase. In इसके बावजूद, इसके opens यह and बावजूद
+opens के बावजूद.
+
 For suffix patterns, an admin can create a paradigm and its slots under
 **Dictionary moderation > Paradigms**. Under **Inflection pattern**, select the saved pattern for the entry's language and part of speech,
 enter the stem, and choose **Apply pattern**.
@@ -118,9 +123,9 @@ frequency remain independent.
 
 The **Dictionary** navigation item opens the current language's dictionary.
 Staff can follow **Unparsed words and context review** to inspect a book's
-occurrences requiring attention. This includes stale decisions, uncertain decisions,
-occurrences with no fitting entry, unresolved choices between entry groups covering
-the same span, and unparsed words. Valid selections leave the attention queue.
+occurrences by review status. **Needs attention** lists stale decisions and
+unparsed words. **Uncertain** lists unresolved choices between entry groups
+covering the same span and inconclusive AI reviews.
 The status dropdown shows live counts for the current book and word filter,
 including AI suggestions and confirmations. **Ignore in this book** removes each
 unparsed occurrence of that spelling from the book’s unparsed count. Restoring the
@@ -144,10 +149,11 @@ word, and status filters across all pages. Keep the page open while checks run.
 `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` when started. The precise occurrence, surrounding passage,
 and supported dictionary candidates are sent to the configured provider.
 Suggestions remain labelled as AI; human confirmations are never overwritten.
-An AI check suggests one entry only when the passage identifies it. Competing
-readings and a possible missing entry appear under **Uncertain**. The **No
-fitting entry** filter narrows that list to explicit no-match answers. Choices
-still awaiting a decision appear under **Unconfirmed**.
+An AI check suggests one entry only when the passage identifies it. **Uncertain**
+includes occurrences with competing dictionary entry groups awaiting a decision
+and occurrences where an AI check could not choose an entry. **Unconfirmed**
+narrows that list to the pending choices. **No fitting entry** shows the
+occurrences where the AI found that none of the candidates fit.
 The original HindiDB directory is not needed for these review tools.
 
 ## Counts

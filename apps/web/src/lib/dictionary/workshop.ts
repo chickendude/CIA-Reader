@@ -33,6 +33,10 @@ export type Inventory = {
 };
 export type Excerpt = { url: string; original: string; english: string };
 
+export function canMatchAfterPossessive(language: string, lemma: string) {
+  return language === 'hi' && /^के\s+\S/u.test(lemma.trim());
+}
+
 // The dot is editor notation. Matching always uses the unmarked spelling.
 export function parseAlternativeHeadwords(values: string[]) {
   const alternatives = new Set<string>();
@@ -61,6 +65,7 @@ export type Draft = {
   paradigm: string;
   alternatives: string[];
   hiddenAlternatives?: string[];
+  afterPossessivePronoun?: boolean;
   other: string[];
   excluded: string[];
   loan: boolean;

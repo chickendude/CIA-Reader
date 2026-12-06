@@ -18,6 +18,9 @@ from .headwords import alternative_headwords
 SEED = Path(__file__).parent / "data" / "seed.json"
 VALID_POS = {"NOUN", "VERB", "ADJ", "ADV", "PRON", "ADP", "PART", "CCONJ",
              "SCONJ", "DET", "NUM", "PROPN", "INTJ", "AUX", "VBASE", "ONOM"}
+POSSESSIVE_PRONOUNS = frozenset(
+    "मेरे तेरे हमारे तुम्हारे आपके अपने इसके उसके इनके उनके किसके किनके जिसके जिनके सबके".split()
+)
 
 
 def lexical_id(lemma: str, pos: str) -> str:
@@ -168,6 +171,30 @@ class Lexicon:
         return re.compile("|".join(re.escape(word).replace(r"\ ", r"[ \t\u00a0]+") for word in words))
 
     def matches(self, text, tokens, start):
+        previous = tokens[start - 1] if start else None
+        if not (previous and previous.normalized in POSSESSIVE_PRONOUNS
+                and previous.sentence == tokens[start].sentence
+                and text[previous.end:tokens[start].start].isspace()):
+            yield from self._matches(self.trie, text, tokens, start)
+            return
+
+        # The pronoun supplies के but keeps its own entry. Start the clickable
+        # span at the following word and prefer this reading over a bare homograph.
+        seen = set()
+        # Older entries can also list the full pronoun phrase as an explicit form.
+        for prefix in ("के", previous.normalized):
+            branch = self.trie.get(prefix)
+            if branch:
+                for end, entry, rules in self._matches(branch, text, tokens, start, after_possessive=True):
+                    key = (end, entry["id"])
+                    if key not in seen:
+                        seen.add(key)
+                        yield end, entry, rules
+        for end, entry, rules in self._matches(self.trie, text, tokens, start):
+            if (end, entry["id"]) not in seen:
+                yield end, entry, rules
+
+    def _matches(self, trie, text, tokens, start, *, after_possessive=False):
         def spellings():
             for end in range(start, len(tokens)):
                 token = tokens[end]
@@ -186,7 +213,7 @@ class Lexicon:
             return [word for word in sorted(self.spelling_tokens.get(nukta_key(observed), ()))
                     if omitted_nukta_match(observed, word)]
 
-        paths = matching_prefixes(self.trie, spellings(), alternatives)
+        paths = matching_prefixes(trie, spellings(), alternatives)
         for end, routes in groupby(paths, key=lambda route: route[0]):
             exact, inferred = {}, {}
             for _, entries, path in routes:
@@ -197,8 +224,20 @@ class Lexicon:
                         evidence.update({OMITTED_NUKTA, 'spelling:matched-form:' + ' '.join(path)})
             for entry_id in sorted(exact.keys() | inferred.keys()):
                 entry = self.entries[entry_id]
+                if after_possessive and not entry.get("after_possessive_pronoun"):
+                    continue
+                if (not after_possessive and entry.get("after_possessive_pronoun") and end > start
+                        and tokens[start].normalized in POSSESSIVE_PRONOUNS
+                        and text[tokens[start].end:tokens[start + 1].start].isspace()):
+                    # This explicit form is emitted at the following word instead.
+                    continue
                 if entry.get('excluded_forms'):
                     surface = normalize(' '.join(text[tokens[start].start:tokens[end].end].split()))
-                    if surface in excluded_forms(entry):
+                    excluded = excluded_forms(entry)
+                    if surface in excluded or (after_possessive and
+                            (f"के {surface}" in excluded or f"{tokens[start - 1].normalized} {surface}" in excluded)):
                         continue
-                yield end, entry, sorted(exact.get(entry_id) or inferred.get(entry_id, ()))
+                rules = exact[entry_id] if entry_id in exact else inferred[entry_id]
+                if after_possessive:
+                    rules.add("phrase:after-possessive-pronoun")
+                yield end, entry, sorted(rules)

@@ -167,7 +167,8 @@
       <article>
         <header>
           <h2 lang="hi">{surface}</h2>
-          <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)' : reviewStatusLabels[status]}</span>
+          <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)'
+            : status === 'unconfirmed' ? 'Uncertain (unconfirmed)' : reviewStatusLabels[status]}</span>
           <a href={readerChapterHref(data.result.book.id, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
         <p class="sentence" lang="hi">{context.before}<mark>{context.match}</mark>{context.after}</p>

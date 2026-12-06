@@ -10,6 +10,7 @@
     type Match,
     type ReviewItem,
     formatAlternativeHeadwords,
+    canMatchAfterPossessive,
     parseAlternativeHeadwords,
   } from '$lib/dictionary/workshop';
   import { dictionaryProfile } from '$lib/dictionary/profiles';
@@ -284,6 +285,9 @@
   </div>
   <nav>
     <label class="check"><input type="checkbox" bind:checked={draft.loan} /> English loan</label>
+    {#if canMatchAfterPossessive(language, draft.lemma)}
+      <label class="check"><input type="checkbox" bind:checked={draft.afterPossessivePronoun} /> Also match after possessive pronouns</label>
+    {/if}
     <button onclick={() => changePanel('attach')}
       >{observed ? 'Attach to existing entry' : 'Find existing entry'}</button
     >

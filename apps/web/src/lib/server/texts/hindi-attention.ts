@@ -167,9 +167,9 @@ export async function bookAttention(textId: string, userId: string, query: strin
     if (ignoredIds.has(row.id)) continue;
     if (needle && !row.surface.toLowerCase().includes(needle)) continue;
     const filters: ReviewFilter[] = [row.status];
-    // A missing entry is a specific reason the AI could not choose.
-    if (row.status === 'none_fit') filters.push('uncertain');
-    if (row.status !== 'ai_suggested' && row.status !== 'confirmed') filters.push('attention');
+    // Competing entry groups are uncertain even before the first review.
+    if (row.status === 'unconfirmed' || row.status === 'none_fit') filters.push('uncertain');
+    if (row.status === 'needs_review' || row.status === 'unparsed') filters.push('attention');
     for (const key of filters) counts[key] = (counts[key] ?? 0) + 1;
     if (filters.includes(filter)) matches.push(row);
   }

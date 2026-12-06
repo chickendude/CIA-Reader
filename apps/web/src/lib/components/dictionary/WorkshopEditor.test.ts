@@ -7,6 +7,21 @@ import WorkshopEditor from './WorkshopEditor.svelte';
 vi.mock('$lib/dictionary/workshop-client', () => ({ workshop: vi.fn() }));
 afterEach(cleanup);
 
+it('saves the possessive pronoun option on a Hindi phrase beginning with के', async () => {
+  const draft = emptyDraft('के बारे में', 'ADP');
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
+  render(WorkshopEditor, {
+    language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const option = screen.getByRole('checkbox', { name: 'Also match after possessive pronouns' });
+  await fireEvent.click(option);
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({ afterPossessivePronoun: true }),
+  }, undefined, 'hi');
+});
+
 it('leaves Enter available for another meaning and saves both meanings with Ctrl+S', async () => {
   const draft = { ...emptyDraft('साथ छोड़ना', 'VERB'), meaning: 'to leave' };
   const word = { draft, external: '', uses: [], group: [], evidence: [] };

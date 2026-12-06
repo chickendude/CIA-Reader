@@ -259,14 +259,18 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           const { reviewPage, reviewAiQueue } = await import('./texts/hindi-review.js');
           const attention = (status: ReviewFilter = 'attention') =>
             reviewPage(text!.id, { ...user!, role: 'admin' }, 0, '', status);
-          expect(await attention('uncertain')).toMatchObject({ total: 0, occurrences: [] });
+          expect(await attention('uncertain')).toMatchObject({
+            total: 1, attentionCounts: { attention: 0, uncertain: 1, unconfirmed: 1 },
+            occurrences: [{ surface: 'खाना', status: 'unconfirmed' }],
+          });
           expect(await attention('unconfirmed')).toMatchObject({
-            total: 1, attentionCounts: { attention: 1, unconfirmed: 1 },
+            total: 1, attentionCounts: { attention: 0, unconfirmed: 1 },
             occurrences: [{ surface: 'खाना', status: 'unconfirmed' }],
           });
           const actor = { ...user!, role: 'admin' as const };
           const pendingChecks = await reviewAiQueue(text!.id, actor, 'खाना', 'unconfirmed');
           expect(pendingChecks).toHaveLength(1);
+          expect(await reviewAiQueue(text!.id, actor, 'खाना', 'uncertain')).toEqual(pendingChecks);
           expect(pendingChecks).toEqual((await attention('unconfirmed')).nextAiChecks);
           expect(await reviewAiQueue(text!.id, actor, 'different', 'unconfirmed')).toEqual([]);
           const { saveHindiContextChoice } = await import('./texts/hindi-context.js');
@@ -276,7 +280,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           for (const outcome of ['uncertain', 'none_fit'] as const) {
             await saveHindiContextChoice(id, [], version, actor, { model: 'test', reason: 'Cannot choose', outcome });
             expect(await attention('uncertain')).toMatchObject({
-              total: 1, attentionCounts: { attention: 1, uncertain: 1 },
+              total: 1, attentionCounts: { attention: 0, uncertain: 1 },
               occurrences: [{ status: outcome, reason: 'Cannot choose' }],
             });
             expect(await attention('unconfirmed')).toMatchObject({ total: 0 });
@@ -332,7 +336,8 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           await saveHindiContextChoice(confirmed!.id,[],confirmed!.contextVersion!,user!);
           const [cleared] = (await loadChapterTokens(chapter!.id,user!.id))!;
           expect(cleared!.selectedBy).toBeUndefined();
-          expect(await attention()).toMatchObject({
+          expect(await attention()).toMatchObject({ total: 0, occurrences: [] });
+          expect(await attention('uncertain')).toMatchObject({
             total: 1, attentionCounts: { unconfirmed: 1 },
             occurrences: [{ surface: 'खाना', status: 'unconfirmed' }],
           });

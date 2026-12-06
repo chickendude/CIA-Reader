@@ -95,6 +95,55 @@ def test_excluded_forms_nukta_variants_and_unresolved_gaps_survive_adapter():
     assert "".join(t.surface for t in result.tokens) == text
 
 
+def test_possessive_pronoun_keeps_its_entry_and_only_the_tail_opens_the_postposition():
+    provider = Provider([
+        entry("के बावजूद", "ADP", after_possessive_pronoun=True, forms=["इसके बावजूद"]),
+        entry("बावजूद", "ADV"),
+        entry("यह", "PRON", forms=["इसके", "इनके"]),
+        entry("वह", "PRON", forms=["उसके", "उनके"]),
+        entry("मैं", "PRON", forms=["मेरे"]),
+        entry("तुम", "PRON", forms=["तुम्हारे"]),
+    ])
+    pipeline = HindiDBPipeline(provider)
+    for word, root in [("इसके", "यह"), ("इनके", "यह"), ("उसके", "वह"), ("उनके", "वह"),
+                       ("मेरे", "मैं"), ("तुम्हारे", "तुम")]:
+        text = f"{word} बावजूद"
+        result = pipeline.process(text)
+        pronoun, space, tail = result.tokens
+        assert [c.lemma for c in pronoun.candidates] == [root]
+        assert [c.lemma for c in tail.candidates] == ["के बावजूद", "बावजूद"]
+        assert (pronoun.surface, space.surface, tail.surface) == (word, " ", "बावजूद")
+        matches = [o for o in result.hindi_analysis["occurrences"]
+                   if o["lemma_id"] == provider.ids[lexical_id("के बावजूद", "ADP")]]
+        assert len(matches) == 1
+        assert (matches[0]["start_idx"], matches[0]["end_idx"]) == (2, 3)
+        assert text[matches[0]["source_start"]:matches[0]["source_end"]] == "बावजूद"
+        assert "phrase:after-possessive-pronoun" in matches[0]["rules"]
+
+    literal = pipeline.process("के बावजूद")
+    assert literal.tokens[0].candidates[0].lemma == "के बावजूद"
+    assert literal.tokens[0].candidates[0].features["Compound"] == "Yes"
+    for text in ["बावजूद", "इसके, बावजूद", "इसके\nबावजूद", "सिक्के बावजूद"]:
+        assert [c.lemma for c in pipeline.process(text).tokens[-1].candidates] == ["बावजूद"]
+
+
+def test_possessive_matching_is_per_entry_and_can_cover_a_multiword_tail():
+    provider = Provider([
+        entry("के बारे में", "ADP", after_possessive_pronoun=True, excluded_forms=["उसके बारे में"]),
+        entry("के पहले", "ADP"), entry("पहला", "ADJ", forms=["पहले"]),
+    ])
+
+    def vocabulary(text):
+        occurrences = analyze(text, provider.lexicon)["occurrences"]
+        return [(o["surface"], o["entry_id"]) for o in occurrences]
+
+    about = lexical_id("के बारे में", "ADP")
+    assert vocabulary("जिसके बारे में") == [("बारे में", about)]
+    assert vocabulary("के बारे में") == [("के बारे में", about)]
+    assert vocabulary("उसके बारे में") == []
+    assert vocabulary("उसके पहले दो मैच") == [("पहले", lexical_id("पहला", "ADJ"))]
+
+
 def test_negated_phrase_uses_the_saved_headword_in_the_reader():
     provider = Provider([
         entry("साथ छोड़ना", "VERB"),
@@ -205,7 +254,9 @@ def test_only_saved_dotted_spellings_join_in_a_passage(tmp_path):
     assert words(provider.lexicon.extended(override)) == [
         "वी.  सी.", "आर", short, "ए", "बी", "वी", "सी", "आर",
     ]
-    assert words(Provider([]).lexicon) == ["वी", "सी", "आर", "वी", "सी", "ए", "बी", "वी", "सी", "आर"]
+    assert words(Provider([]).lexicon) == [
+        "वी", "सी", "आर", "वी", "सी", "ए", "बी", "वी", "सी", "आर",
+    ]
 
 
 def test_original_joiners_and_unicode_offsets_are_preserved():

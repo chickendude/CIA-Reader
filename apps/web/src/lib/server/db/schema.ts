@@ -2101,6 +2101,15 @@ export type ScanPage = InferSelectModel<typeof scanPages>;
 export type LemmaScanRef = InferSelectModel<typeof lemmaScanRefs>;
 export type TranscriptionIssue = InferSelectModel<typeof transcriptionIssues>;
 
+export const dictionaryLoanReviews = pgTable('dictionary_loan_reviews', {
+  lemmaId: uuid('lemma_id').primaryKey().references(() => lemmas.id, { onDelete: 'cascade' }),
+  finding: text('finding').notNull(),
+  basis: text('basis').notNull(),
+  donor: text('donor'),
+  referenceUrl: text('reference_url'),
+  decision: boolean('decision'),
+});
+
 /** Current identity and explicit forms live in lemmas and lemma_forms. */
 export const dictionaryEntries = pgTable('dictionary_entries', {
   lemmaId: uuid('lemma_id').primaryKey().references(() => lemmas.id, { onDelete: 'cascade' }),

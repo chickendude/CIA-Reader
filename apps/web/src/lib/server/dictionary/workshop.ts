@@ -9,7 +9,7 @@ import { archiveKey, workshopAdapter } from './workshop-adapters';
 import { replacePatternForms } from './pattern-forms.js';
 import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
 import { dictionaryProfile } from '$lib/dictionary/profiles';
-import { type Draft, type Inventory, type Match, type Excerpt } from '$lib/dictionary/workshop';
+import { canMatchAfterPossessive, type Draft, type Inventory, type Match, type Excerpt } from '$lib/dictionary/workshop';
 
 export function draftInputFor(language: LanguageCode) {
   const profile = dictionaryProfile(language);
@@ -38,6 +38,7 @@ export function draftInputFor(language: LanguageCode) {
     paradigm: z.string().max(80),
     alternatives: words,
     hiddenAlternatives: words.optional(),
+    afterPossessivePronoun: z.boolean().optional(),
     other: words,
     excluded: words,
     loan: z.boolean(),
@@ -68,6 +69,7 @@ type Source = Record<string, unknown> & {
   form_evidence?: Record<string, unknown[]>;
   alternative_headwords?: string[];
   hidden_alternative_headwords?: string[];
+  after_possessive_pronoun?: boolean;
   excluded_forms?: string[];
   english_loan?: boolean;
   form_inventory?: Inventory;
@@ -110,6 +112,7 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
     paradigm: entry.paradigm ?? 'invariant',
     alternatives: entry.alternative_headwords ?? [],
     hiddenAlternatives: entry.hidden_alternative_headwords ?? [],
+    afterPossessivePronoun: entry.after_possessive_pronoun === true,
     other: forms.filter((f) => !included.has(f)),
     excluded: entry.excluded_forms ?? [],
     loan: entry.english_loan ?? row.inferred_loan,
@@ -189,6 +192,8 @@ function lexicalEntry(language: LanguageCode, d: Draft, raw: Source) {
     hidden_alternative_headwords: (d.hiddenAlternatives ?? raw.hidden_alternative_headwords ?? [])
       .filter((word) => word !== d.lemma && d.alternatives.includes(word)),
     excluded_forms: d.excluded,
+    after_possessive_pronoun: canMatchAfterPossessive(language, d.lemma)
+      ? d.afterPossessivePronoun ?? raw.after_possessive_pronoun : undefined,
     form_inventory: d.inventory,
     english_loan: d.loan,
     workshop_excerpts: d.excerpts,
