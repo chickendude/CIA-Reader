@@ -1,3 +1,4 @@
+import type { LemmaGrammar } from './grammar.js';
 export const partsOfSpeech = {
   NOUN: 'noun',
   PROPN: 'proper noun',
@@ -56,7 +57,7 @@ export function formatAlternativeHeadwords(words: string[], hidden: string[] = [
   return words.map((word) => (marked.has(word) ? '.' : '') + word.replace(/^[.\\]/u, '\\$&'));
 }
 
-export type Draft = {
+export type Draft = LemmaGrammar & {
   id: string | null;
   version: string;
   lemma: string;
@@ -88,7 +89,7 @@ export function emptyDraft(lemma = '', pos = 'NOUN'): Draft {
     excerpts: [],
   };
 }
-export type Match = { id: string; englishLoan?: boolean; lemma: string; alternativeHeadwords?: string[]; pos: string; meaning: string };
+export type Match = LemmaGrammar & { id: string; englishLoan?: boolean; lemma: string; alternativeHeadwords?: string[]; pos: string; meaning: string };
 export type WorkshopWord = {
   draft: Draft;
   external: string;

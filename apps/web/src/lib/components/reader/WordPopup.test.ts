@@ -1104,7 +1104,7 @@ describe('WordPopup — book frequency', () => {
     const badge = document.body.querySelector('[data-testid="book-frequency"]');
     expect(badge?.textContent).toContain('x4');
     expect(badge?.getAttribute('aria-label')).toBe('this word appears 4 times in the book');
-    expect(badge?.querySelector('.sp-freq-tip')?.textContent).toContain(
+    expect(badge?.querySelector('[role="tooltip"]')?.textContent).toContain(
       'appears 4 times in the book',
     );
   });
@@ -2059,7 +2059,7 @@ describe('WordPopup — POS pill in header', () => {
       expect(pill.querySelector('.pos-abbr')?.textContent).toBe('n');
       expect(pill.getAttribute('aria-label')).toBe('noun');
       // The expanded name lives in the popover so it can show on hover/focus.
-      expect(pill.querySelector('.pos-pop')?.textContent?.trim()).toBe('noun');
+      expect(pill.querySelector('[role="tooltip"]')?.textContent?.trim()).toBe('noun');
     });
   });
 });
@@ -2342,4 +2342,23 @@ describe('Mobile word definitions', () => {
     }));
     await waitFor(() => expect(view.queryByRole('dialog', {name: 'Choose definition'})).toBeNull());
   });
+});
+
+it('shows common gender and animacy beside the Russian part of speech', async () => {
+  const lemma = { id: 'orphan', headword: 'сирота́', pos: 'NOUN', gender: 'common', animacy: 'animate' };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    lemma, translations: { personal: [], official: [], community: [] },
+  })));
+  try {
+    render(WordPopup, {
+      token: makeToken({ surface: 'сироту', lemmaId: lemma.id, features: { Case: 'Acc' } }),
+      language: 'ru', isOwner: false, onClose: vi.fn(),
+    });
+    expect((await screen.findByTestId('pos-pill')).textContent).toContain('n m/f, animate');
+    const headword = screen.getByTestId('headword-input') as HTMLInputElement;
+    expect(headword.closest('[lang]')?.getAttribute('lang')).toBe('ru');
+    expect(headword.value).toBe('сирота́');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

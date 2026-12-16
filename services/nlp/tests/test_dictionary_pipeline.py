@@ -167,3 +167,56 @@ def test_russian_occurrences_and_unlisted_forms(monkeypatch):
     assert walked.candidates == infinitive.candidates
     assert ambiguous.is_ambiguous
     assert missing.is_oov and not missing.candidates
+
+
+@pytest.mark.skipif(
+    not os.getenv("DICTIONARY_TEST_DATABASE_URL"), reason="requires migrated test DB"
+)
+def test_russian_stress_and_yo_in_postgres(monkeypatch):
+    monkeypatch.setattr(dictionary, "saved_matches", saved_matches)
+    url = os.environ["DICTIONARY_TEST_DATABASE_URL"]
+    with psycopg.connect(url) as conn, conn.transaction(force_rollback=True):
+        monkeypatch.setenv("DATABASE_URL", url)
+        monkeypatch.setattr(psycopg, "connect", lambda _: nullcontext(conn))
+
+        def root(word):
+            return conn.execute(
+                """INSERT INTO lemmas (language, headword, pos, script, source)
+                   VALUES ('ru', %s, 'NOUN', 'Cyrl', 'curator') RETURNING id""",
+                (word,),
+            ).fetchone()[0]
+
+        book = root("тест-кни́га")
+        root("тест-ёлка")
+        root("тест-всё")
+        root("тест-все")
+        root("тест-ёё")
+        root("тест-её")
+        root("тест-ёлка растёт")
+        conn.execute(
+            """INSERT INTO lemma_forms (lemma_id, surface, features)
+               VALUES (%s, 'тест-кни́ги', '{"Number":"Plur"}'), (%s, 'тест-лёд', '{}')""",
+            (book, book),
+        )
+        conn.execute(
+            """INSERT INTO dictionary_entries (lemma_id, external_id, entry)
+               VALUES (%s, 'test:ru', '{"excluded_forms":["ТЕСТ-ЛЁД"]}')""",
+            (book,),
+        )
+        pipeline = get_pipeline("ru")
+        text = "🙂 Тест-КНИГА тест-кни́га тест-книги тест-елка растет"
+        matches = list(pipeline.match_passage(text).matches)
+        assert [(text[m.source_start : m.source_end], m.candidate.lemma) for m in matches] == [
+            ("Тест-КНИГА", "тест-кни́га"),
+            ("тест-кни́га", "тест-кни́га"),
+            ("тест-книги", "тест-кни́га"),
+            ("тест-елка", "тест-ёлка"),
+            ("тест-елка растет", "тест-ёлка растёт"),
+        ]
+        assert matches[2].candidate.features == {"Number": "Plur"}
+        text = "ТЕСТ-ВСЕ тест-всё тест-ёе тест-лед тест-ёлка"
+        tokens = pipeline.process(text).tokens
+        assert "".join(t.surface for t in tokens) == text
+        assert [[c.lemma for c in t.candidates] for t in tokens if t.is_word] == [
+            ["тест-все", "тест-всё"], ["тест-всё"], ["тест-ёё"], [], ["тест-ёлка"]
+        ]

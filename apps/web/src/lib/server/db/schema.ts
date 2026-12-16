@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { genders, animacies, aspects, motions } from '../../dictionary/grammar.js';
 import { sql, type InferSelectModel } from 'drizzle-orm';
 
 export const userRole = pgEnum('user_role', ['user', 'curator', 'admin']);
@@ -339,6 +340,10 @@ export const lemmas = pgTable(
     language: language('language').notNull(),
     headword: text('headword').notNull(),
     pos: text('pos').notNull(),
+    gender: text('gender', { enum: genders }),
+    animacy: text('animacy', { enum: animacies }),
+    aspect: text('aspect', { enum: aspects }),
+    motion: text('motion', { enum: motions }),
     script: text('script').notNull(),
     glossDefault: text('gloss_default'),
     frequencyRank: integer('frequency_rank'),
@@ -375,6 +380,8 @@ export const lemmas = pgTable(
       t.headword,
       t.pos,
     ),
+    russianLookupIdx: index('lemmas_russian_lookup')
+      .on(t.language, sql`split_part(russian_key(${t.headword}), ' ', 1)`),
     spellingIdx: index('lemmas_language_spelling_idx').on(t.language, sql`lower(normalize(${t.headword}))`),
     languageIdx: index('lemmas_language_idx').on(t.language),
     frequencyIdx: index('lemmas_language_frequency_idx').on(t.language, t.frequencyRank),
@@ -428,6 +435,8 @@ export const lemmaForms = pgTable(
   },
   (t) => ({
     lemmaIdx: index('lemma_forms_lemma_idx').on(t.lemmaId),
+    russianLookupIdx: index('lemma_forms_russian_lookup')
+      .on(sql`split_part(russian_key(${t.surface}), ' ', 1)`).where(sql`quarantined_at IS NULL`),
     spellingIdx: index('lemma_forms_spelling_idx')
       .on(sql`lower(normalize(${t.surface}))`).where(sql`quarantined_at IS NULL`),
     surfaceIdx: index('lemma_forms_surface_idx').on(t.surface),
@@ -2120,7 +2129,11 @@ export const dictionaryEntries = pgTable('dictionary_entries', {
 export const dictionaryPatternForms = pgTable('dictionary_pattern_forms', {
   lemmaId: uuid('lemma_id').notNull().references(() => lemmas.id, { onDelete: 'cascade' }),
   surface: text('surface').notNull(),
-}, t => ({ pk: primaryKey({ columns: [t.lemmaId, t.surface] }) }));
+}, t => ({
+  pk: primaryKey({ columns: [t.lemmaId, t.surface] }),
+  russianLookupIdx: index('dictionary_pattern_russian_lookup')
+    .on(sql`split_part(russian_key(${t.surface}), ' ', 1)`),
+}));
 
 export const hindiDictionaryState = pgTable('hindi_dictionary_state', {
   id: integer('id').primaryKey().default(1),

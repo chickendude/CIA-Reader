@@ -156,3 +156,22 @@ it('switches every sense-specific field when correcting a homograph', () => {
     correctedByViewer: true, candidates: [{ lemmaId: 'noun', personalGloss: 'baa' }],
   });
 });
+
+it('switches entry properties and form features separately when correcting стали', () => {
+  const steel: ServerToken = {
+    id: 'token', idx: 0, surface: 'стали', isWord: true, isOov: false,
+    glossDefault: 'steel', personalGloss: null, status: 'unknown', romanization: null, numberForms: null,
+    lemmaId: 'steel', headword: 'сталь', pos: 'NOUN', gender: 'feminine', animacy: 'inanimate',
+    features: { Case: 'Gen' }, isAmbiguous: true,
+    candidates: [{
+      lemmaId: 'become', headword: 'стать', pos: 'VERB', aspect: 'perfective',
+      glossDefault: 'become', score: 1, features: { Tense: 'Past', Number: 'Plur' },
+    }],
+  };
+  const verb = withLemmaCorrection(steel, 'become');
+  expect(verb.gender).toBeUndefined();
+  expect(verb.animacy).toBeUndefined();
+  expect(verb.aspect).toBe('perfective');
+  expect(verb.features).toEqual({ Tense: 'Past', Number: 'Plur' });
+  expect(verb.candidates[0]).toMatchObject({ gender: 'feminine', features: { Case: 'Gen' } });
+});

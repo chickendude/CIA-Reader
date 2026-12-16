@@ -18,7 +18,9 @@ export async function publicDictionaryEntry(language: LanguageCode, id: string) 
         UNION SELECT f.surface FROM dictionary_pattern_forms f WHERE f.lemma_id=l.id
       ) spellings WHERE surface<>l.headword
         AND NOT coalesce(e.entry->'alternative_headwords','[]') ? surface
-        AND NOT coalesce(e.entry->'excluded_forms','[]') ? surface
+        AND NOT EXISTS (SELECT FROM jsonb_array_elements_text(e.entry->'excluded_forms') x(form)
+          WHERE CASE WHEN l.language='ru' THEN russian_spelling(x.form)=russian_spelling(surface)
+            ELSE x.form=surface END)
       ORDER BY surface
     ) AS forms FROM lemmas l LEFT JOIN dictionary_entries e ON e.lemma_id=l.id WHERE l.id=${id}`);
   const definitions = [...result.translations.official, ...result.translations.community]

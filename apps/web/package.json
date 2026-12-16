@@ -29,6 +29,8 @@
   },
   "dependencies": {
     "@ciareader/shared-types": "workspace:*",
+    "@fontsource-variable/noto-sans": "5.3.1",
+    "@fontsource-variable/noto-serif": "5.3.1",
     "@node-rs/argon2": "^2.0.2",
     "anki-apkg-export": "^4.0.3",
     "drizzle-orm": "^0.35.3",

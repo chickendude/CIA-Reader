@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grammarLabel } from '$lib/dictionary/grammar';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
   import Sheet from '../overlay/Sheet.svelte';
   import type { ServerToken } from './types.js';
@@ -11,10 +12,7 @@
   let open = $state(false);
   let saving = $state(false);
   let error = $state('');
-  const options = $derived([{
-    lemmaId: token.lemmaId, headword: token.headword ?? token.surface,
-    pos: token.pos, glossDefault: token.glossDefault,
-  }, ...token.candidates]);
+  const options = $derived([token, ...token.candidates]);
 
   async function select(id: string) {
     if (saving) return;
@@ -48,7 +46,7 @@
   {#each options as option (option.lemmaId)}
     <button class="choice" type="button" aria-pressed={option.lemmaId === token.lemmaId}
       disabled={saving} onclick={() => option.lemmaId && select(option.lemmaId)}>
-      <strong>{option.headword}</strong> <small>{option.pos?.toLowerCase()}</small>
+      <strong>{option.headword ?? token.surface}</strong> <small>{option.pos?.toLowerCase()} {grammarLabel(option)}</small>
       {#if option.glossDefault}<DefinitionMeanings text={option.glossDefault} />
       {:else}<span>No definition yet.</span>{/if}
     </button>

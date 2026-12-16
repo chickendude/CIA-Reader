@@ -1,4 +1,5 @@
 import type { LanguageCode } from '@ciareader/shared-types';
+import { genders, animacies, aspects, motions, type GrammarChoices } from './grammar';
 import { hindiReviewHref } from './hindi-review-link';
 import { hindiPatterns, normalizeHindiForm } from './hindi-patterns';
 import { partsOfSpeech, type Inventory } from './workshop';
@@ -15,7 +16,8 @@ interface DictionaryProfile {
   patterns: (lemma: string, pos: string, current: string) => { id: string; label: string }[];
   normalize: (word: string) => string;
   partsOfSpeech: Record<string, string>;
-  caseSensitive: boolean;
+  grammar: Record<string, GrammarChoices>;
+  spellingKey: (word: string) => string;
   strictPartsOfSpeech: boolean;
   requiresStoredEntry: boolean;
   slotSource?: string;
@@ -31,7 +33,8 @@ interface DictionaryProfile {
 
 export function savedFormProfile(rules: DictionaryPattern[] = []): DictionaryProfile {
   return {
-    caseSensitive: false,
+    grammar: {},
+    spellingKey: (word) => word.toLowerCase(),
     strictPartsOfSpeech: false,
     requiresStoredEntry: false,
     sources: [],
@@ -69,10 +72,20 @@ export function savedFormProfile(rules: DictionaryPattern[] = []): DictionaryPro
 }
 
 const savedForms = savedFormProfile();
+const russianNoun = { gender: genders, animacy: animacies };
+const hindiNoun = { gender: ['masculine', 'feminine'] } as const;
+const russianVerb = { aspect: aspects, motion: motions };
+
 const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
+  ru: {
+    ...savedForms,
+    grammar: { NOUN: russianNoun, PROPN: russianNoun, VERB: russianVerb, AUX: russianVerb },
+    spellingKey: (word) => word.toLowerCase().replace(/\u0301/gu, ''),
+  },
   hi: {
     ...savedForms,
-    caseSensitive: true,
+    grammar: { NOUN: hindiNoun, PROPN: hindiNoun },
+    spellingKey: (word) => word,
     strictPartsOfSpeech: true,
     requiresStoredEntry: true,
     slotSource: 'Wiktionary',
@@ -90,6 +103,15 @@ const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
     patterns: hindiPatterns,
   },
 };
+
+// Compare normalized spellings without losing explicit ё in the observed text.
+export function matchesRussian(observed: string, saved: string) {
+  if (observed.length !== saved.length) return false;
+  for (let i = 0; i < observed.length; i++) {
+    if (observed[i] !== saved[i] && !(observed[i] === 'е' && saved[i] === 'ё')) return false;
+  }
+  return true;
+}
 
 export function dictionaryProfile(language: LanguageCode) {
   return profiles[language] ?? savedForms;

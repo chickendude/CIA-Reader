@@ -49,9 +49,14 @@ describe('runDictionaryImport — fresh import', () => {
     expect(again.formsCreated).toBe(0);
     const roots = (surface: string) => repo.forms.filter((f) => f.surface === surface)
       .map((f) => repo.lemmas.get(f.lemmaId)?.headword).sort();
-    expect(roots('шла')).toEqual(['идти']);
+    expect(roots('шла')).toEqual(['идти́']);
     expect(roots('стали')).toEqual(['сталь', 'стать']);
-    expect(roots('книгу')).toEqual(['книга']);
+    expect(roots('книгу')).toEqual(['кни́га']);
+    expect([...repo.lemmas.values()]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceId: 'ru-seed:NOUN:книга', headword: 'кни́га', gender: 'feminine' }),
+      expect.objectContaining({ headword: 'сирота́', gender: 'common', animacy: 'animate' }),
+      expect.objectContaining({ headword: 'ходи́ть', aspect: 'imperfective', motion: 'multidirectional' }),
+    ]));
     expect([...repo.lemmas.values()].every((l) => l.language === 'ru' && l.script === 'Cyrl')).toBe(true);
   });
 

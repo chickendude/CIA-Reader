@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { lemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
+  import BookFrequency from './BookFrequency.svelte';
   import PosPill from './PosPill.svelte';
   import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
   import {
@@ -8,7 +10,8 @@
     type ServerToken,
     type ServerNumberLanguageForm,
   } from './types.js';
-  import { placeTooltip, type AnchorRect } from './tooltip-position.js';
+  import { portal } from '$lib/components/overlay/portal.js';
+  import { placeTooltip, type AnchorRect } from '$lib/components/overlay/tooltip-position.js';
 
   interface Props {
     token: ServerToken;
@@ -27,6 +30,7 @@
   const hindiCandidates = $derived.by(() => {
     const primary = {
       lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '',
+      ...lemmaGrammar(token),
       englishLoan: token.englishLoan,
       glossDefault: token.glossDefault, personalGloss: token.personalGloss, selectedBy: token.selectedBy,
     };
@@ -98,24 +102,6 @@
   let tipEl: HTMLDivElement | null = $state(null);
   let measured = $state<{ w: number; h: number } | null>(null);
 
-  // portal to <body>. `position: fixed` sits relative to the
-  // nearest ancestor with `transform`, `backdrop-filter`, `filter`,
-  // or `will-change` (a CSS containing-block gotcha). The reader
-  // wraps tokens in a translateY-driven page slider, and Sheet's
-  // backdrop has `backdrop-filter: blur` — both create new
-  // containing blocks that throw off our viewport-relative
-  // coordinates. Portaling lifts the tooltip out so its `position:
-  // fixed` is genuinely viewport-relative again.
-  function portal(node: HTMLElement) {
-    if (typeof document === 'undefined') return {};
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        if (node.parentNode) node.parentNode.removeChild(node);
-      },
-    };
-  }
-
   // Placement is derived from the anchor + measured dimensions so it
   // re-runs whenever the parent rebinds the tooltip to a new word.
   // Defaults seed the first paint near the word; the $effect below
@@ -154,7 +140,9 @@
 <div
   bind:this={tipEl}
   class="tip"
+  class:below={placement.flipped}
   data-word-preview
+  data-tooltip-boundary
   role="group"
   aria-label="Word preview"
   onpointerleave={(event) => { if (event.pointerType !== 'touch') onClose?.(); }}
@@ -162,74 +150,67 @@
   style:top="{placement.top}px"
   style:left="{placement.left}px"
 >
-  <div class="tip-title">
-    <div class="tip-head">
-      {#if canToggleForm}
-        <button
-          type="button"
-          class="tip-w"
-          lang={language}
-          title={contextTokenId === token.id ? 'Show dictionary form' : 'Show form in text'}
-          onclick={() => { contextTokenId = contextTokenId === token.id ? null : token.id; }}
-        >{shownWord}</button>
-      {:else}
-        <span class="tip-w" lang={language}>{shownWord}</span>
-      {/if}
-      {#if language !== 'hi' && token.englishLoan}<EnglishLoanFlag />{/if}
-      {#if shownReading && !token.numberForms && !isLegacyNumber}
-        <span class="tip-roman">{shownReading}</span>
+  <div class="tip-content">
+    <div class="tip-title">
+      <div class="tip-head">
+        {#if canToggleForm}
+          <button
+            type="button"
+            class="tip-w"
+            lang={language}
+            title={contextTokenId === token.id ? 'Show dictionary form' : 'Show form in text'}
+            onclick={() => { contextTokenId = contextTokenId === token.id ? null : token.id; }}
+          >{shownWord}</button>
+        {:else}
+          <span class="tip-w" lang={language}>{shownWord}</span>
+        {/if}
+        {#if language === 'ru' && token.pos}<PosPill pos={token.pos} grammar={token} />{/if}
+        {#if language !== 'hi' && token.englishLoan}<EnglishLoanFlag />{/if}
+        {#if shownReading && !token.numberForms && !isLegacyNumber}
+          <span class="tip-roman">{shownReading}</span>
+        {/if}
+      </div>
+      {#if token.bookFrequency != null}
+        <BookFrequency count={token.bookFrequency} preview />
       {/if}
     </div>
-    {#if token.bookFrequency != null}
-      <span class="tip-count">
-        <span aria-hidden="true">x{token.bookFrequency}</span>
-        <span class="sr-only">Appears {token.bookFrequency} {token.bookFrequency === 1 ? 'time' : 'times'} in this book</span>
-      </span>
+    {#if numberForm}
+      <!-- digit-only NUM token. Show the spelled-out form for
+           the reading language + its romanization (the click panel has
+           more). Latin-script languages (Basque) carry no separate
+           romanization, so the stripe is suppressed when it's empty. -->
+      <div class="tip-def">
+        {numberForm.spelled}
+        {#if numberForm.romanized}
+          <span class="tip-roman num-roman">{numberForm.romanized}</span>
+        {/if}
+      </div>
+    {:else if token.numberForms || isLegacyNumber}
+      <div class="tip-def empty" data-testid="legacy-number">Number</div>
+    {:else if language === 'hi' && token.lemmaId}
+      {#each hindiCandidates as candidate (candidate.lemmaId)}
+        <section class="tip-candidate" data-lemma-id={candidate.lemmaId}>
+          <div class="tip-head">{#if candidate.headword !== dictionaryWord}<span class="tip-w">{candidate.headword}</span>{/if}{#if candidate.pos}<PosPill pos={candidate.pos} grammar={candidate} />{/if}{#if candidate.englishLoan}<EnglishLoanFlag />{/if}</div>
+          {#if candidate.personalGloss || candidate.glossDefault}
+            <div class="tip-def"><DefinitionMeanings text={candidate.personalGloss || candidate.glossDefault || ''} /></div>
+          {:else}
+            <div class="tip-def empty">No translations</div>
+          {/if}
+        </section>
+      {/each}
+    {:else if token.isOov && !token.personalGloss}
+      <!-- Show the reader's translation even when the dictionary has no match. -->
+      <div class="tip-def empty">No dictionary match</div>
+    {:else if token.personalGloss}
+      <div class="tip-def" data-testid="tip-personal">
+        <DefinitionMeanings text={token.personalGloss} />
+      </div>
+    {:else if token.glossDefault}
+      <div class="tip-def"><DefinitionMeanings text={token.glossDefault} /></div>
+    {:else}
+      <div class="tip-def empty">No translations</div>
     {/if}
   </div>
-  {#if numberForm}
-    <!-- digit-only NUM token. Show the spelled-out form for
-         the reading language + its romanization (the click panel has
-         more). Latin-script languages (Basque) carry no separate
-         romanization, so the stripe is suppressed when it's empty. -->
-    <div class="tip-def">
-      {numberForm.spelled}
-      {#if numberForm.romanized}
-        <span class="tip-roman num-roman">{numberForm.romanized}</span>
-      {/if}
-    </div>
-  {:else if token.numberForms || isLegacyNumber}
-    <div class="tip-def empty" data-testid="legacy-number">Number</div>
-  {:else if language === 'hi' && token.lemmaId}
-    {#each hindiCandidates as candidate (candidate.lemmaId)}
-      <section class="tip-candidate" data-lemma-id={candidate.lemmaId}>
-        <div class="tip-head">{#if candidate.headword !== dictionaryWord}<span class="tip-w">{candidate.headword}</span>{/if}<PosPill pos={candidate.pos} />{#if candidate.englishLoan}<EnglishLoanFlag />{/if}</div>
-        {#if candidate.personalGloss || candidate.glossDefault}
-          <div class="tip-def"><DefinitionMeanings text={candidate.personalGloss || candidate.glossDefault || ''} /></div>
-        {:else}
-          <div class="tip-def empty">No translations</div>
-        {/if}
-      </section>
-    {/each}
-  {:else if token.isOov && !token.personalGloss}
-    <!-- Surface the top translation when we have one, fall
-         back to an italic "No translations" otherwise so the user
-         always knows whether the lookup is empty or just absent. The
-         tooltip stays no-fetch — it reads `glossDefault` off the token
-         row, which the side-panel still backs up with the full
-         hierarchy on click. A user-supplied translation overrides the
-         OOV copy so words the reader has chosen to translate read in
-         their own words even when the dictionary missed them. -->
-    <div class="tip-def empty">No dictionary match</div>
-  {:else if token.personalGloss}
-    <div class="tip-def" data-testid="tip-personal">
-      <DefinitionMeanings text={token.personalGloss} />
-    </div>
-  {:else if token.glossDefault}
-    <div class="tip-def"><DefinitionMeanings text={token.glossDefault} /></div>
-  {:else}
-    <div class="tip-def empty">No translations</div>
-  {/if}
 </div>
 
 <style>
@@ -239,6 +220,19 @@
      * the user is hovering a word that lives under where the panel
      * sits — which is most of the right half of the reader. */
     z-index: 50;
+  }
+  /* Keep the pointer in the preview while it crosses the gap from the word. */
+  .tip::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: calc(100% - 1px);
+    height: 9px;
+  }
+  .tip.below::after {
+    top: -8px;
+  }
+  .tip-content {
     background: var(--ink, #1f1a14);
     color: var(--paper, #fdfaf3);
     border-radius: 8px;
@@ -262,20 +256,6 @@
   .tip-title .tip-head {
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .tip-count {
-    flex: none;
-    color: color-mix(in srgb, var(--paper, #fdfaf3) 60%, var(--ink, #1f1a14));
-    font-size: 0.625rem;
-    font-variant-numeric: tabular-nums;
   }
   .tip-head {
     display: flex;

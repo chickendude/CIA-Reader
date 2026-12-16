@@ -1,3 +1,4 @@
+import type { LemmaGrammar } from '../../dictionary/grammar.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 
 export type TranslationPayload = {
@@ -21,7 +22,7 @@ export type FormPayload = {
   romanization?: string;
 };
 
-export type ImportEntry = {
+export type ImportEntry = LemmaGrammar & {
   /** Dictionary headword, expected to already be NFC-normalized. */
   headword: string;
   pos: string;

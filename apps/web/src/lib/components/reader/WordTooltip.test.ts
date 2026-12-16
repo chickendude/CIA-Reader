@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 
 import WordTooltip from './WordTooltip.svelte';
 import type { ServerToken } from './types.js';
-import type { AnchorRect } from './tooltip-position.js';
+import type { AnchorRect } from '$lib/components/overlay/tooltip-position.js';
 
 const ANCHOR: AnchorRect = {
   top: 200,
@@ -78,6 +78,31 @@ describe('WordTooltip gloss display', () => {
     expect(toggle.textContent).toBe('पंख');
     await view.rerender({ token: { ...token, surface: 'पंख' } });
     expect(view.queryByRole('button')).toBeNull();
+  });
+
+  it('explains Russian grammar and book frequency on hover, focus and tap', async () => {
+    const view = render(WordTooltip, {
+      token: makeToken({
+        headword: 'кни́га', surface: 'книгу', pos: 'NOUN', gender: 'feminine',
+        animacy: 'inanimate', bookFrequency: 1, glossDefault: 'book',
+      }),
+      anchorRect: ANCHOR, language: 'ru',
+    });
+    const grammar = view.getByRole('button', { name: 'noun, feminine, inanimate' });
+    const count = view.getByRole('button', { name: /appears 1 time in the book/ });
+    expect(view.queryByRole('tooltip')).toBeNull();
+    await fireEvent.pointerEnter(grammar, { pointerType: 'mouse' });
+    expect(view.getByRole('tooltip').textContent).toBe('noun, feminine, inanimate');
+    await fireEvent.pointerLeave(grammar, { pointerType: 'mouse' });
+    expect(view.queryByRole('tooltip')).toBeNull();
+    count.focus();
+    expect((await view.findByRole('tooltip')).textContent).toContain('appears 1 time in the book');
+    await fireEvent.keyDown(count, { key: 'Escape' });
+    expect(view.queryByRole('tooltip')).toBeNull();
+    await fireEvent.click(grammar);
+    expect(view.getByRole('tooltip').textContent).toBe('noun, feminine, inanimate');
+    await fireEvent.pointerDown(document.body);
+    expect(view.queryByRole('tooltip')).toBeNull();
   });
 
   it('shows the book count on the preview and clears it for a word without a count', async () => {

@@ -4,6 +4,7 @@
   import { isIgnoredHere, readerOccurrenceIgnores } from './ignored-occurrences';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
   import EditableDefinition from './EditableDefinition.svelte';
+  import BookFrequency from './BookFrequency.svelte';
   import PosPill from './PosPill.svelte';
   import type { ServerCandidate, ServerToken } from './types.js';
 
@@ -101,10 +102,8 @@
   <header>
     <span class="headword">{candidate.headword}</span>
     {#if candidate.englishLoan}<EnglishLoanFlag />{/if}
-    <PosPill pos={candidate.pos} />
-    {#if frequency !== null}<span class="frequency" title="Occurrences in this book"
-        >{frequency.toLocaleString()}×</span
-      >{/if}
+    <PosPill pos={candidate.pos} grammar={candidate} />
+    {#if frequency !== null}<BookFrequency count={frequency} />{/if}
   </header>
   {#if canonical && canEdit}
     <EditableDefinition
@@ -156,7 +155,6 @@
     font-size: 1.5rem;
     margin-right: auto;
   }
-  .frequency,
   .empty {
     color: var(--ink-3, var(--color-fg-muted));
     font-size: 0.8rem;

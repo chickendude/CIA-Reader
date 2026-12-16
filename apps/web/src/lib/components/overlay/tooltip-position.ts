@@ -1,13 +1,3 @@
-/**
- * Hover-tooltip positioning helper.
- *
- * The reader's hover tooltip appears above the focused word, centered
- * horizontally. If the word sits too close to the viewport edges we
- * flip the tooltip below or clamp it to a margin so it stays
- * fully visible. Pure function — no DOM access — so positioning is
- * unit-tested without rendering the component.
- */
-
 export interface AnchorRect {
   top: number;
   left: number;
@@ -26,6 +16,7 @@ export interface TooltipPlacement {
 
 const MARGIN = 8;
 
+/** Center the tooltip on its trigger, flipping or shifting it to stay in the viewport. */
 export function placeTooltip(
   anchor: AnchorRect,
   tipWidth: number,

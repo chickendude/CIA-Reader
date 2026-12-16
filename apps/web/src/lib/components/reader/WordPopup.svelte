@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { getContext, untrack } from 'svelte';
@@ -11,6 +12,7 @@
   import Sheet from '../overlay/Sheet.svelte';
   import CorrectionModal from './CorrectionModal.svelte';
   import FeaturePill from './FeaturePill.svelte';
+  import BookFrequency from './BookFrequency.svelte';
   import PosPill from './PosPill.svelte';
   import ReportTranslationModal from './ReportTranslationModal.svelte';
   import { getFeaturePills } from './feature-labels.js';
@@ -61,7 +63,7 @@
   type LemmaPayload = {
     studyStatus?: ServerToken['status'];
     canEdit?: boolean;
-    lemma: {
+    lemma: LemmaGrammar & {
       id: string;
       headword: string;
       alternativeHeadwords?: string[];
@@ -564,7 +566,7 @@
   // dictionary live (results listed below; click one to load it into the
   // Translations section) and, after a longer pause, re-runs the admin
   // reference lookup — a recovery path when the NLP parsed the wrong lemma.
-  type InternalHit = { id: string; headword: string; alternativeHeadwords?: string[]; pos: string; glossDefault: string | null };
+  type InternalHit = LemmaGrammar & { id: string; headword: string; alternativeHeadwords?: string[]; pos: string; glossDefault: string | null };
   let headwordInput = $state('');
   let headwordEdited = $state(false);
   let internalResults = $state<InternalHit[]>([]);
@@ -1558,17 +1560,7 @@
     <header class="sp-head">
       <div class="sp-title-actions">
         {#if bookFrequency !== null}
-          <span
-            class="sp-freq-badge"
-            data-testid="book-frequency"
-            aria-label={`this word appears ${bookFrequency} ${
-              bookFrequency === 1 ? 'time' : 'times'
-            } in the book`}
-          >
-            <span class="sp-freq-count" aria-hidden="true">x{bookFrequency}</span>
-            <!-- prettier-ignore -->
-            <span class="sp-freq-tip" role="tooltip">this word appears {bookFrequency}{bookFrequency === 1 ? ' time' : ' times'} in the book</span>
-          </span>
+          <BookFrequency count={bookFrequency} />
         {/if}
         {#if sentenceContext}
           <button type="button" class="sp-header-button" aria-label="Copy sentence" title="Copy sentence" onclick={copySentence}>
@@ -1618,7 +1610,7 @@
                reference lookup for the typed word. Lets you recover when the
                NLP parsed the wrong lemma. -->
           <span class="sp-entry-name">
-            <span class="sp-headword-field">
+            <span class="sp-headword-field" lang={language}>
               <span class="sp-headword-measure" aria-hidden="true">{headwordInput}</span>
               <input
                 class="sp-word-input"
@@ -1650,7 +1642,7 @@
           </span>
           {#if payload}
             {#if payload.lemma.englishLoan && headwordInput === payload.lemma.headword}<EnglishLoanFlag />{/if}
-            <PosPill pos={payload.lemma.pos} class="sp-pos-pill" />
+            <PosPill pos={payload.lemma.pos} grammar={payload.lemma} class="sp-pos-pill" />
             {#if token.selectionStatus === 'needs_review'}<small>Selection needs review</small>{/if}
           {/if}
           {#if internalResults.length > 0}
@@ -1665,7 +1657,7 @@
                     onclick={() => void selectInternalLemma(r)}
                   >
                     <span class="sp-word-result-hw">{formatHeadwords(r.headword, r.alternativeHeadwords)}</span>
-                    {#if r.pos}<span class="sp-word-result-pos">{r.pos.toLowerCase()}</span>{/if}
+                    {#if r.pos}<span class="sp-word-result-pos">{r.pos.toLowerCase()} {grammarLabel(r)}</span>{/if}
                     {#if r.glossDefault}<span class="sp-word-result-gloss">{numberedMeanings(r.glossDefault)}</span
                       >{/if}
                   </button>
@@ -2357,7 +2349,7 @@
               <div class="alt-head">
                 <span class="alt-h">{cand.headword}</span>
                 {#if cand.englishLoan}<EnglishLoanFlag />{/if}
-                <PosPill pos={cand.pos} class="alt-pos-pill" />
+                <PosPill pos={cand.pos} grammar={cand} class="alt-pos-pill" />
               </div>
               {#if cand.glossDefault}
                 <div class="alt-gloss"><DefinitionMeanings text={cand.glossDefault} /></div>
@@ -2628,6 +2620,8 @@
     min-width: 1ch;
     max-width: 100%;
   }
+  /* The compact title line clips the top of stress marks inside the input. */
+  .sp-headword-field:lang(ru) { line-height: normal; }
   .sp-alternative-headwords { max-width: 100%; overflow-wrap: anywhere; }
   .sp-headword-measure, .sp-word-input { grid-area: 1 / 1; }
   .sp-headword-measure { visibility: hidden; white-space: pre; }
@@ -2691,9 +2685,8 @@
   .sp-word-result-pos {
     font-size: 0.66rem;
     letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--ink-3, var(--color-fg-muted));
-    flex-shrink: 0;
+    overflow-wrap: anywhere;
   }
   .sp-word-result-gloss {
     min-width: 0;
@@ -2702,44 +2695,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .sp-freq-badge {
-    position: relative;
-    display: inline-flex;
-    flex-shrink: 0;
-    padding: 0.125rem 0.25rem;
-    cursor: default;
-    white-space: nowrap;
-  }
-  .sp-freq-count {
-    font-family: var(--font-sans, system-ui, sans-serif);
-    font-size: 0.625rem;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    color: color-mix(in srgb, var(--ink-3, var(--color-fg-muted)) 85%, var(--ink-2, var(--color-fg)));
-  }
-  .sp-freq-tip {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    z-index: 6;
-    width: max-content;
-    max-width: 210px;
-    padding: 0.4rem 0.55rem;
-    border-radius: 6px;
-    background: var(--ink, var(--color-fg));
-    color: var(--paper, var(--color-bg));
-    font-family: var(--font-sans, var(--font-serif));
-    font-size: 0.72rem;
-    font-weight: 400;
-    line-height: 1.3;
-    text-align: left;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 120ms ease;
-  }
-  .sp-freq-badge:hover .sp-freq-tip {
-    opacity: 1;
   }
   .compact-definition {
     margin: 0.45rem 0;
@@ -2787,7 +2742,7 @@
     font-size: 0.85rem;
   }
   :global(.sp-pos-pill) {
-    flex-shrink: 0;
+    max-width: 100%;
   }
   .sp-feats {
     display: inline-flex;
@@ -3424,6 +3379,7 @@
     background: var(--card, var(--color-bg));
   }
   .alt-head {
+    flex-wrap: wrap;
     display: flex;
     align-items: baseline;
     gap: 0.55rem;
@@ -3435,7 +3391,7 @@
     color: var(--ink, var(--color-fg));
   }
   :global(.alt-pos-pill) {
-    flex-shrink: 0;
+    max-width: 100%;
   }
   .alt-gloss {
     margin: 0 0 0.45rem;

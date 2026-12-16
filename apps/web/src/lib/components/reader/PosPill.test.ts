@@ -17,7 +17,7 @@ describe('PosPill', () => {
 
   it('renders the full name inside the tooltip popover', () => {
     const { container } = render(PosPill, { pos: 'PROPN' });
-    const pop = container.querySelector('.pos-pop');
+    const pop = container.querySelector('[role="tooltip"]');
     expect(pop?.textContent?.trim()).toBe('proper noun');
   });
 
@@ -33,7 +33,7 @@ describe('PosPill', () => {
     const { container } = render(PosPill, { pos: 'WEIRD' });
     const pill = container.querySelector('[data-testid="pos-pill"]');
     expect(pill!.querySelector('.pos-abbr')?.textContent).toBe('weird');
-    expect(pill!.querySelector('.pos-pop')?.textContent?.trim()).toBe('weird');
+    expect(pill!.querySelector('[role="tooltip"]')?.textContent?.trim()).toBe('weird');
   });
 
   it('forwards the optional class hook so callers can position the pill', () => {

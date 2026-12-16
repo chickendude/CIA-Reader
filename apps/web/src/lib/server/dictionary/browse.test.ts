@@ -187,6 +187,42 @@ describe('listDictionaryLemmas', () => {
     expect(chainCalls).toContainEqual({ method: 'limit', arg: 25 });
   });
 
+  it('keeps the original search when a page is beyond the last match', async () => {
+    stage([]);
+    stage([{ n: 1 }]);
+    const result = await listDictionaryLemmas('hi', { q: 'जरा', offset: 10 });
+    expect(result.totalCount).toBe(1);
+    expect(result.usedNuktaFallback).toBe(false);
+    expect(selectFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses Russian form matching without retrying the default spelling search', async () => {
+    stage([]);
+    stage([{ n: 0 }]);
+    const result = await listDictionaryLemmas('ru', { q: 'книгу' });
+    const dialect = new PgDialect();
+    for (const [condition] of whereClause.mock.calls) {
+      const query = dialect.sqlToQuery(condition);
+      expect(query.sql).toContain('russian_matches');
+      expect(query.params).toContain('книгу');
+    }
+    expect(result.usedNuktaFallback).toBe(false);
+    expect(selectFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses literal prefix matching for a language without a custom search', async () => {
+    stage([lemmaRow({ language: 'eu', headword: 'bat_bi' })]);
+    stage([{ n: 1 }]);
+    await listDictionaryLemmas('eu', { q: 'bat_' });
+    const dialect = new PgDialect();
+    for (const [condition] of whereClause.mock.calls) {
+      const query = dialect.sqlToQuery(condition);
+      expect(query.params).toContain('bat\\_%');
+      expect(query.sql).not.toContain('russian_matches');
+    }
+    expect(selectFn).toHaveBeenCalledTimes(2);
+  });
+
   it('does not add a pos filter when pos is an empty list', async () => {
     stage([lemmaRow()]);
     stage([{ n: 1 }]);

@@ -50,7 +50,7 @@ Select Russian, import a short passage and click words to see their dictionary e
 - Add an optional `gender` field to dictionary lemmas, workshop drafts, reader candidates and dictionary exports.
 - Support masculine, feminine, neuter and common gender, with language-specific choices. Allow gender to remain unspecified.
 - Enable gender editing and display for Russian and Hindi nouns and proper nouns. Leave existing Hindi entries unchanged until edited.
-- Display gender alongside the part of speech in dictionary entries and reader popups.
+- Display gender alongside the part of speech in dictionary entries and reader popups. Use `m`, `f`, `n` and `m/f` for masculine, feminine, neuter and common gender. Omit the label when unspecified.
 - Let each language profile specify which properties apply to each part of speech. Keep properties of the dictionary entry separate from the grammatical features of a particular inflected form.
 - For Russian verbs, support imperfective, perfective and [biaspectual](https://en.wiktionary.org/wiki/Category:Russian_biaspectual_verbs) aspect. Allow unknown aspect and verbs with no known partner.
 - Allow staff to mark a verb of motion and optionally specify unidirectional or multidirectional motion. Keep this choice independent of aspect. Show both properties beside the verb in the dictionary and reader when available.
@@ -63,11 +63,12 @@ Select Russian, import a short passage and click words to see their dictionary e
 
 | Dictionary entry | Display |
 |---|---|
-| кни́га | Feminine |
-| стол | Masculine |
-| окно́ | Neuter |
-| किताब | Feminine, once entered |
-| घर | Masculine, once entered |
+| кни́га | f, inanimate |
+| стол | m, inanimate |
+| окно́ | n, inanimate |
+| сирота́ | m/f, animate |
+| किताब | f, once entered |
+| घर | m, once entered |
 
 Confirm that `книга`, `Книга` and `кни́га` resolve to the same entry, and `елка` can resolve to `ёлка`.
 

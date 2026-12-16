@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
   import Modal from '$lib/components/overlay/Modal.svelte';
@@ -13,7 +14,7 @@
     | 'mark_foreign'
     | 'mark_not_a_word';
 
-  type DictionaryHit = {
+  type DictionaryHit = LemmaGrammar & {
     id: string;
     headword: string;
     alternativeHeadwords?: string[];
@@ -191,7 +192,7 @@
             <li class="cm-row">
               <div class="cm-row-meta">
                 <span class="cm-h">{cand.headword}</span>
-                <span class="cm-pos">{cand.pos}</span>
+                <span class="cm-pos">{cand.pos} {grammarLabel(cand)}</span>
                 {#if cand.glossDefault}
                   <span class="cm-gloss">{cand.glossDefault}</span>
                 {/if}
@@ -230,7 +231,7 @@
             <li class="cm-row">
               <div class="cm-row-meta">
                 <span class="cm-h">{formatHeadwords(hit.headword, hit.alternativeHeadwords)}</span>
-                <span class="cm-pos">{hit.pos}</span>
+                <span class="cm-pos">{hit.pos} {grammarLabel(hit)}</span>
                 {#if hit.glossDefault}
                   <span class="cm-gloss">{hit.glossDefault}</span>
                 {/if}
@@ -384,7 +385,6 @@
   }
   .cm-pos {
     font-size: 0.62rem;
-    text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--ink-3, var(--color-fg-muted));
   }

@@ -86,3 +86,43 @@ it('shows the pattern word list without a separate inflected forms section', asy
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('textbox', { name: 'Other forms' })).toBeTruthy();
 });
+
+it('edits Russian noun and verb properties independently', async () => {
+  const draft = emptyDraft('сирота́');
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const select = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
+  expect(screen.getByRole('option', { name: /m\/f/ })).toBeTruthy();
+  await select('Gender', 'common');
+  await select('Animacy', 'animate');
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({ gender: 'common', animacy: 'animate' }),
+  }, undefined, 'ru');
+
+  await select('Part of speech', 'VERB');
+  expect(screen.queryByRole('combobox', { name: 'Gender' })).toBeNull();
+  await select('Aspect', 'biaspectual');
+  await select('Verb of motion', 'unidirectional');
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({ gender: null, animacy: null, aspect: 'biaspectual', motion: 'unidirectional' }),
+  }, undefined, 'ru');
+});
+
+it('keeps Hindi gender optional with only masculine and feminine available', () => {
+  const draft = emptyDraft('घर', 'PROPN');
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
+  render(WorkshopEditor, {
+    language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const gender = screen.getByRole('combobox', { name: 'Gender' }) as HTMLSelectElement;
+  expect([...gender.options].map(o => o.text)).toEqual(['Unspecified', 'm (masculine)', 'f (feminine)']);
+  expect(screen.queryByRole('combobox', { name: 'Animacy' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Verb of motion' })).toBeNull();
+});

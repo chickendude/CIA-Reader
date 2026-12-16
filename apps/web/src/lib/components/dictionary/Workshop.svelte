@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grammarLabel } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from './EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { readerChapterHref } from '$lib/components/reader/url-anchor.js';
@@ -414,7 +415,7 @@
               <button class:chosen={isSelected(row)} disabled={working || pending}
                 onclick={() => { updateListUrl(row.id); void openResult(row); }}>
                 <strong lang={language} dir="auto">{formatHeadwords(row.lemma, row.alternativeHeadwords)}</strong>
-                <small>{row.pos}</small><span>{numberedMeanings(row.meaning)}</span>
+                <small>{row.pos} {grammarLabel(row)}</small><span>{numberedMeanings(row.meaning)}</span>
               </button>
               {#if row.englishLoan}<div class="result-flag"><EnglishLoanFlag /></div>{/if}
             </div>

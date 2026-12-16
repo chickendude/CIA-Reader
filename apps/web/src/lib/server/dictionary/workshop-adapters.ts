@@ -1,6 +1,5 @@
 import type { LanguageCode } from '@ciareader/shared-types';
 import type { ReportOption } from '$lib/dictionary/workshop';
-import type { SQL } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { reviewHindiStutter } from '../texts/hindidb';
@@ -13,7 +12,6 @@ interface WorkshopAdapter {
   report?: typeof hindiWorkshopReport;
   listReports?: () => Promise<ReportOption[]>;
   reviewStutter?: typeof reviewHindiStutter;
-  searchSpelling?: (pattern: string) => SQL;
   archivePrefix?: string;
 }
 
@@ -35,8 +33,6 @@ const adapters: Partial<Record<LanguageCode, WorkshopAdapter>> = {
       ];
     },
     reviewStutter: reviewHindiStutter,
-    searchSpelling: (pattern) =>
-      sql`l.headword_nukta_stripped ILIKE translate(normalize(${pattern},NFD),'़','')`,
     // Older Hindi imports used bare cache keys.
     archivePrefix: '',
   },

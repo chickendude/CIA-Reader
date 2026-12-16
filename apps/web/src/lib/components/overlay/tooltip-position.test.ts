@@ -33,7 +33,7 @@ describe('placeTooltip', () => {
   });
 
   it('falls back to bottom-clamped placement when the tooltip cannot fit above OR below', () => {
-    // Tiny viewport, tall tooltip — only the clamp branch wins.
+    // Neither side has room for the full tooltip.
     const tinyVp = { width: 320, height: 100 };
     const placement = placeTooltip(rect(10, 100, 40, 20), 200, 200, tinyVp);
     expect(placement.flipped).toBe(true);

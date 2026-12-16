@@ -2,6 +2,7 @@
  * Match an imported entry by language, source and source ID. Update unlocked entries and preserve
  * a curator's edits to locked entries. Record the result of each import.
  */
+import { lemmaGrammar } from '../../dictionary/grammar.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 
 import type { DictionaryRepo } from './repo.js';
@@ -62,6 +63,7 @@ async function importEntry(
     language: source.language as LanguageCode,
     headword: entry.headword,
     pos: entry.pos,
+    ...lemmaGrammar(entry),
     script: entry.script,
     glossDefault: entry.glossDefault,
     frequencyRank: entry.frequencyRank,

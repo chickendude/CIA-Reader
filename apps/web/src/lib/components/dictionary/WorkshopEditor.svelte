@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { genderLabels, grammarLabel } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords, visibleAlternatives } from '$lib/dictionary/headwords';
   import MeaningInput from '$lib/components/input/MeaningInput.svelte';
@@ -44,6 +45,7 @@
   const meaningId = $props.id();
   const profile = $derived(dictionaryProfile(language));
   const languageName = $derived(getLanguage(language).displayName);
+  const grammar = $derived(profile.grammar[draft.pos.toUpperCase()]);
   const partsOfSpeech = $derived(Object.hasOwn(profile.partsOfSpeech, draft.pos)
     ? profile.partsOfSpeech : { ...profile.partsOfSpeech, [draft.pos]: draft.pos });
   function workshop<T>(action: string, fields: Record<string, unknown>, signal?: AbortSignal) {
@@ -277,13 +279,46 @@
       >Part of speech<select
         value={draft.pos}
         onchange={(e) => {
-          draft.pos = e.currentTarget.value;
+          draft = { ...draft, pos: e.currentTarget.value };
+          const choices = profile.grammar[draft.pos.toUpperCase()];
+          if (!choices?.gender) draft.gender = null;
+          if (!choices?.animacy) draft.animacy = null;
+          if (!choices?.aspect) draft.aspect = null;
+          if (!choices?.motion) draft.motion = null;
           identity();
         }}
         >{#each Object.entries(partsOfSpeech) as [p, label]}<option value={p}>{p} ({label})</option
           >{/each}</select
       ></label
     >
+    {#if grammar?.gender}
+      <label>Gender<select bind:value={draft.gender}>
+        <option value={null}>Unspecified</option>
+        {#each grammar.gender as gender}
+          <option value={gender}>{genderLabels[gender]} ({gender})</option>
+        {/each}
+      </select></label>
+    {/if}
+    {#if grammar?.animacy}
+      <label>Animacy<select bind:value={draft.animacy}>
+        <option value={null}>Unspecified</option>
+        {#each grammar.animacy as value}<option {value}>{value}</option>{/each}
+      </select></label>
+    {/if}
+    {#if grammar?.aspect}
+      <label>Aspect<select bind:value={draft.aspect}>
+        <option value={null}>Unspecified</option>
+        {#each grammar.aspect as value}<option {value}>{value}</option>{/each}
+      </select></label>
+    {/if}
+    {#if grammar?.motion}
+      <label>Verb of motion<select bind:value={draft.motion}>
+        <option value={null}>Unmarked</option>
+        {#each grammar.motion as value}
+          <option {value}>{value === 'unspecified' ? 'Direction unspecified' : value}</option>
+        {/each}
+      </select></label>
+    {/if}
   </div>
   <nav>
     <label class="check"><input type="checkbox" bind:checked={draft.loan} /> English loan</label>
@@ -306,7 +341,7 @@
       >
       {#each matches.filter((m) => m.id !== draft.id) as m}<button
           class="result"
-          onclick={() => choose(m)}>{formatHeadwords(m.lemma, m.alternativeHeadwords)} <small>{m.pos}</small> {numberedMeanings(m.meaning)}</button
+          onclick={() => choose(m)}>{formatHeadwords(m.lemma, m.alternativeHeadwords)} <small>{m.pos} {grammarLabel(m)}</small> {numberedMeanings(m.meaning)}</button
         >{/each}
     </div>
   {/if}

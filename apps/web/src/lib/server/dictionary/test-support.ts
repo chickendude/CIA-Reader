@@ -59,6 +59,7 @@ export class InMemoryDictionaryRepo implements DictionaryRepo {
       | 'headwordNuktaStripped'
       | 'paradigmId'
       | 'stem'
+      | 'gender' | 'animacy' | 'aspect' | 'motion'
     > & {
       id?: string;
     },
@@ -69,6 +70,7 @@ export class InMemoryDictionaryRepo implements DictionaryRepo {
       language: key.language as LanguageCode,
       headword: key.headword,
       pos: key.pos,
+      gender: null, animacy: null, aspect: null, motion: null,
       script: key.script,
       glossDefault: key.glossDefault,
       frequencyRank: key.frequencyRank,
@@ -106,6 +108,10 @@ export class InMemoryDictionaryRepo implements DictionaryRepo {
       language: payload.language,
       headword: payload.headword,
       pos: payload.pos,
+      gender: payload.gender ?? null,
+      animacy: payload.animacy ?? null,
+      aspect: payload.aspect ?? null,
+      motion: payload.motion ?? null,
       script: payload.script,
       glossDefault: payload.glossDefault ?? null,
       frequencyRank: payload.frequencyRank ?? null,
@@ -135,6 +141,10 @@ export class InMemoryDictionaryRepo implements DictionaryRepo {
       ...existing,
       headword: payload.headword,
       pos: payload.pos,
+      gender: payload.gender ?? null,
+      animacy: payload.animacy ?? null,
+      aspect: payload.aspect ?? null,
+      motion: payload.motion ?? null,
       script: payload.script,
       glossDefault: payload.glossDefault ?? null,
       frequencyRank: payload.frequencyRank ?? null,

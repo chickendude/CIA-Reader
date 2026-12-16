@@ -5,6 +5,7 @@
  * the test fake exactly — the import runner can't tell which one it's
  * holding. Per-method notes on invariants inline.
  */
+import { lemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq } from 'drizzle-orm';
 import type { PgDatabase } from 'drizzle-orm/pg-core';
 
@@ -53,6 +54,7 @@ export class DrizzleDictionaryRepo implements DictionaryRepo {
         language: payload.language,
         headword: payload.headword,
         pos: payload.pos,
+        ...lemmaGrammar(payload),
         script: payload.script,
         glossDefault: payload.glossDefault,
         frequencyRank: payload.frequencyRank,
@@ -73,6 +75,7 @@ export class DrizzleDictionaryRepo implements DictionaryRepo {
       .set({
         headword: payload.headword,
         pos: payload.pos,
+        ...lemmaGrammar(payload),
         script: payload.script,
         glossDefault: payload.glossDefault,
         frequencyRank: payload.frequencyRank,

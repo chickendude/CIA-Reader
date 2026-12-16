@@ -12,6 +12,7 @@
  * against a mocked `db`. The shape is deliberately compact (short keys) because
  * the payload ships over the wire and into IndexedDB.
  */
+import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -25,7 +26,7 @@ export type ExportedTranslation = {
   kind: 'official' | 'community';
 };
 
-export type ExportedLemma = {
+export type ExportedLemma = LemmaGrammar & {
   id: string;
   headword: string;
   pos: string;
@@ -49,6 +50,10 @@ export async function buildDictionaryExport(
       id: schema.lemmas.id,
       headword: schema.lemmas.headword,
       pos: schema.lemmas.pos,
+      gender: schema.lemmas.gender,
+      animacy: schema.lemmas.animacy,
+      aspect: schema.lemmas.aspect,
+      motion: schema.lemmas.motion,
       gloss: schema.lemmas.glossDefault,
       freq: schema.lemmas.frequencyRank,
     })
@@ -90,6 +95,7 @@ export async function buildDictionaryExport(
     id: l.id,
     headword: l.headword,
     pos: l.pos,
+    ...lemmaGrammar(l),
     gloss: l.gloss,
     freq: l.freq,
     translations: byLemma.get(l.id) ?? [],

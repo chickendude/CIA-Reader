@@ -1,4 +1,5 @@
-import { dictionaryProfile } from '$lib/dictionary/profiles';
+import { lemmaGrammar } from '$lib/dictionary/grammar';
+import { dictionaryProfile, matchesRussian } from '$lib/dictionary/profiles';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { type Draft } from '$lib/dictionary/workshop';
 import { defaultFetcher } from './lazy-tokens.js';
@@ -23,7 +24,7 @@ export function dictionaryChapterTokens(
     const id = textId();
     const code = language();
     const profile = dictionaryProfile(code);
-    const spellingKey = (s: string) => profile.caseSensitive ? profile.normalize(s) : profile.normalize(s).toLowerCase();
+    const spellingKey = (s: string) => profile.spellingKey(profile.normalize(s));
     if (!source || idx === undefined) return;
     let version = 0;
     const refresh = async (event: Event) => {
@@ -36,13 +37,18 @@ export function dictionaryChapterTokens(
         ...(draft.inventory?.slots.filter((s) => s.include).flatMap((s) => s.forms) ?? []),
       ].map(spellingKey));
       for (const excluded of draft.excluded) forms.delete(spellingKey(excluded));
-      const matches = (t: ServerToken) =>
-        t.isWord && t.isOov && !t.lemmaId && forms.has(spellingKey(t.surface));
-      if (!current.some((t) => t.lemmaId === lemmaId || matches(t))) return;
+      const variants = code === 'ru' ? [...forms].filter((form) => form.includes('ё')) : [];
+      function matches(t: ServerToken) {
+        if (!t.isWord || !t.isOov || t.lemmaId) return false;
+        const key = spellingKey(t.surface);
+        return forms.has(key) || variants.some((saved) => matchesRussian(key, saved));
+      }
+      if (!current.some((t) => t.lemmaId === lemmaId || matches(t) ||
+        t.candidates.some((candidate) => candidate.lemmaId === lemmaId))) return;
 
       // Another click can arrive before the chapter request returns.
       fresh = { source, tokens: current.map((t) => matches(t) ? {
-        ...t, lemmaId, headword: draft.lemma, pos: draft.pos, isOov: false,
+        ...t, ...lemmaGrammar(draft), lemmaId, headword: draft.lemma, pos: draft.pos, isOov: false,
         glossDefault: draft.meaning || null, hasDefinition: !!draft.meaning,
       } : t) };
       onRefresh(lemmaId);

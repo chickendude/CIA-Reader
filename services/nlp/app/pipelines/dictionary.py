@@ -11,6 +11,7 @@ from functools import lru_cache
 
 import psycopg
 import regex
+from psycopg import sql
 
 from app.languages import LANGUAGES
 from app.numbers import number_forms
@@ -33,16 +34,33 @@ _generated_reading = lru_cache(maxsize=32_768)(to_roman)
 
 def saved_matches(language: str, spellings: list[str]):
     """Read current entries once per passage so edits apply on the next lookup."""
+    russian = language == "ru"
+
+    def spelling(column):
+        template = "russian_spelling({})" if russian else "lower(normalize({}))"
+        return sql.SQL(template).format(column)
+
+    def first_word(column, pattern=False):
+        # Fetch a phrase once by its first word. The trie checks all following words.
+        if russian:
+            return sql.SQL("split_part(russian_key({}), ' ', 1) = ANY(%(keys)s)").format(column)
+        if pattern:
+            return sql.SQL("split_part({}, ' ', 1) = ANY(%(words)s)").format(spelling(column))
+        return sql.SQL(
+            "({0} = ANY(%(words)s) OR (strpos({1},' ')>0 AND "
+            "split_part({0}, ' ', 1) = ANY(%(words)s)))"
+        ).format(spelling(column), column)
+
+    headword = sql.SQL("l.headword")
+    surface = sql.SQL("f.surface")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         return conn.execute(
-            """
+            sql.SQL("""
             WITH matches AS (
-                SELECT lower(normalize(l.headword)) AS spelling, l.id, l.headword, l.pos,
-                       '{}'::jsonb AS features, NULL::text AS reading, 2 AS priority
+                SELECT {headword} AS spelling, l.id, l.headword, l.pos,
+                       '{{}}'::jsonb AS features, NULL::text AS reading, 2 AS priority
                 FROM lemmas l WHERE l.language = %(language)s
-                  AND (lower(normalize(l.headword)) = ANY(%(words)s)
-                       OR (strpos(l.headword,' ')>0 AND
-                           split_part(lower(normalize(l.headword)), ' ', 1) = ANY(%(words)s)))
+                  AND {headword_filter}
                   AND (l.source_attribution IS DISTINCT FROM 'Stanza UD' OR l.curator_locked
                        OR l.gloss_default IS NOT NULL
                        OR EXISTS (SELECT 1 FROM lemma_forms f WHERE f.lemma_id = l.id
@@ -50,34 +68,44 @@ def saved_matches(language: str, spellings: list[str]):
                        OR EXISTS (SELECT 1 FROM translations t WHERE t.target_type = 'lemma'
                                   AND t.target_id = l.id AND NOT t.hidden AND NOT t.is_private))
                 UNION ALL
-                SELECT lower(normalize(f.surface)), l.id, l.headword, l.pos,
+                SELECT {surface}, l.id, l.headword, l.pos,
                        f.features, f.romanization, 1
                 FROM lemma_forms f JOIN lemmas l ON l.id = f.lemma_id
                 WHERE l.language = %(language)s AND f.quarantined_at IS NULL
-                  AND (lower(normalize(f.surface)) = ANY(%(words)s)
-                       OR (strpos(f.surface,' ')>0 AND
-                           split_part(lower(normalize(f.surface)), ' ', 1) = ANY(%(words)s)))
+                  AND {surface_filter}
                 UNION ALL
-                SELECT lower(normalize(f.surface)), l.id, l.headword, l.pos, '{}'::jsonb, NULL, 2
+                SELECT {surface}, l.id, l.headword, l.pos, '{{}}'::jsonb, NULL, 2
                 FROM dictionary_pattern_forms f JOIN lemmas l ON l.id=f.lemma_id
                 WHERE l.language = %(language)s
-                  AND split_part(lower(normalize(f.surface)), ' ', 1) = ANY(%(words)s)
+                  AND {pattern_filter}
                 UNION ALL
-                SELECT lower(normalize(o.surface_nfc)), l.id, l.headword, l.pos,
-                       '{}'::jsonb, NULL, 0
+                SELECT {override}, l.id, l.headword, l.pos,
+                       '{{}}'::jsonb, NULL, 0
                 FROM form_lemma_overrides o JOIN lemmas l ON l.id = o.chosen_lemma_id
                 WHERE o.language = %(language)s AND l.language = o.language
-                  AND o.context_signature = '' AND lower(normalize(o.surface_nfc)) = ANY(%(words)s)
+                  AND o.context_signature = '' AND {override} = ANY(%(words)s)
             )
             SELECT spelling, id, headword, pos, features, reading, priority FROM matches
             WHERE NOT EXISTS (
                 SELECT 1 FROM dictionary_entries e,
                    LATERAL jsonb_array_elements_text(e.entry->'excluded_forms') excluded(surface)
-                WHERE e.lemma_id = matches.id AND lower(normalize(excluded.surface)) = spelling
+                WHERE e.lemma_id = matches.id AND {excluded} = spelling
             )
             ORDER BY spelling, priority, id, reading NULLS LAST, features
-            """,
-            {"language": language, "words": spellings},
+            """).format(
+                headword=spelling(headword),
+                surface=spelling(surface),
+                headword_filter=first_word(headword),
+                surface_filter=first_word(surface),
+                pattern_filter=first_word(surface, pattern=True),
+                override=spelling(sql.SQL("o.surface_nfc")),
+                excluded=spelling(sql.SQL("excluded.surface")),
+            ),
+            {
+                "language": language,
+                "words": spellings,
+                "keys": [word.replace("ё", "е") for word in spellings] if russian else [],
+            },
         ).fetchall()
 
 
@@ -172,6 +200,8 @@ class DictionaryPipeline(Pipeline):
             tokens.append(token)
             if match.lastgroup == "word":
                 keys[token.idx] = unicodedata.normalize("NFC", surface).lower()
+                if self.language == "ru":
+                    keys[token.idx] = keys[token.idx].replace("\u0301", "")
                 offsets[token.idx] = match.span()
             elif match.lastgroup == "number":
                 token.number_forms = number_forms(surface)
@@ -200,9 +230,12 @@ class DictionaryPipeline(Pipeline):
                 readings.setdefault(key, reading)
 
         trie = {}
+        russian_words = defaultdict(set)
         for spelling, candidates in matches.items():
             node = trie
             for part in spelling.split():
+                if self.language == "ru" and "ё" in part:
+                    russian_words[part.replace("ё", "е")].add(part)
                 node = node.setdefault(part, {})
             # Keep the database's candidate priority within each spelling.
             node[None] = list(candidates.values())
@@ -217,10 +250,28 @@ class DictionaryPipeline(Pipeline):
                 if index >= len(tokens) or tokens[index].sentence_idx != tokens[start].sentence_idx:
                     break
 
+        def alternatives(word):
+            # Only consider spellings in the dictionary, even for words with many е's.
+            if "е" not in word or word in overrides:
+                return
+            for saved in sorted(russian_words.get(word.replace("ё", "е"), ())):
+                if word != saved and all(
+                    saved[i] == "ё" for i, letter in enumerate(word) if letter == "ё"
+                ):
+                    yield saved
+
         def matched_spans():
             for start in keys:
-                for end, candidates, _ in matching_prefixes(trie, passage_words(start)):
+                seen = set()
+                for end, candidates, _ in matching_prefixes(
+                    trie, passage_words(start), alternatives if russian_words else None
+                ):
                     for candidate in candidates:
+                        # An entry with both spellings keeps the exact form's features.
+                        identity = (end, candidate.dictionary_id)
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
                         yield DictionaryOccurrence(
                             start, end + 1, candidate, offsets[start][0], offsets[end][1]
                         )

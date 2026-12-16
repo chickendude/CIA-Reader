@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grammarLabel } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
@@ -68,7 +69,7 @@
         <div class="dictionary-result" class:marked={row.englishLoan}>
           <a href={resultUrl(row.id, data.offset)} class:chosen={entry?.id === row.id}
             aria-current={entry?.id === row.id ? 'true' : undefined} data-sveltekit-noscroll>
-            <strong lang={language} dir="auto">{formatHeadwords(row.headword, row.alternativeHeadwords)}</strong> <small>{row.pos.toLowerCase()}</small>
+            <strong lang={language} dir="auto">{formatHeadwords(row.headword, row.alternativeHeadwords)}</strong> <small>{row.pos.toLowerCase()} {grammarLabel(row)}</small>
             {#if row.glossDefault}<span>{numberedMeanings(row.glossDefault)}</span>{/if}
           </a>
           {#if row.englishLoan}<div class="result-flag"><EnglishLoanFlag /></div>{/if}
@@ -87,7 +88,7 @@
         <h2 id="dictionary-headword" lang={language} dir="auto">{formatHeadwords(entry.headword, entry.alternativeHeadwords)}</h2>
         {#if entry.englishLoan}<EnglishLoanFlag />{/if}
       </div>
-      <p class="part-of-speech">{partsOfSpeech[entry.pos] ?? entry.pos.toLowerCase()}{#if data.canEdit && language === 'hi' && entry.paradigm && entry.paradigm !== 'invariant'}, {patternLabel(entry.paradigm)}{/if}</p>
+      <p class="part-of-speech">{partsOfSpeech[entry.pos] ?? entry.pos.toLowerCase()} {grammarLabel(entry)}{#if data.canEdit && language === 'hi' && entry.paradigm && entry.paradigm !== 'invariant'}, {patternLabel(entry.paradigm)}{/if}</p>
       {#if entry.meanings.length}
         <ol aria-label="Meanings">
           {#each entry.meanings as meaning}

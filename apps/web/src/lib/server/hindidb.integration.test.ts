@@ -45,6 +45,23 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
         const publicMatches = await listDictionaryLemmas('eu', { q: query, matchEntryText: true });
         expect(publicMatches.lemmas.map((row) => row.headword).sort()).toEqual(expected);
         expect((await searchWorkshop('eu', query, 10)).map((row) => row.lemma).sort()).toEqual(expected);
+
+        // Hindi curators see the spelling variants together. Readers see the exact match first.
+        const bare = 'जरा' + marker;
+        const marked = 'ज़रा' + marker;
+        const variants = await tx.insert(schema.lemmas).values([bare, marked].map(headword => ({
+          headword, language: 'hi' as const, script: 'Deva', pos: 'NOUN', source: 'curator' as const,
+        }))).returning();
+        await tx.insert(schema.dictionaryEntries).values(variants.map(row => ({
+          lemmaId: row.id, externalId: randomUUID(), entry: {},
+        })));
+        const exact = await listDictionaryLemmas('hi', { q: bare, matchEntryText: true });
+        expect(exact.lemmas.map(row => row.headword)).toEqual([bare]);
+        expect((await searchWorkshop('hi', bare, 10)).map(row => row.lemma)).toEqual([bare, marked]);
+        await tx.delete(schema.lemmas).where(eq(schema.lemmas.id, variants[0]!.id));
+        const fallback = await listDictionaryLemmas('hi', { q: bare, matchEntryText: true });
+        expect(fallback.usedNuktaFallback).toBe(true);
+        expect(fallback.lemmas.map(row => row.headword)).toEqual([marked]);
         throw rollback;
       })).rejects.toBe(rollback);
     } finally {

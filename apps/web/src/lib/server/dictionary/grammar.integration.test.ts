@@ -1,0 +1,83 @@
+// @vitest-environment node
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { expect, it, vi } from 'vitest';
+import { emptyDraft } from '$lib/dictionary/workshop';
+import type { DB } from '../db/index';
+import * as schema from '../db/schema';
+import { draftInputFor, getWorkshopWord, saveDraft, searchWorkshop } from './workshop';
+import { listDictionaryLemmas } from './browse';
+import { buildDictionaryExport } from './export';
+import { liveDictionaryMatches } from './live-matches';
+import { getLemmaTranslations } from './lookups';
+
+const state = vi.hoisted(() => ({ db: undefined as unknown as DB }));
+vi.mock('../db/index.js', async () => ({
+  get db() { return state.db; },
+  schema: await import('../db/schema.js'),
+}));
+
+it('validates properties for the selected language and part of speech', () => {
+  const hi = draftInputFor('hi');
+  const ru = draftInputFor('ru');
+  const noun = emptyDraft('घर');
+  const verb = emptyDraft('идти́', 'VERB');
+  expect(hi.safeParse(noun).success).toBe(true);
+  expect(hi.safeParse({ ...noun, gender: 'masculine' }).success).toBe(true);
+  expect(hi.safeParse({ ...noun, gender: 'common' }).success).toBe(false);
+  expect(hi.safeParse({ ...verb, motion: 'unspecified' }).success).toBe(false);
+  expect(ru.safeParse({ ...verb, gender: 'feminine' }).success).toBe(false);
+  expect(ru.safeParse({ ...verb, motion: 'unspecified' }).success).toBe(true);
+  expect(ru.safeParse({ ...noun, aspect: 'perfective' }).success).toBe(false);
+  expect(ru.safeParse({ ...noun, pos: 'PROPN', gender: 'common' }).success).toBe(true);
+});
+
+const url = process.env.DICTIONARY_TEST_DATABASE_URL;
+it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader and export', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async (tx) => {
+      state.db = tx as unknown as DB;
+      const [actor] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid' }).returning();
+      const save = (draft: ReturnType<typeof emptyDraft>) =>
+        saveDraft(draftInputFor('ru').parse(draft), actor!.id, 'ru');
+      const common = { gender: 'common', animacy: 'animate' } as const;
+      const id = await save({
+        ...emptyDraft('тест-сирота́'), ...common,
+        other: ['тест-сироту́', 'тест-лёд'], alternatives: ['тест-ёлка'], excluded: ['ТЕСТ-ЛЁД'],
+      });
+      const exact = await save(emptyDraft('тест-елка'));
+      expect((await getWorkshopWord(id, 'ru')).draft).toMatchObject(common);
+      expect((await getLemmaTranslations(id, null)).lemma).toMatchObject(common);
+      expect((await searchWorkshop('ru', 'Тест-сироту', 5))[0]).toMatchObject({ id, ...common });
+      const browse = async (q: string) =>
+        (await listDictionaryLemmas('ru', { q, matchEntryText: true })).lemmas.map(l => l.id);
+      expect(await browse('Тест-Елка')).toEqual([exact, id]);
+      expect((await searchWorkshop('ru', 'Тест-Елка', 5)).map(row => row.id)).toEqual([exact, id]);
+      expect(await browse('тест-ёлка')).toEqual([id]);
+      expect(await browse('тест-сирота')).toEqual([id]);
+      expect(await browse('тест-лед')).toEqual([]);
+      const matches = await tx.execute(sql`
+        SELECT id FROM (${liveDictionaryMatches(sql`SELECT 'ru'::language AS language, 'ТЕСТ-ЕЛКА' AS surface`)}) m
+        ORDER BY exact DESC`);
+      expect(matches.map(row => row.id)).toEqual([exact, id]);
+
+      const verb = await save({ ...emptyDraft('тест-идти́', 'VERB'), aspect: 'imperfective' });
+      const { draft } = await getWorkshopWord(verb, 'ru');
+      await save({ ...draft, motion: 'unidirectional' });
+      const properties = { aspect: 'imperfective', motion: 'unidirectional' };
+      expect((await getWorkshopWord(verb, 'ru')).draft).toMatchObject(properties);
+      const exported = await buildDictionaryExport('ru');
+      expect(exported.lemmas.find(l => l.id === verb)).toMatchObject(properties);
+      expect(exported.lemmas.find(l => l.id === id)).toMatchObject(common);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});

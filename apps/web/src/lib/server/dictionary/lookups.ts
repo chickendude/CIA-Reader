@@ -2,6 +2,7 @@
  * Keep a reader's personal translations together and give curator-reviewed definitions priority
  * over raw dictionary imports.
  */
+import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq, ne, sql } from 'drizzle-orm';
 
 import { stripNukta } from '@ciareader/shared-types';
@@ -58,7 +59,7 @@ export type LemmaTranslationBuckets = {
   definitionLanguages: string[];
 };
 
-export type PublicLemma = {
+export type PublicLemma = LemmaGrammar & {
   id: string;
   language: Lemma['language'];
   headword: string;
@@ -70,7 +71,7 @@ export type PublicLemma = {
   frequencyRank: number | null;
 };
 
-function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' | 'script' | 'glossDefault' | 'frequencyRank'> & StoredHeadwords & { englishLoan: boolean }): PublicLemma {
+function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' | 'script' | 'glossDefault' | 'frequencyRank'> & LemmaGrammar & StoredHeadwords & { englishLoan: boolean }): PublicLemma {
   return {
     id: row.id,
     language: row.language,
@@ -78,6 +79,7 @@ function toPublicLemma(row: Pick<Lemma, 'id' | 'language' | 'headword' | 'pos' |
     englishLoan: row.englishLoan,
     alternativeHeadwords: visibleAlternatives(row.headword, row),
     pos: row.pos,
+    ...lemmaGrammar(row),
     script: row.script,
     glossDefault: row.glossDefault,
     frequencyRank: row.frequencyRank,
@@ -297,6 +299,10 @@ export async function getLemmaTranslations(
       language: schema.lemmas.language,
       headword: schema.lemmas.headword,
       pos: schema.lemmas.pos,
+      gender: schema.lemmas.gender,
+      animacy: schema.lemmas.animacy,
+      aspect: schema.lemmas.aspect,
+      motion: schema.lemmas.motion,
       script: schema.lemmas.script,
       glossDefault: schema.lemmas.glossDefault,
       frequencyRank: schema.lemmas.frequencyRank,

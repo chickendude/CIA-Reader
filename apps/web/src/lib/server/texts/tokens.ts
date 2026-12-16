@@ -11,6 +11,7 @@
  * client-side whitespace tokenizer in that case (still readable, just
  * no lemma colouring).
  */
+import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -36,7 +37,7 @@ import { loadHindiContextChoices, canVerifyHindiContext, contextVersion } from '
  * e.g. an OOV form). The reader filters those out so only
  * resolvable picks render.
  */
-export type RenderedCandidate = {
+export type RenderedCandidate = LemmaGrammar & {
   bookFrequency?: number;
   selectedBy?: 'ai' | 'human';
   lemmaId: string;
@@ -79,7 +80,7 @@ export type RenderedNumberForms = {
   eu: RenderedNumberLanguageForm;
 };
 
-export type RenderedToken = {
+export type RenderedToken = LemmaGrammar & {
   ignoredHere?: boolean;
   mergeOptions?: HindiMerge[];
   confirmedMerge?: HindiMerge;
@@ -223,7 +224,7 @@ export async function loadChapterTokens(
       const rows = await db.execute<{ surface: string; id: string }>(sql`
         SELECT surface,id FROM (${liveDictionaryMatches(sql`
           SELECT ${language}::language AS language, jsonb_array_elements_text(${JSON.stringify(surfaces)}::jsonb) AS surface
-        `)}) matched ORDER BY surface,id`);
+        `)}) matched ORDER BY surface,exact DESC,id`);
       const idsBySurface = new Map<string, string[]>();
       for (const { surface, id } of rows) {
         const ids = idsBySurface.get(surface) ?? [];
@@ -306,7 +307,7 @@ export async function loadChapterTokens(
   const glossByLemma = new Map<string, string | null>();
   const lemmaMetaById = new Map<
     string,
-    { language: string; headword: string; pos: string; englishLoan: boolean }
+    LemmaGrammar & { language: string; headword: string; pos: string; englishLoan: boolean }
   >();
   const lemmaHeadwords: Array<{
     id: string;
@@ -320,12 +321,16 @@ export async function loadChapterTokens(
         language: schema.lemmas.language,
         headword: schema.lemmas.headword,
         pos: schema.lemmas.pos,
+        gender: schema.lemmas.gender,
+        animacy: schema.lemmas.animacy,
+        aspect: schema.lemmas.aspect,
+        motion: schema.lemmas.motion,
         englishLoan: englishLoanColumn,
         glossDefault: schema.lemmas.glossDefault,
       })
       .from(schema.lemmas)
       .leftJoin(schema.dictionaryEntries, eq(schema.dictionaryEntries.lemmaId, schema.lemmas.id))
-      .where(inArray(schema.lemmas.id, lemmaIds))) as Array<{
+      .where(inArray(schema.lemmas.id, lemmaIds))) as Array<LemmaGrammar & {
       id: string;
       language: string;
       headword: string;
@@ -339,6 +344,7 @@ export async function loadChapterTokens(
         language: r.language,
         headword: r.headword,
         pos: r.pos,
+        ...lemmaGrammar(r),
         englishLoan: r.englishLoan,
       });
       if (!r.glossDefault && r.language !== 'hi') {
@@ -481,6 +487,7 @@ export async function loadChapterTokens(
         lemmaId,
         headword: meta.headword,
         pos: meta.pos,
+        ...lemmaGrammar(meta),
         ...(meta.englishLoan && { englishLoan: true }),
         glossDefault: glossByLemma.get(lemmaId) ?? null,
         personalGloss: personalGlossByLemma.get(lemmaId) ?? null,
@@ -551,6 +558,7 @@ export async function loadChapterTokens(
       bookFrequency: effectiveLemmaId ? bookFrequencies?.get(effectiveLemmaId) : undefined,
       headword: meta?.headword,
       pos: meta?.pos,
+      ...lemmaGrammar(meta ?? {}),
       romanization: t.romanization,
       ...(meta?.englishLoan && { englishLoan: true }),
       glossDefault: effectiveGloss,

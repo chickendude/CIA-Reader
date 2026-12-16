@@ -1,10 +1,11 @@
+import { genders, animacies, aspects, motions, lemmaGrammar, type LemmaGrammar } from '$lib/dictionary/grammar';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { visibleAlternatives, type StoredHeadwords } from './alternative-headwords.js';
-import { definitionWordPrefix } from './definition-search.js';
+import { dictionarySearch } from './search.js';
 import { archiveKey, workshopAdapter } from './workshop-adapters';
 import { replacePatternForms } from './pattern-forms.js';
 import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
@@ -35,6 +36,10 @@ export function draftInputFor(language: LanguageCode) {
       .min(1)
       .max(32)
       .refine((s) => !profile.strictPartsOfSpeech || Object.hasOwn(profile.partsOfSpeech, s)),
+    gender: z.enum(genders).nullish(),
+    animacy: z.enum(animacies).nullish(),
+    aspect: z.enum(aspects).nullish(),
+    motion: z.enum(motions).nullish(),
     meaning: z.string().trim().max(64000),
     paradigm: z.string().max(80),
     alternatives: words,
@@ -61,7 +66,13 @@ export function draftInputFor(language: LanguageCode) {
         }),
       )
       .max(100),
-  });
+  }).refine((draft) => {
+    const choices = profile.grammar[draft.pos.toUpperCase()];
+    return (!draft.gender || choices?.gender?.includes(draft.gender))
+      && (!draft.animacy || choices?.animacy?.includes(draft.animacy))
+      && (!draft.aspect || choices?.aspect?.includes(draft.aspect))
+      && (!draft.motion || choices?.motion?.includes(draft.motion));
+  }, 'Choose properties supported by this language and part of speech');
 }
 
 type Executor = Pick<typeof db, 'execute'>;
@@ -86,7 +97,7 @@ type Source = Record<string, unknown> & {
   group_uses?: { id: string; pos: string }[];
 };
 async function readEntry(language: LanguageCode, id: string, conn: Executor = db) {
-  const [row] = await conn.execute<{
+  const [row] = await conn.execute<LemmaGrammar & {
     id: string;
     lemma: string;
     pos: string;
@@ -96,7 +107,7 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
     forms: string[];
     inferred_loan: boolean;
   }>(sql`
-    SELECT l.id,l.headword lemma,l.pos,coalesce(l.gloss_default,'') meaning,coalesce(h.external_id,'parhiba:'||l.id) external,coalesce(h.entry,'{}'::jsonb) entry,
+    SELECT l.id,l.headword lemma,l.pos,l.gender,l.animacy,l.aspect,l.motion,coalesce(l.gloss_default,'') meaning,coalesce(h.external_id,'parhiba:'||l.id) external,coalesce(h.entry,'{}'::jsonb) entry,
       EXISTS(SELECT 1 FROM hindi_reference_cache WHERE key=${archiveKey(language, 'loan:')}||h.lemma_id) inferred_loan,
       ARRAY(SELECT DISTINCT surface FROM lemma_forms WHERE lemma_id=l.id AND quarantined_at IS NULL ORDER BY surface) forms
     FROM lemmas l LEFT JOIN dictionary_entries h ON h.lemma_id=l.id WHERE l.id=${id} AND l.language=${language} AND (NOT ${dictionaryProfile(language).requiresStoredEntry}::boolean OR h.lemma_id IS NOT NULL)`);
@@ -109,6 +120,7 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
     version: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
     lemma: row.lemma,
     pos: row.pos,
+    ...lemmaGrammar(row),
     meaning: row.meaning,
     paradigm: entry.paradigm ?? 'invariant',
     alternatives: entry.alternative_headwords ?? [],
@@ -125,7 +137,7 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
 export async function getWorkshopWord(id: string, language: LanguageCode) {
   const { draft, entry, external } = await readEntry(language, id);
   const uses =
-    await db.execute<Match>(sql`SELECT id,headword lemma,pos,coalesce(gloss_default,'') meaning
+    await db.execute<Match>(sql`SELECT id,headword lemma,pos,gender,animacy,aspect,motion,coalesce(gloss_default,'') meaning
     FROM lemmas WHERE language=${language} AND headword=${draft.lemma} ORDER BY pos`);
   const group = (entry.group_uses ?? [])
     .map((use) => use.id)
@@ -155,19 +167,26 @@ export async function searchWorkshop(
   limit: number,
   offset = 0,
 ) {
-  const term = query.replace(/[\\%_]/g, '\\$&') + '%';
-  const rows = await db.execute<Match & StoredHeadwords>(sql`SELECT l.id,l.headword lemma,l.pos,coalesce(l.gloss_default,'') meaning,
+  const search = dictionarySearch(language, {
+    mode: 'workshop',
+    query,
+    id: sql`l.id`,
+    headword: sql`l.headword`,
+    strippedHeadword: sql`l.headword_nukta_stripped`,
+    entry: sql`h.entry`,
+    gloss: sql`l.gloss_default`,
+  });
+  const rows = await db.execute<Match & StoredHeadwords>(sql`SELECT l.id,l.headword lemma,l.pos,l.gender,l.animacy,l.aspect,l.motion,coalesce(l.gloss_default,'') meaning,
       ${englishLoan(sql`h.entry`, sql`${archiveKey(language, 'loan:')} || h.lemma_id`)} AS "englishLoan",
       h.entry->'alternative_headwords' AS alternatives, h.entry->'hidden_alternative_headwords' AS "hiddenAlternatives"
     FROM lemmas l LEFT JOIN dictionary_entries h ON h.lemma_id=l.id WHERE l.language=${language}
-      AND (NOT ${dictionaryProfile(language).requiresStoredEntry}::boolean OR h.lemma_id IS NOT NULL) AND
-    (l.headword ILIKE ${term} OR l.gloss_default ~* ${definitionWordPrefix(query)} OR ${workshopAdapter(language).searchSpelling?.(term) ?? sql`FALSE`}
-      OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(h.entry->'alternative_headwords') alt WHERE alt ILIKE ${term})
-      OR EXISTS(SELECT 1 FROM dictionary_pattern_forms f WHERE f.lemma_id=l.id AND f.surface=${query})
-      OR EXISTS(SELECT 1 FROM lemma_forms f WHERE f.lemma_id=l.id AND f.surface=${query} AND f.quarantined_at IS NULL))
-    ORDER BY (l.headword=${query}) DESC,l.headword,l.pos,l.id LIMIT ${limit} OFFSET ${offset}`);
-  return rows.map(({ alternatives, hiddenAlternatives, ...match }) => ({
-    ...match, alternativeHeadwords: visibleAlternatives(match.lemma, { alternatives, hiddenAlternatives }),
+      AND (NOT ${dictionaryProfile(language).requiresStoredEntry}::boolean OR h.lemma_id IS NOT NULL)
+      AND ${search.matches}
+    ORDER BY ${search.order ? sql`${search.order},` : sql``} l.headword,l.pos,l.id LIMIT ${limit} OFFSET ${offset}`);
+  return rows.map((row) => ({
+    id: row.id, lemma: row.lemma, pos: row.pos, meaning: row.meaning, englishLoan: row.englishLoan,
+    ...lemmaGrammar(row),
+    alternativeHeadwords: visibleAlternatives(row.lemma, row),
   }));
 }
 function lexicalEntry(language: LanguageCode, d: Draft, raw: Source) {
@@ -222,10 +241,10 @@ async function previewEntry(
   for (const surface of profile.generate(entry.lemma, entry.pos, entry.paradigm))
     add(surface, entry.paradigm);
   const excluded = new Set(
-    entry.excluded_forms.map((surface) => profile.normalize(surface).toLowerCase()),
+    entry.excluded_forms.map((surface) => profile.spellingKey(profile.normalize(surface))),
   );
   for (const [surface, rules] of forms) {
-    if (!excluded.has(surface.toLowerCase())) continue;
+    if (!excluded.has(profile.spellingKey(surface))) continue;
     if (rules.includes('citation') || rules.includes('alternative-headword'))
       error(400, 'Restore the form before using it as a headword');
     forms.delete(surface);
@@ -280,8 +299,11 @@ export async function previewPhrase(
   if (words.some((word) => !profile.phraseWord.test(word)))
     error(400, 'Enter the phrase without punctuation');
   const [row] = await db.execute<{ id: string }>(
-    sql`SELECT id FROM lemmas WHERE language=${language} AND headword=${verb}
-      AND upper(pos) IN ('VERB','AUX') ORDER BY upper(pos) DESC,id LIMIT 1`,
+    sql`SELECT id FROM lemmas WHERE language=${language}
+      AND ${language === 'ru' ? sql`russian_matches(${verb}, headword)` : sql`headword=${verb}`}
+      AND upper(pos) IN ('VERB','AUX') ORDER BY
+      ${language === 'ru' ? sql`(russian_spelling(headword)=russian_spelling(${verb})) DESC,` : sql``}
+      upper(pos) DESC,id LIMIT 1`,
   );
   if (!row) error(400, 'Add the verb and its forms to this dictionary first');
   const { draft, entry } = await readEntry(language, row.id);
@@ -342,7 +364,9 @@ export async function saveDraft(d: Draft, actor: string, language: LanguageCode)
       error(409, 'Ungroup this POS use before changing its identity.');
     if (current)
       await tx.execute(
-        sql`UPDATE lemmas SET headword=${d.lemma},pos=${d.pos},curator_locked=true,updated_at=now() WHERE id=${id}`,
+        sql`UPDATE lemmas SET headword=${d.lemma},pos=${d.pos},
+          gender=${d.gender ?? null},animacy=${d.animacy ?? null},
+          aspect=${d.aspect ?? null},motion=${d.motion ?? null},curator_locked=true,updated_at=now() WHERE id=${id}`,
       );
     else
       await tx.insert(schema.lemmas).values({
@@ -350,6 +374,7 @@ export async function saveDraft(d: Draft, actor: string, language: LanguageCode)
         language,
         headword: d.lemma,
         pos: d.pos,
+        ...lemmaGrammar(d),
         script: getLanguage(language).script,
         source: 'curator',
         curatorLocked: true,
@@ -483,8 +508,7 @@ export async function mergeWorkshopWords(
   if (from.entry.group_id) error(409, 'Ungroup the source POS use before merging.');
   const fromForms = await previewEntry(language, lexicalEntry(language, from.draft, from.entry));
   const profile = dictionaryProfile(language);
-  const key = (s: string) =>
-    profile.caseSensitive ? profile.normalize(s) : profile.normalize(s).toLowerCase();
+  const key = (s: string) => profile.spellingKey(profile.normalize(s));
   const excluded = new Set(to.draft.excluded.map(key));
   const accepted = Object.keys(fromForms.forms).filter((s) => !excluded.has(key(s)));
   const aliases = [

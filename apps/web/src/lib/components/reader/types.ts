@@ -1,10 +1,11 @@
+import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import type { HindiMerge } from '$lib/dictionary/hindi-merge';
 /** One alternate-meaning entry the popup expands when
  *  isAmbiguous=true. The reader pulls these from the
  *  worker's `lemma_candidates` jsonb column and joins them against
  *  `lemmas` so the row already carries headword + POS + gloss for
  *  the popup. */
-export type ServerCandidate = {
+export type ServerCandidate = LemmaGrammar & {
   bookFrequency?: number;
   selectedBy?: 'ai' | 'human';
   lemmaId: string;
@@ -78,7 +79,7 @@ export type ServerNumberForms = {
 /** Per-token row from the NLP worker. When present, the
  *  component renders these spans directly; when null, it falls back
  *  to client-side whitespace tokenization. */
-export type ServerToken = {
+export type ServerToken = LemmaGrammar & {
   ignoredHere?: boolean;
   mergeOptions?: HindiMerge[];
   confirmedMerge?: HindiMerge;
@@ -155,6 +156,7 @@ export function withReaderCandidate(token: ServerToken, chosen: ServerCandidate)
     candidates.push({
       bookFrequency: token.bookFrequency,
       lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '',
+      ...lemmaGrammar(token),
       englishLoan: token.englishLoan,
       glossDefault: token.glossDefault, personalGloss: token.personalGloss, status: token.status,
       score: 0, features: token.features, selectedBy: token.selectedBy,
@@ -164,6 +166,8 @@ export function withReaderCandidate(token: ServerToken, chosen: ServerCandidate)
     ...token,
     bookFrequency: chosen.bookFrequency,
     lemmaId, headword: chosen.headword, pos: chosen.pos, features: chosen.features,
+    // Clear properties belonging to the previous candidate when the new one lacks them.
+    gender: chosen.gender, animacy: chosen.animacy, aspect: chosen.aspect, motion: chosen.motion,
     englishLoan: chosen.englishLoan,
     glossDefault: chosen.glossDefault, personalGloss: chosen.personalGloss ?? null,
     status: chosen.status ?? 'unknown', selectedBy: chosen.selectedBy,

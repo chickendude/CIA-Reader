@@ -1,4 +1,5 @@
 /** Storage operations used by dictionary imports. Tests can supply an in-memory dictionary. */
+import type { LemmaGrammar } from '../../dictionary/grammar.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 
 import type { Lemma, Translation } from '../db/schema.js';
@@ -9,7 +10,7 @@ export type LemmaLookupKey = {
   sourceId: string;
 };
 
-export type LemmaUpsertPayload = {
+export type LemmaUpsertPayload = LemmaGrammar & {
   language: LanguageCode;
   headword: string;
   pos: string;
