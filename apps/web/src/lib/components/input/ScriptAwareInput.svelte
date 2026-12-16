@@ -44,7 +44,7 @@
   // sticks through the lifetime of the component.
   let mode: Mode = $state(
     untrack(() => {
-      if (initialScript === 'native') return 'native' as Mode;
+      if (!LANGUAGES[language].defaultRomanization || initialScript === 'native') return 'native' as Mode;
       if (initialScript === 'romanization') return 'romanization' as Mode;
       return looksLikeNativeScript(value, language) ? ('native' as Mode) : ('romanization' as Mode);
     }),
@@ -149,7 +149,7 @@
       <bdi>{nativePreview}</bdi>
     </p>
   {/if}
-  {#if !hideToggle}
+  {#if !hideToggle && langInfo.defaultRomanization}
     <Button
       type="button"
       variant="toggle"

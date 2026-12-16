@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runDictionaryImport } from './runner.js';
 import { hindiSeedSource } from './sources/hindi-seed.js';
+import { findSource } from './sources/index.js';
 import { InMemoryDictionaryRepo } from './test-support.js';
 import type { DictionaryImportSource, ImportEntry } from './types.js';
 
@@ -37,6 +38,23 @@ const baseEntry: ImportEntry = {
 };
 
 describe('runDictionaryImport — fresh import', () => {
+  it('imports the Russian starter entries and their explicit spellings only once', async () => {
+    const repo = new InMemoryDictionaryRepo();
+    const source = findSource('russian-seed')!;
+    const first = await runDictionaryImport(repo, source);
+    const again = await runDictionaryImport(repo, source);
+    expect(first.lemmasCreated).toBeGreaterThan(0);
+    expect(first.translationsCreated).toBe(first.lemmasCreated);
+    expect(again.lemmasCreated).toBe(0);
+    expect(again.formsCreated).toBe(0);
+    const roots = (surface: string) => repo.forms.filter((f) => f.surface === surface)
+      .map((f) => repo.lemmas.get(f.lemmaId)?.headword).sort();
+    expect(roots('шла')).toEqual(['идти']);
+    expect(roots('стали')).toEqual(['сталь', 'стать']);
+    expect(roots('книгу')).toEqual(['книга']);
+    expect([...repo.lemmas.values()].every((l) => l.language === 'ru' && l.script === 'Cyrl')).toBe(true);
+  });
+
   it('creates lemmas, translations, and forms, and records the audit row', async () => {
     const repo = new InMemoryDictionaryRepo();
     const result = await runDictionaryImport(repo, hindiSeedSource);

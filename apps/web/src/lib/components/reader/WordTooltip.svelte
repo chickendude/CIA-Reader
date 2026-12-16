@@ -198,7 +198,7 @@
         <span class="tip-roman num-roman">{numberForm.romanized}</span>
       {/if}
     </div>
-  {:else if isLegacyNumber}
+  {:else if token.numberForms || isLegacyNumber}
     <div class="tip-def empty" data-testid="legacy-number">Number</div>
   {:else if language === 'hi' && token.lemmaId}
     {#each hindiCandidates as candidate (candidate.lemmaId)}

@@ -12,7 +12,7 @@ from app.schemas import LemmaCandidate, Token
 from hindidb.parser import PARSER_VERSION, analyze
 from parhiba_hindi.database import DatabaseLexicon
 
-from .dictionary import DictionaryPassage, DictionaryPipeline
+from .dictionary import DictionaryOccurrence, DictionaryPassage, DictionaryPipeline
 
 
 @lru_cache(maxsize=100_000)
@@ -76,25 +76,14 @@ class HindiDBPipeline(DictionaryPipeline):
             cursor = source["end"]
         if cursor < len(text):
             tokens.append(Token(idx=len(tokens), surface=text[cursor:], is_word=False))
-        occurrences = []
         matches = []
         for occurrence in analysis["occurrences"]:
             entry = lexicon.entries[occurrence["entry_id"]]
             start = source_to_output[occurrence["token_start"]]
             end = source_to_output[occurrence["token_end"] - 1] + 1
             uid = ids[occurrence["entry_id"]]
-            occurrences.append(
-                {
-                    "start_idx": start,
-                    "end_idx": end,
-                    "lemma_id": uid,
-                    "source_start": occurrence["start"],
-                    "source_end": occurrence["end"],
-                    "rules": occurrence["rules"],
-                }
-            )
             matches.append(
-                (
+                DictionaryOccurrence(
                     start,
                     end,
                     LemmaCandidate(
@@ -104,6 +93,9 @@ class HindiDBPipeline(DictionaryPipeline):
                         features={},
                         dictionary_id=uid,
                     ),
+                    occurrence["start"],
+                    occurrence["end"],
+                    occurrence["rules"],
                 )
             )
         payload: dict[str, Any] = {
@@ -111,7 +103,6 @@ class HindiDBPipeline(DictionaryPipeline):
             "parser_version": PARSER_VERSION,
             "lexicon_fingerprint": analysis["lexicon_fingerprint"],
             "stats": analysis["stats"],
-            "occurrences": occurrences,
             "constructions": analysis["constructions"],
         }
         return DictionaryPassage(

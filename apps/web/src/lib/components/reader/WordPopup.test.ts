@@ -214,6 +214,18 @@ describe('WordPopup number-only token block', () => {
     expect(block?.textContent).toContain('ऋण तीन दशमलव एक चार');
   });
 
+  it('keeps Russian numerals in digits without a Hindi reading', () => {
+    render(WordPopup, {
+      token: makeToken({ numberForms: makeNumberForms() }),
+      language: 'ru',
+      isOwner: true,
+      onClose: vi.fn(),
+    });
+    expect(document.body.querySelector('.num-title')?.textContent?.trim()).toBe('123');
+    expect(screen.queryByTestId('number-forms')).toBeNull();
+    expect(screen.queryByTestId('number-needs-reprocess')).toBeNull();
+  });
+
   it('renders the Basque (eu) spelled-out reading, suppressing romanization + duplicate digits', () => {
     // The reader's request: hovering "11" in a Basque text shows
     // "hamaika". Basque is Latin-script (base-20), so there is no

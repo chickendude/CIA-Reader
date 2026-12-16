@@ -176,3 +176,9 @@ describe('looksLikeNativeScript — Hebrew (yi)', () => {
     expect(looksLikeNativeScript('בוך', 'hi')).toBe(false);
   });
 });
+
+it('recognizes Cyrillic and leaves Russian input unchanged', () => {
+  expect(looksLikeNativeScript('Ёлка', 'ru')).toBe(true);
+  expect(looksLikeNativeScript('yolka', 'ru')).toBe(false);
+  expect(latinToNative('ru', 'Ёлка')).toBe('Ёлка');
+});

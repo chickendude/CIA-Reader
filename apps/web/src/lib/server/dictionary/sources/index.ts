@@ -19,6 +19,7 @@ import { dsalPlattsSource } from './dsal-platts.js';
 import { dsalPraharajSource } from './dsal-praharaj.js';
 import { dsalVazeSource } from './dsal-vaze.js';
 import { hindiSeedSource } from './hindi-seed.js';
+import { russianSeedSource } from './russian-seed.js';
 import { kaikkiBasqueEsSource } from './kaikki-basque-es.js';
 import { kaikkiBasqueSource } from './kaikki-basque.js';
 import { kaikkiEnTranslationsBasqueSource } from './kaikki-en-translations-basque.js';
@@ -38,6 +39,7 @@ export type RegistryEntry = {
 
 export const dictionarySources: RegistryEntry[] = [
   { name: hindiSeedSource.name, source: hindiSeedSource },
+  { name: russianSeedSource.name, source: russianSeedSource },
   { name: kaikkiHindiSource.name, source: kaikkiHindiSource },
   { name: dsalPlattsSource.name, source: dsalPlattsSource },
   { name: kaikkiMarathiSource.name, source: kaikkiMarathiSource },

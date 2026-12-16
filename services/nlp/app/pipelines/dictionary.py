@@ -81,12 +81,33 @@ def saved_matches(language: str, spellings: list[str]):
         ).fetchall()
 
 
+@dataclass(slots=True)
+class DictionaryOccurrence:
+    """One saved entry at a span. Both token and source ends are exclusive."""
+
+    start: int
+    end: int
+    candidate: LemmaCandidate
+    source_start: int
+    source_end: int
+    rules: list[str] = field(default_factory=list)
+
+    def as_record(self) -> dict:
+        return {
+            "start_idx": self.start,
+            "end_idx": self.end,
+            "lemma_id": self.candidate.dictionary_id,
+            "source_start": self.source_start,
+            "source_end": self.source_end,
+            "rules": self.rules,
+        }
+
+
 @dataclass
 class DictionaryPassage:
     tokens: list[Token]
     word_indices: Collection[int]
-    # Spans use the reader's token indices, with an exclusive end.
-    matches: Iterable[tuple[int, int, LemmaCandidate]]
+    matches: Iterable[DictionaryOccurrence]
     readings: dict[str, str] = field(default_factory=dict)
     analysis: dict | None = None
 
@@ -101,7 +122,13 @@ class DictionaryPipeline(Pipeline):
     def process(self, text: str) -> PipelineResult:
         passage = self.match_passage(text)
         tokens = passage.tokens
-        for start, end, candidate in passage.matches:
+        # Keep every span for review even when the reader combines duplicate candidates.
+        if passage.analysis is not None:
+            passage.analysis["occurrences"] = []
+        for match in passage.matches:
+            if passage.analysis is not None:
+                passage.analysis["occurrences"].append(match.as_record())
+            start, end, candidate = match.start, match.end, match.candidate
             if end > start + 1:
                 candidate = candidate.model_copy(
                     update={"features": {**candidate.features, "Compound": "Yes"}}
@@ -133,7 +160,8 @@ class DictionaryPipeline(Pipeline):
 
     def match_passage(self, text: str) -> DictionaryPassage:
         tokens = []
-        words = defaultdict(list)
+        keys = {}
+        offsets = {}
         sentence = 0
         for match in _TOKENS.finditer(text):
             surface = match.group()
@@ -143,7 +171,8 @@ class DictionaryPipeline(Pipeline):
             )
             tokens.append(token)
             if match.lastgroup == "word":
-                words[unicodedata.normalize("NFC", surface).lower()].append(token)
+                keys[token.idx] = unicodedata.normalize("NFC", surface).lower()
+                offsets[token.idx] = match.span()
             elif match.lastgroup == "number":
                 token.number_forms = number_forms(surface)
             if surface in (".", "!", "?", "।", "॥") or "\n" in surface:
@@ -153,7 +182,7 @@ class DictionaryPipeline(Pipeline):
         readings = {}
         overrides = {}
         for key, uid, root, pos, features, reading, priority in (
-            saved_matches(self.language, list(words)) if words else []
+            saved_matches(self.language, list(dict.fromkeys(keys.values()))) if keys else []
         ):
             if priority == 0:
                 overrides.setdefault(key, uid)
@@ -178,8 +207,6 @@ class DictionaryPipeline(Pipeline):
             # Keep the database's candidate priority within each spelling.
             node[None] = list(candidates.values())
 
-        keys = {token.idx: key for key, group in words.items() for token in group}
-
         def passage_words(start):
             index = start
             while index in keys:
@@ -194,6 +221,8 @@ class DictionaryPipeline(Pipeline):
             for start in keys:
                 for end, candidates, _ in matching_prefixes(trie, passage_words(start)):
                     for candidate in candidates:
-                        yield start, end + 1, candidate
+                        yield DictionaryOccurrence(
+                            start, end + 1, candidate, offsets[start][0], offsets[end][1]
+                        )
 
         return DictionaryPassage(tokens, keys.keys(), matched_spans(), readings)

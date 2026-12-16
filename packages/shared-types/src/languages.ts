@@ -10,7 +10,7 @@
  */
 
 // ISO 639-1 language codes we support (MVP + near-term).
-export type LanguageCode = 'hi' | 'mr' | 'or' | 'yi' | 'eu';
+export type LanguageCode = 'hi' | 'mr' | 'or' | 'yi' | 'eu' | 'ru';
 
 // ISO 15924 script codes. Kept explicit so Urdu/Sindhi (multi-script) can be
 // modeled cleanly later without retrofitting.
@@ -22,7 +22,8 @@ export type ScriptCode =
   | 'Gujr'
   | 'Arab'
   | 'Hebr'
-  | 'Latn';
+  | 'Latn'
+  | 'Cyrl';
 
 export type RomanizationScheme =
   | 'iso15919'
@@ -114,6 +115,17 @@ export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
       'Frank Ruhl Libre',
     ],
     pipelineId: 'dictionary-yi',
+  },
+  ru: {
+    code: 'ru',
+    displayName: 'Russian',
+    nativeName: 'Русский',
+    nativeDictionaryTitle: 'Русский словарь',
+    script: 'Cyrl',
+    textDirection: 'ltr',
+    supportedRomanizations: [],
+    recommendedFonts: ['Noto Serif', 'Noto Sans', 'Georgia', 'Times New Roman'],
+    pipelineId: 'dictionary-ru',
   },
   eu: {
     code: 'eu',

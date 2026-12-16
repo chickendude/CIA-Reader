@@ -12,7 +12,7 @@ def test_health_ok():
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert set(body["languages"]) == {"hi", "mr", "or", "yi", "eu"}
+    assert set(body["languages"]) == {"hi", "mr", "or", "yi", "eu", "ru"}
 
 
 def test_healthz_alias_returns_same_payload():

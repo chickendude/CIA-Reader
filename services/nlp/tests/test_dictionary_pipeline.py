@@ -138,3 +138,32 @@ def test_saved_forms_in_postgres(monkeypatch):
             c.features.get("Compound")
             for c in pipeline.process("dictprobealias\nzaharra").tokens[0].candidates
         )
+
+
+def test_russian_occurrences_and_unlisted_forms(monkeypatch):
+    def lookup(language, spellings):
+        assert language == "ru"
+        assert spellings == ["шла", "стали", "шли", "идти", "latin"]
+        return [
+            ("шла", "go", "идти", "VERB", {}, None, 1),
+            ("стали", "steel", "сталь", "NOUN", {}, None, 1),
+            ("стали", "become", "стать", "VERB", {}, None, 1),
+            ("идти", "go", "идти", "VERB", {}, None, 2),
+        ]
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    text = "🙂 Шла  стали!\nШли идти Latin"
+    pipeline = get_pipeline("ru")
+    matches = list(pipeline.match_passage(text).matches)
+    assert [(text[m.source_start : m.source_end], m.candidate.lemma) for m in matches] == [
+        ("Шла", "идти"), ("стали", "сталь"), ("стали", "стать"), ("идти", "идти")
+    ]
+    result = pipeline.process(text)
+    assert result.pipeline_id == "dictionary-ru"
+    assert result.hindi_analysis is None
+    assert "".join(t.surface for t in result.tokens) == text
+    assert all(t.romanization is None for t in result.tokens)
+    walked, ambiguous, missing, infinitive = [t for t in result.tokens if t.is_word]
+    assert walked.candidates == infinitive.candidates
+    assert ambiguous.is_ambiguous
+    assert missing.is_oov and not missing.candidates

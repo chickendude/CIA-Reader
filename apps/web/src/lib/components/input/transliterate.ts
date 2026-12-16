@@ -417,6 +417,7 @@ export function looksLikeNativeScript(s: string, language: LanguageCode): boolea
   // already native \u2014 there is nothing to transliterate. Returning true keeps
   // <ScriptAwareInput> in its plain "native" mode, not the romanization path.
   if (script === 'Latn') return true;
+  if (script === 'Cyrl') return /\p{Script=Cyrillic}/u.test(s);
   return false;
 }
 

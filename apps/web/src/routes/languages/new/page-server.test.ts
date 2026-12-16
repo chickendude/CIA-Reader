@@ -78,6 +78,7 @@ describe('/languages/new loader', () => {
     };
     const codes = data.addable.map((l) => l.code);
     expect(codes).not.toContain('hi'); // already added
+    expect(codes).toContain('ru');
     expect(codes.length).toBe(SUPPORTED_LANGUAGE_CODES.length - 1);
     expect(data.baselines).toEqual(['none', 'beginner', 'intermediate']);
   });

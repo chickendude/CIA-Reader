@@ -12,6 +12,30 @@ what it is, who publishes it, its license, and any caveats that informed
 our decision to include it. Curator-edited rows are marked `curator_locked = true`
 and re-imports skip them by design.
 
+## Russian
+
+The bundled `russian-seed` source contains 26 original entries with English
+meanings and 146 saved forms. It uses the same CC0-1.0 license as the Hindi
+starter dictionary. The importer uses stable IDs and skips curator-locked entries.
+
+With `DATABASE_URL` pointing to a development database, run these commands
+from the project root to install the language and starter dictionary.
+
+```sh
+pnpm --filter @ciareader/web db:migrate
+pnpm --filter @ciareader/web dictionary:import russian-seed
+```
+
+Add Russian in the language menu and paste this passage into a new book.
+
+> Она шла домой. Я читаю книгу. Они стали читать. Книгу читали. Космонавт.
+
+Verify that `шла` opens `идти`, both `книгу` and `Книгу` open `книга`, and
+`читаю` and `читали` share the study status of `читать`. The spelling `стали`
+matches both `стать` and `сталь`. The starter dictionary leaves `Космонавт`
+unparsed. Staff can add `космонавт` in Dictionary and reprocess the book to
+check the new match.
+
 ## Hindi
 
 | Source | Publisher | License | Status |

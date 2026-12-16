@@ -62,7 +62,7 @@ describe('withDefaultsForAllLanguages', () => {
     ];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const merged = withDefaultsForAllLanguages(persisted as any);
-    expect(merged.map((m) => m.code).sort()).toEqual(['eu', 'hi', 'mr', 'or', 'yi']);
+    expect(merged.map((m) => m.code).sort()).toEqual(['eu', 'hi', 'mr', 'or', 'ru', 'yi']);
     const hi = merged.find((m) => m.code === 'hi')!;
     expect(hi.isDefault).toBe(false);
     expect(hi.romanizationScheme).toBe('iast');
@@ -84,7 +84,7 @@ describe('withDefaultsForAllLanguages', () => {
 
   it('returns all-defaults when the user has no persisted rows', () => {
     const merged = withDefaultsForAllLanguages([]);
-    expect(merged).toHaveLength(5);
+    expect(merged).toHaveLength(6);
     expect(merged.every((m) => m.isDefault)).toBe(true);
   });
 });

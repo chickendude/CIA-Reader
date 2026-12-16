@@ -994,6 +994,7 @@
         romanized: token.numberForms.mr.romanized,
       };
     }
+    if (language && language !== 'hi') return null;
     return {
       label: 'Hindi',
       nativeDigits: token.numberForms.digitsDeva,
@@ -1599,10 +1600,10 @@
           aria-label="Word as it appears on the page"
         ></div>
       {/if}
-      {#if token.numberForms && numberDisplay()}
+      {#if token.numberForms}
         <h2 class="sp-word num-title">
           <span>{token.numberForms.digitsLatin}</span>
-          {#if numberDisplay()?.nativeDigits !== token.numberForms.digitsLatin}
+          {#if numberDisplay() && numberDisplay()?.nativeDigits !== token.numberForms.digitsLatin}
             <!-- Latin-script languages (Basque) repeat the Latin digits;
                  only show a second copy for non-Latin scripts. -->
             <span class="num-native">{numberDisplay()?.nativeDigits}</span>
@@ -1805,7 +1806,9 @@
     <div data-testid="word-popup">
     {#if isDesktop}{@render wordHeader()}{/if}
     <div class="sp-details">
-      {#if token.numberForms}
+      {#if token.numberForms && !numberDisplay()}
+        <p class="muted small">Number</p>
+      {:else if token.numberForms}
         <!-- digit-only NUM token. Show the Latin digits beside
              the text language's native-script digits, then the
              language-specific spelled-out form + ISO 15919 romanization.

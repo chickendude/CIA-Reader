@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-LanguageCode = Literal["hi", "mr", "or", "yi", "eu"]
-ScriptCode = Literal["Deva", "Orya", "Beng", "Guru", "Gujr", "Arab", "Hebr", "Latn"]
+LanguageCode = Literal["hi", "mr", "or", "yi", "eu", "ru"]
+ScriptCode = Literal["Deva", "Orya", "Beng", "Guru", "Gujr", "Arab", "Hebr", "Latn", "Cyrl"]
 RomanizationScheme = Literal["iso15919", "iast", "hunterian", "itrans", "velthuis", "yivo"]
 TextDirection = Literal["ltr", "rtl"]
 
@@ -87,6 +87,16 @@ LANGUAGES: dict[LanguageCode, LanguageDescriptor] = {
             "Frank Ruhl Libre",
         ),
         pipeline_id="dictionary-yi",
+    ),
+    "ru": LanguageDescriptor(
+        code="ru",
+        display_name="Russian",
+        native_name="Русский",
+        script="Cyrl",
+        text_direction="ltr",
+        supported_romanizations=(),
+        recommended_fonts=("Noto Serif", "Noto Sans", "Georgia", "Times New Roman"),
+        pipeline_id="dictionary-ru",
     ),
     "eu": LanguageDescriptor(
         code="eu",

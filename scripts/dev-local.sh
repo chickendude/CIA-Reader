@@ -153,7 +153,8 @@ case "${1:-}" in
     [[ -x "$VENV/bin/uvicorn" ]] || { echo 'Run ./scripts/dev-local.sh install first' >&2; exit 1; }
     exec 9>"$LOCAL/run.lock"
     flock -n 9 || { echo 'Local launcher is already running' >&2; exit 1; }
-    db_up
+    # PostgreSQL outlives the launcher, so keep it from inheriting the launcher lock.
+    db_up 9>&-
     psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null
     if [[ ! -f "$LOCAL/auth-secret" ]]; then
       node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))" >"$LOCAL/auth-secret"
