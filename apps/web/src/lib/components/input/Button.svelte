@@ -3,7 +3,7 @@
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 
   type Props = ((HTMLAnchorAttributes & { href: string }) | (HTMLButtonAttributes & { href?: never })) & {
-    variant?: 'primary' | 'secondary' | 'toggle';
+    variant?: 'primary' | 'secondary' | 'toggle' | 'text';
     disabled?: boolean;
     children: Snippet;
   };
@@ -47,6 +47,19 @@
   }
   [data-variant='toggle'] {
     text-transform: capitalize;
+  }
+  [data-variant='text'] {
+    --button-bg: transparent;
+    border: 0;
+    min-height: 1.75rem;
+    padding: 0.3rem 0.4rem;
+    color: var(--ink-2, var(--color-fg-muted));
+    font-size: 0.8rem;
+  }
+  @media (max-width: 959.98px) {
+    [data-variant='text'] {
+      min-height: var(--touch-target);
+    }
   }
   [aria-pressed='true'], [aria-pressed='mixed'] {
     --button-border: var(--ink-3, var(--color-border-strong));

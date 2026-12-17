@@ -73,9 +73,14 @@ export function languageOption(code: LanguageCode): LanguageOption {
   };
 }
 
-/** Supported languages the user hasn't added yet — the "Add a language"
- *  options in the rail switcher. Order follows the registry so the
- *  list is stable across renders. */
+export function visibleLanguageCodes(rows: { language: string; hiddenInSwitcher: boolean }[]) {
+  // Registry order keeps the fallback stable when an update changes the database row order.
+  return SUPPORTED_LANGUAGE_CODES.filter((code) =>
+    rows.some((row) => row.language === code && !row.hiddenInSwitcher),
+  );
+}
+
+/** Hidden languages still belong to the account and keep their original baseline. */
 export function addableLanguageOptions(
   activeCodes: readonly LanguageCode[],
 ): LanguageOption[] {

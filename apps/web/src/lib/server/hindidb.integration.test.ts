@@ -124,9 +124,30 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
         expect(await unresolved()).toMatchObject({ total: 0 });
         expect(await bookAttention(book, user!.id, word, 0, 'unparsed')).toMatchObject({ total: 0 });
 
+        // One page can show a chapter book and a standalone text with the same
+        // missing spellings. Only the first book ignores the repeated fragment.
+        const [collection] = await tx.insert(schema.collections).values({
+          ownerId: user!.id, title: 'Chapters', language: 'hi', visibility: 'official',
+        }).returning();
+        await tx.insert(schema.collectionItems).values({ collectionId: collection!.id, textId: book, position: 0 });
+        await tx.update(schema.texts).set({ visibility: 'official' }).where(eq(schema.texts.id, ids[1]!));
+        const { listOfficialBooks } = await import('./texts/library');
+        const official = await listOfficialBooks({ language: 'hi', sort: 'recent', limit: 10, offset: 0 });
+        expect(official.cards.find(card => card.id === collection!.id)?.stats?.unparsedWords).toBe(0);
+        expect(official.cards.find(card => card.id === ids[1])?.stats?.unparsedWords).toBe(2);
+
         await tx.delete(schema.hindiReviewIgnored).where(eq(schema.hindiReviewIgnored.textId, book));
         expect(await counts()).toEqual([2, 2]);
         expect(await counts(user!.id)).toEqual([1, 2]);
+        const overlap = await libraryBookStats(ids, [collection!.id], user!.id);
+        expect(overlap[collection!.id]?.unparsedWords).toBe(1);
+        expect(overlap[book]?.unparsedWords).toBe(1);
+        expect(overlap[ids[1]!]?.unparsedWords).toBe(2);
+        const personal = await listOfficialBooks({
+          language: 'hi', userId: user!.id, sort: 'recent', limit: 10, offset: 0,
+        });
+        expect(personal.cards.find(card => card.id === collection!.id)?.stats).toEqual(overlap[collection!.id]);
+        expect(personal.cards.find(card => card.id === ids[1])?.stats).toEqual(overlap[ids[1]!]);
         throw rollback;
       })).rejects.toBe(rollback);
     } finally {

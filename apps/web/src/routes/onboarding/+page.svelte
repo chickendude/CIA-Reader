@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/input/Button.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import { enhance } from '$app/forms';
@@ -6,28 +7,10 @@
 
   let { data, form }: PageProps = $props();
 
-  const BASELINE_LABELS: Record<string, { title: string; blurb: string }> = {
-    none: {
-      title: 'Starting from scratch',
-      blurb: 'Every word you encounter is new until you mark it known.',
-    },
-    beginner: {
-      title: 'Beginner — some basics',
-      blurb:
-        'Assume the 100 most common words are already familiar. You can change individual words later.',
-    },
-    intermediate: {
-      title: 'Intermediate',
-      blurb:
-        'Assume the 1,000 most common words are already familiar — useful if you already read the language.',
-    },
-  };
-
   // Initial selection copied from the loader once; the user's bind:group
   // picks then own the truth. Wrapping the initializer in a function avoids
   // Svelte's "state references another $state only at init" warning.
   let selectedLanguage = $state<string>(((): string => data.languages[0]?.code ?? 'hi')());
-  let selectedBaseline = $state<string>('none');
 </script>
 
 <svelte:head>
@@ -41,11 +24,6 @@
 <PageLayout {heading}>
 <div class="page page-form">
   {@render heading()}
-  <p class="lede">
-    Pick the language you want to read and a rough sense of what you already know. You can add
-    more languages or change these choices later from your profile.
-  </p>
-
   <form method="POST" use:enhance>
     <fieldset>
       <legend>Which language are you learning?</legend>
@@ -65,25 +43,7 @@
       </div>
     </fieldset>
 
-    <fieldset>
-      <legend>Where are you starting from?</legend>
-      <div class="choices stacked">
-        {#each data.baselines as baseline}
-          <label class="choice stacked" class:selected={selectedBaseline === baseline}>
-            <input
-              type="radio"
-              name="baseline"
-              value={baseline}
-              bind:group={selectedBaseline}
-            />
-            <span class="choice-title">{BASELINE_LABELS[baseline]?.title ?? baseline}</span>
-            <span class="meta">{BASELINE_LABELS[baseline]?.blurb ?? ''}</span>
-          </label>
-        {/each}
-      </div>
-    </fieldset>
-
-    <button type="submit">Get started</button>
+    <div><Button type="submit" variant="primary">Get started</Button></div>
     {#if form && !form.ok}
       <p class="err" role="alert">{form.message}</p>
     {/if}
@@ -92,10 +52,6 @@
 </PageLayout>
 
 <style>
-  .lede {
-    color: var(--color-fg-muted);
-    margin: 0 0 1.5rem;
-  }
   form {
     display: flex;
     flex-direction: column;
@@ -118,9 +74,6 @@
     grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
     gap: 0.5rem;
   }
-  .choices.stacked {
-    grid-template-columns: 1fr;
-  }
   .choice {
     display: flex;
     flex-direction: column;
@@ -142,6 +95,10 @@
     white-space: nowrap;
     border: 0;
   }
+  .choice:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   .choice.selected {
     border-color: var(--color-accent);
     background: var(--color-surface-2);
@@ -149,23 +106,9 @@
   .choice .native {
     font-size: 1.2rem;
   }
-  .choice-title {
-    font-weight: 600;
-  }
   .meta {
     color: var(--color-fg-muted);
     font-size: var(--font-size-sm);
-  }
-  button {
-    align-self: flex-start;
-    padding: 0.7rem 1.25rem;
-    background: var(--color-accent);
-    color: var(--color-accent-fg);
-    border: none;
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    font: inherit;
-    min-height: var(--touch-target);
   }
   .err {
     color: var(--color-danger);

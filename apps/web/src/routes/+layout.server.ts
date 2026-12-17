@@ -1,44 +1,22 @@
-import { eq } from 'drizzle-orm';
-
-import { db } from '$lib/server/db/index.js';
-import { userLanguages } from '$lib/server/db/schema.js';
+import { listLanguageOptions } from '$lib/server/user-languages.js';
 import {
   LANG_COOKIE,
-  addableLanguageOptions,
+  type LanguageOption,
   languageOption,
   resolveCurrentLanguage,
 } from '$lib/server/language-context.js';
-import { isSupportedLanguage, SUPPORTED_LANGUAGE_CODES, type LanguageCode } from '@ciareader/shared-types';
+import { SUPPORTED_LANGUAGE_CODES } from '@ciareader/shared-types';
 import type { LayoutServerLoad } from './$types';
 
-/**
- * Layout-level loader so every page gets the current user without each
- * +page.server.ts needing to re-pick it off locals. Kept to a small,
- * serializable shape — anything touching secret fields must still go
- * through requireUser on a per-route basis.
- *
- * Also resolves the active language: the rail's language
- * indicator + picker reads `availableLanguages` (the user's
- * `user_languages` rows) and `currentLanguage` (cookie-driven
- * choice, validated against the active list). `addableLanguages`
- * carries the supported languages the user hasn't added yet
- * so the switcher can offer "Add a language" inline.
- */
+function byEnglishName(a: LanguageOption, b: LanguageOption) {
+  return a.displayName.localeCompare(b.displayName, 'en');
+}
+
 export const load: LayoutServerLoad = async ({ locals, cookies }) => {
-  let activeCodes: LanguageCode[] = [];
+  let options: Awaited<ReturnType<typeof listLanguageOptions>> = { owned: [], visible: [], addable: [] };
   if (locals.user?.id) {
     try {
-      const rows = await db
-        .select({ language: userLanguages.language })
-        .from(userLanguages)
-        .where(eq(userLanguages.userId, locals.user.id));
-      // Filter to codes this build's registry knows about. A user may
-      // carry a row for a language added in a newer deploy (staged
-      // language rollout, or a worktree behind main); `languageOption`
-      // would otherwise crash the whole layout on the unknown code.
-      activeCodes = rows
-        .map((r) => r.language as string)
-        .filter(isSupportedLanguage);
+      options = await listLanguageOptions(locals.user.id);
     } catch (err) {
       // Don't take the layout offline over a bad query — the picker
       // just renders empty in that case.
@@ -48,7 +26,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 
   const currentLanguage = resolveCurrentLanguage(
     cookies.get(LANG_COOKIE),
-    activeCodes,
+    options.owned,
   );
 
   return {
@@ -65,8 +43,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
         }
       : null,
     currentLanguage,
-    availableLanguages: (locals.user ? activeCodes : SUPPORTED_LANGUAGE_CODES).map(languageOption),
-    // Signed-out visitors can switch languages using the language cookie.
-    addableLanguages: locals.user?.id ? addableLanguageOptions(activeCodes) : [],
+    addableLanguages: options.addable.sort(byEnglishName),
+    availableLanguages: (locals.user ? options.visible : SUPPORTED_LANGUAGE_CODES)
+      .map(languageOption).sort(byEnglishName),
   };
 };

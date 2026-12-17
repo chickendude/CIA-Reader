@@ -1,6 +1,6 @@
 import { officialCatalog, catalogEntries, NOT_A_CHAPTER_BOOK_MEMBER } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
-import { scoreBookEntries, unparsedWordCount, type BookWordStats } from './book-stats.js';
+import { scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -306,25 +306,28 @@ export async function listOfficialBooks(opts: {
       ${opts.userId ? cachedBookScores(opts.userId, hasIgnores) : sql`
         WITH entries AS (${catalogEntries()}) ${scoreBookEntries()}
       `}
-    ), page AS (
+    ), selected AS MATERIALIZED (
       SELECT c.*,s.learning_ratio,s.unique_ratio,
         CASE WHEN s.id IS NOT NULL THEN jsonb_build_object(
           'words', s.words, 'uniqueWords', s."uniqueWords", 'unresolved', s.unresolved,
-          'unparsedWords', ${unparsedWordCount(sql`
-            SELECT c.id WHERE c."chapterCount" IS NULL
-            UNION ALL SELECT ci.text_id FROM collection_items ci
-            WHERE c."chapterCount" IS NOT NULL AND ci.collection_id = c.id
-          `, hasIgnores ? opts.userId : undefined)},
           'knownWords', s."knownWords", 'learningWords', s."learningWords",
           'knownHeadwords', s."knownHeadwords", 'learningHeadwords', s."learningHeadwords",
           'knownPct', round(100*s.reading_ratio,1), 'learningPct', round(100*s.learning_ratio,1),
-          'uniquePct', round(100*s.unique_ratio,1)) END AS stats
+          'uniquePct', round(100*s.unique_ratio,1)) END AS base_stats
       FROM candidates c LEFT JOIN scores s USING(id)
       ORDER BY ${order} LIMIT ${limit} OFFSET ${opts.sort === 'recent' ? 0 : offset}
-    )
+    ), members AS (
+      SELECT id, id AS text_id FROM selected WHERE "chapterCount" IS NULL AND base_stats IS NOT NULL
+      UNION ALL
+      SELECT c.id, ci.text_id FROM selected c JOIN collection_items ci ON ci.collection_id=c.id
+      WHERE c."chapterCount" IS NOT NULL AND c.base_stats IS NOT NULL
+    ), unparsed AS (${unparsedWordCounts(hasIgnores ? opts.userId : undefined)})
     SELECT (SELECT count(*)::int FROM catalog) AS total,
-      coalesce(jsonb_agg(to_jsonb(page) - 'created_at' - 'learning_ratio' - 'unique_ratio' ORDER BY ${order}), '[]') AS cards
-    FROM page
+      coalesce(jsonb_agg(
+        (to_jsonb(c) - 'created_at' - 'learning_ratio' - 'unique_ratio' - 'base_stats') ||
+        jsonb_build_object('stats', c.base_stats || jsonb_build_object('unparsedWords', coalesce(unparsed.n,0)))
+        ORDER BY ${order}), '[]') AS cards
+    FROM selected c LEFT JOIN unparsed USING (id)
   `);
   return { cards: rows[0]?.cards ?? [], totalCount: rows[0]?.total ?? 0, limit, offset };
 }

@@ -1,12 +1,15 @@
 // @vitest-environment node
+import { SUPPORTED_LANGUAGE_CODES } from '@ciareader/shared-types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LanguageOption } from '$lib/server/language-context.js';
 
 // Mock the user_languages query — the layout loader pulls active
 // languages for the rail picker.
 const userLanguageRows = vi.fn<
-  () => Promise<Array<{ language: string }>>
+  () => Promise<Array<{ language: string; hiddenInSwitcher?: boolean }>>
 >();
-vi.mock('$lib/server/db/index.js', () => ({
+vi.mock('$lib/server/db/index.js', async () => ({
+  schema: await import('$lib/server/db/schema.js'),
   db: {
     select() {
       return {
@@ -23,6 +26,10 @@ vi.mock('$lib/server/db/index.js', () => ({
 const { load } = await import('./+layout.server.js');
 
 type LoadEvent = Parameters<typeof load>[0];
+
+function englishNames(options: LanguageOption[]) {
+  return options.map((lang) => lang.displayName);
+}
 
 function makeEvent({
   locals,
@@ -54,6 +61,9 @@ describe('root +layout.server.ts load', () => {
     if (!data) throw new Error('load returned void');
     expect(data.user).toBeNull();
     expect(data.availableLanguages).toContainEqual(expect.objectContaining({ code: 'hi' }));
+    const names = englishNames(data.availableLanguages);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')));
+    expect(data.addableLanguages).toEqual([]);
     expect(userLanguageRows).not.toHaveBeenCalled();
   });
 
@@ -99,26 +109,50 @@ describe('root +layout.server.ts load', () => {
     expect(data.currentLanguage).toBe('mr');
   });
 
-  it('lists not-yet-added supported languages in addableLanguages', async () => {
-    userLanguageRows.mockResolvedValue([{ language: 'hi' }, { language: 'mr' }]);
-    const data = await load(
-      makeEvent({
-        locals: { user: { id: 'u1', email: 'a@b.c', displayName: null, role: 'user' } },
-        cookie: 'hi',
-      }),
-    );
+  it('sorts both language lists by English name without changing the default', async () => {
+    userLanguageRows.mockResolvedValue([
+      { language: 'hi' },
+      { language: 'yi' },
+      { language: 'ru' },
+      { language: 'eu', hiddenInSwitcher: true },
+    ]);
+    const data = await load(makeEvent({ locals: { user: { id: 'u1' } } }));
     if (!data) throw new Error('load returned void');
-    const codes = data.addableLanguages.map((l: { code: string }) => l.code);
-    expect(codes).not.toContain('hi');
-    expect(codes).not.toContain('mr');
-    // The remaining MVP languages are offered for one-tap add.
-    expect(codes).toEqual(expect.arrayContaining(['or']));
+    expect(data.currentLanguage).toBe('hi');
+    expect(englishNames(data.availableLanguages)).toEqual(['Hindi', 'Russian', 'Yiddish']);
+    const addable = englishNames(data.addableLanguages);
+    expect(addable).toContain('Basque');
+    expect(addable).toEqual([...addable].sort((a, b) => a.localeCompare(b, 'en')));
   });
 
-  it('offers no addableLanguages to anonymous visitors', async () => {
-    const data = await load(makeEvent({ locals: {} }));
+  it.each(['hi', undefined])('keeps a hidden language selected with cookie %s', async (cookie) => {
+    userLanguageRows.mockResolvedValue([
+      { language: 'hi', hiddenInSwitcher: true },
+      { language: 'mr' },
+      { language: 'unsupported' },
+    ]);
+    const data = await load(makeEvent({ locals: { user: { id: 'u1' } }, cookie }));
     if (!data) throw new Error('load returned void');
-    expect(data.addableLanguages).toEqual([]);
+    expect(data.availableLanguages.map((lang: { code: string }) => lang.code)).toEqual(['mr']);
+    expect(data.currentLanguage).toBe('hi');
+    expect(data.addableLanguages).toContainEqual(expect.objectContaining({ code: 'hi', hidden: true }));
+  });
+
+  it('offers hidden languages for restoration even when every language has been added', async () => {
+    userLanguageRows.mockResolvedValue(SUPPORTED_LANGUAGE_CODES.map((language) => ({
+      language, hiddenInSwitcher: language === 'hi',
+    })));
+    const data = await load(makeEvent({ locals: { user: { id: 'u1' } } }));
+    expect(data).toMatchObject({ addableLanguages: [{ code: 'hi', hidden: true }] });
+  });
+
+  it('offers new languages separately from the visible menu', async () => {
+    userLanguageRows.mockResolvedValue([{ language: 'hi' }]);
+    const data = await load(makeEvent({ locals: { user: { id: 'u1' } } }));
+    if (!data) throw new Error('load returned void');
+    expect(data.addableLanguages).toHaveLength(SUPPORTED_LANGUAGE_CODES.length - 1);
+    expect(data.addableLanguages).toContainEqual(expect.objectContaining({ code: 'ru', hidden: false }));
+    expect(data.addableLanguages).not.toContainEqual(expect.objectContaining({ code: 'hi' }));
   });
 
   it('falls back when the cia_lang cookie does not match an active language', async () => {

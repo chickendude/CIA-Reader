@@ -108,7 +108,7 @@ case "${1:-}" in
     ;;
   import-hindidb)
     [[ $# == 2 ]] || { echo 'Usage: scripts/dev-local.sh import-hindidb PATH' >&2; exit 2; }
-    (cd apps/web && pnpm exec drizzle-kit migrate)
+    node apps/web/scripts/migrate-prod.mjs
     "$VENV/bin/python" scripts/import_hindidb.py "$2" --apply
     ;;
   reprocess-hindi)
@@ -116,7 +116,7 @@ case "${1:-}" in
     ;;
   import-hindidb-books)
     [[ $# == 3 ]] || { echo 'Usage: scripts/dev-local.sh import-hindidb-books PATH USER_ID' >&2; exit 2; }
-    (cd apps/web && pnpm exec drizzle-kit migrate)
+    node apps/web/scripts/migrate-prod.mjs
     "$VENV/bin/python" scripts/import_hindidb_books.py "$2" --owner "$3" --apply
     ;;
   db-up) db_up ;;
@@ -161,7 +161,7 @@ case "${1:-}" in
     fi
     export AUTH_SECRET="$(cat "$LOCAL/auth-secret")"
     mkdir -p "$LOCAL/logs" "$LOCAL/redis" "$AUDIO_LOCAL_ROOT" "$PDF_LOCAL_ROOT"
-    (cd apps/web && pnpm exec drizzle-kit migrate)
+    node apps/web/scripts/migrate-prod.mjs
     pids=()
     cleanup() {
       trap - EXIT INT TERM

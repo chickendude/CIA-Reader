@@ -1,9 +1,5 @@
-// Production migration runner. The prod web service's startup command
-// invokes this before `node build/index.js`, so a fresh deploy applies
-// any pending migrations against the live DB and then boots.
-//
-// Uses drizzle-orm's built-in migrator instead of drizzle-kit so the
-// production image doesn't need to ship dev tooling.
+// Local and production launchers run this from the repository root.
+// The ORM migrator only needs the SQL files and the database driver.
 //
 // DATABASE_URL is required. The migration files live in
 // apps/web/drizzle/ inside the runtime image (copied from the build
@@ -15,17 +11,24 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error('migrate-prod: DATABASE_URL is required');
+  console.error('DATABASE_URL is required to run migrations.');
   process.exit(1);
 }
 
-const client = postgres(DATABASE_URL, { max: 1 });
+const client = postgres(DATABASE_URL, {
+  max: 1,
+  onnotice(notice) {
+    // Drizzle checks for its schema and tracking table on every start.
+    if (notice.severity === 'NOTICE' && ['42P06', '42P07'].includes(notice.code)) return;
+    console.warn(notice.message);
+  },
+});
 const db = drizzle(client);
 
-console.log('migrate-prod: applying migrations from apps/web/drizzle');
+console.log('Checking for pending database migrations...');
 try {
   await migrate(db, { migrationsFolder: 'apps/web/drizzle' });
-  console.log('migrate-prod: done');
+  console.log('Database migrations are up to date.');
 } finally {
   await client.end();
 }

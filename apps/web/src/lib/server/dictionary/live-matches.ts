@@ -3,11 +3,26 @@ import { sql, type SQL } from 'drizzle-orm';
 // The input supplies the language and original spelling of words missed by a saved parse.
 // Keep the original spelling so callers can join matches back to individual occurrences.
 export function liveDictionaryMatches(words: SQL) {
-  const matches = (column: SQL) => sql`(
-    (w.language <> 'ru' AND lower(normalize(${column})) = lower(w.spelling)
-      AND (w.language <> 'hi' OR ${column} = w.spelling))
-    OR (w.language = 'ru' AND split_part(russian_key(${column}), ' ', 1) = russian_key(w.spelling)
-      AND russian_matches(w.spelling, ${column})))`;
+  // Separate the lookup keys so PostgreSQL can use equality joins and the
+  // spelling indexes instead of comparing every word to every alternative.
+  const candidates = (matches: (column: SQL) => SQL) => sql`
+    SELECT w.*, l.id, l.headword AS saved FROM wanted w JOIN lemmas l ON l.language=w.language AND ${matches(sql`l.headword`)}
+    UNION ALL
+    -- Keep this lookup per spelling. Flattening it into a merge join can scan
+    -- the entire forms index for a page of books.
+    SELECT w.*, f.lemma_id, f.surface FROM wanted w CROSS JOIN LATERAL (
+      SELECT f.lemma_id, f.surface FROM lemma_forms f
+      WHERE f.quarantined_at IS NULL AND ${matches(sql`f.surface`)}
+      OFFSET 0
+    ) f
+    UNION ALL
+    SELECT w.*, f.lemma_id, f.surface FROM wanted w JOIN dictionary_pattern_forms f ON ${matches(sql`f.surface`)}
+    UNION ALL
+    SELECT w.*, h.lemma_id, alt.surface FROM dictionary_entries h
+    CROSS JOIN LATERAL jsonb_array_elements_text(h.entry->'alternative_headwords') alt(surface)
+    JOIN wanted w ON ${matches(sql`alt.surface`)}
+    WHERE jsonb_typeof(h.entry->'alternative_headwords') = 'array' AND h.entry->'alternative_headwords' <> '[]'::jsonb
+  `;
   return sql`
     WITH wanted AS MATERIALIZED (
       SELECT DISTINCT language, surface, CASE WHEN language='hi'
@@ -15,16 +30,11 @@ export function liveDictionaryMatches(words: SQL) {
         ELSE normalize(trim(regexp_replace(surface, '[[:space:]]+', ' ', 'g'))) END AS spelling
       FROM (${words}) input
     ), candidates AS (
-      SELECT w.*, l.id, l.headword AS saved FROM wanted w JOIN lemmas l ON l.language=w.language AND ${matches(sql`l.headword`)}
-      UNION
-      SELECT w.*, f.lemma_id, f.surface FROM wanted w JOIN lemma_forms f ON ${matches(sql`f.surface`)}
-      WHERE f.quarantined_at IS NULL
-      UNION
-      SELECT w.*, f.lemma_id, f.surface FROM wanted w JOIN dictionary_pattern_forms f ON ${matches(sql`f.surface`)}
-      UNION
-      SELECT w.*, h.lemma_id, alt.surface FROM dictionary_entries h
-      CROSS JOIN LATERAL jsonb_array_elements_text(h.entry->'alternative_headwords') alt(surface)
-      JOIN wanted w ON ${matches(sql`alt.surface`)}
+      ${candidates(column => sql`w.language <> 'ru' AND lower(normalize(${column})) = lower(w.spelling)
+        AND (w.language <> 'hi' OR ${column} = w.spelling)`)}
+      UNION ALL
+      ${candidates(column => sql`w.language = 'ru' AND split_part(russian_key(${column}), ' ', 1) = russian_key(w.spelling)
+        AND russian_matches(w.spelling, ${column})`)}
     )
     SELECT w.language,w.surface,w.id,
       bool_or(w.language <> 'ru' OR russian_spelling(w.saved)=russian_spelling(w.spelling)) AS exact

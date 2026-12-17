@@ -1,4 +1,5 @@
 <script lang="ts">
+  import '$lib/styles/settings.css';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import { enhance } from '$app/forms';
@@ -145,7 +146,7 @@
     {@render heading()}
   </header>
 
-  <div class="card">
+  <div class="settings-card">
     <section class="settings-section">
       <div class="settings-h-col">
         <h2 class="settings-h">Account</h2>
@@ -329,39 +330,6 @@
     margin-bottom: 1.25rem;
   }
 
-  .card {
-    background: var(--card, var(--color-bg));
-    border: 1px solid var(--card-edge, var(--color-border));
-    border-radius: 14px;
-    box-shadow: var(--shadow-1, 0 1px 2px rgba(0, 0, 0, 0.04));
-    overflow: hidden;
-  }
-
-  .settings-section {
-    padding: 1.25rem 1.4rem;
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 1rem;
-    align-items: start;
-    border-top: 1px solid var(--rule-2, var(--color-border));
-  }
-  .settings-section:first-child {
-    border-top: 0;
-  }
-  @media (min-width: 768px) {
-    .settings-section {
-      grid-template-columns: 220px 1fr;
-      gap: 1.5rem;
-      padding: 1.25rem 1.4rem;
-    }
-  }
-  .settings-h {
-    font-family: var(--font-serif, var(--font-ui));
-    font-weight: 500;
-    font-size: 1rem;
-    color: var(--ink, var(--color-fg));
-    margin: 0 0 0.25rem;
-  }
   .settings-sub {
     font-size: 0.78rem;
     color: var(--ink-3, var(--color-fg-muted));
@@ -369,11 +337,6 @@
     line-height: 1.4;
   }
 
-  .form-col {
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
   .lang-form {
     border: 1px solid var(--rule, var(--color-border));
     border-radius: 9px;
@@ -435,44 +398,6 @@
     align-items: baseline;
     gap: 0.5rem;
   }
-  .native {
-    font-family: var(--font-serif-dev, var(--font-serif));
-    font-size: 1.1rem;
-    margin-right: 0.3rem;
-    color: var(--ink, var(--color-fg));
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    border: 0;
-    padding: 0;
-    margin: 0;
-  }
-  .field-label {
-    font-family: var(--font-sans, var(--font-ui));
-    font-size: 0.62rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--ink-3, var(--color-fg-muted));
-  }
-  input[type='text'],
-  select {
-    padding: 0.55rem 0.7rem;
-    border: 1px solid var(--rule, var(--color-border));
-    border-radius: 8px;
-    background: var(--card, var(--color-bg));
-    color: var(--ink, var(--color-fg));
-    font: inherit;
-    font-size: 0.85rem;
-    min-height: var(--touch-target, 44px);
-  }
-  input[type='text']:focus,
-  select:focus {
-    outline: 2px solid var(--accent, var(--color-accent));
-    outline-offset: 1px;
-  }
   .account-email {
     align-self: flex-start;
     font-size: 0.85rem;
@@ -504,18 +429,8 @@
     margin-top: 0.5rem;
   }
 
-  .muted {
-    color: var(--ink-3, var(--color-fg-muted));
-  }
-  .small {
-    font-size: 0.78rem;
-  }
   .ok {
     color: var(--green, var(--color-success));
-    font-size: 0.85rem;
-  }
-  .err {
-    color: var(--rose, var(--color-danger));
     font-size: 0.85rem;
   }
   .capitalize {

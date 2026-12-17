@@ -1,4 +1,4 @@
-import { sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { liveTokenMatches } from '../dictionary/live-matches';
 import { readerFrequencies } from './reader-frequencies';
 import { db } from '../db/index.js';
@@ -17,31 +17,37 @@ export type BookWordStats = {
   uniquePct: number | null;
 };
 
-// Start with the saved parser count. An occurrence can be ignored by both the book
-// and the reader, or gain several dictionary matches, so subtract each token once.
-export function unparsedWordCount(textIds: SQL, userId?: string) {
-  return sql`(
-    WITH books_in_scope(text_id) AS MATERIALIZED (${textIds}),
-    chapters AS MATERIALIZED (
+// Members maps each displayed card to its texts. Resolve missing words once across
+// the page, even when several cards include the same chapter.
+export function unparsedWordCounts(userId?: string) {
+  return sql`
+    WITH chapters AS MATERIALIZED (
       SELECT ch.id,ch.text_id,a.unresolved_words FROM text_chapters ch
       LEFT JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
-      WHERE ch.text_id IN (SELECT text_id FROM books_in_scope)
+      WHERE ch.text_id IN (SELECT text_id FROM members)
     ), omitted AS (
       SELECT t.id FROM hindi_review_ignored i JOIN chapters ch ON ch.text_id=i.text_id
       JOIN text_tokens t ON t.chapter_id=ch.id AND t.surface=i.surface WHERE t.is_word
-      UNION SELECT token_id FROM (${liveTokenMatches(sql`SELECT text_id FROM books_in_scope`)}) live
+      UNION SELECT token_id FROM (${liveTokenMatches(sql`SELECT text_id FROM members`)}) live
       ${userId ? sql`UNION SELECT token_id FROM reader_ignored_tokens WHERE user_id=${userId}` : sql``}
+    ), omitted_words AS MATERIALIZED (
+      -- Limit occurrence checks to ignored or newly matched words. UNION above
+      -- counts a token only once even when it has multiple matches or ignores.
+      SELECT t.chapter_id, t.idx, t.lemma_id FROM omitted JOIN text_tokens t ON t.id=omitted.id
+      WHERE t.is_word
+    ), deductions AS (
+      SELECT ch.id, count(*) AS n FROM omitted_words t JOIN chapters ch ON ch.id=t.chapter_id
+      WHERE CASE WHEN ch.unresolved_words IS NULL THEN t.lemma_id IS NULL ELSE NOT EXISTS (
+        SELECT FROM hindi_occurrences o WHERE o.chapter_id=t.chapter_id
+          AND o.start_idx<=t.idx AND o.end_idx>t.idx
+      ) END
+      GROUP BY ch.id
     )
-    SELECT greatest(0, coalesce(sum(coalesce(ch.unresolved_words, f.occurrences)), 0)::int - (
-      SELECT count(*)::int FROM omitted JOIN text_tokens t ON t.id=omitted.id
-      JOIN chapters ch ON ch.id=t.chapter_id WHERE t.is_word AND
-        CASE WHEN ch.unresolved_words IS NULL THEN t.lemma_id IS NULL ELSE NOT EXISTS (
-          SELECT FROM hindi_occurrences o WHERE o.chapter_id=t.chapter_id
-            AND o.start_idx<=t.idx AND o.end_idx>t.idx
-        ) END
-    ))
-    FROM chapters ch LEFT JOIN chapter_word_frequencies f ON f.chapter_id=ch.id AND f.lemma_id IS NULL
-  )`;
+    SELECT m.id, greatest(0, sum(coalesce(ch.unresolved_words, f.occurrences, 0) - coalesce(d.n, 0)))::int AS n
+    FROM members m JOIN chapters ch ON ch.text_id=m.text_id
+    LEFT JOIN chapter_word_frequencies f ON f.chapter_id=ch.id AND f.lemma_id IS NULL
+    LEFT JOIN deductions d ON d.id=ch.id GROUP BY m.id
+  `;
 }
 
 // The entries relation contains one frequency per book and dictionary entry, including unresolved words.
@@ -78,12 +84,12 @@ export async function libraryBookStats(textIds: string[], collectionIds: string[
     WITH members AS (${sql.join(members, sql` UNION ALL `)}), entries AS (
       SELECT m.id, f.lemma_id, sum(f.occurrences) AS n FROM members m
       JOIN ${readerFrequencies('book', userId)} f ON f.text_id = m.text_id GROUP BY m.id, f.lemma_id
-    ), scores AS (${scoreBookEntries(userId)})
+    ), scores AS (${scoreBookEntries(userId)}), unparsed AS (${unparsedWordCounts(userId)})
     SELECT id, words, "uniqueWords", unresolved,
-      ${unparsedWordCount(sql`SELECT m.text_id FROM members m WHERE m.id = scores.id`, userId)} AS "unparsedWords",
+      coalesce(unparsed.n, 0) AS "unparsedWords",
       "knownWords", "learningWords", "knownHeadwords", "learningHeadwords", round(100 * reading_ratio, 1)::float8 AS "knownPct",
       round(100 * learning_ratio, 1)::float8 AS "learningPct", round(100 * unique_ratio, 1)::float8 AS "uniquePct"
-    FROM scores
+    FROM scores LEFT JOIN unparsed USING (id)
   `);
   return Object.fromEntries(rows.map(({ id, ...stats }) => [id, stats]));
 }

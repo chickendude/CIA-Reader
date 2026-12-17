@@ -280,6 +280,7 @@ export const userLanguages = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     language: language('language').notNull(),
+    hiddenInSwitcher: boolean('hidden_in_switcher').notNull().default(false),
     scriptPreference: scriptPreference('script_preference').notNull().default('native'),
     romanizationScheme: romanizationScheme('romanization_scheme').notNull().default('iso15919'),
     knownWordsCountCache: integer('known_words_count_cache').notNull().default(0),

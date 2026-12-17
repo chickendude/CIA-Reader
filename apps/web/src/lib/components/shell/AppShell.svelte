@@ -1,8 +1,12 @@
 <script lang="ts">
+  import Button from '$lib/components/input/Button.svelte';
+  import Modal from '$lib/components/overlay/Modal.svelte';
+  import type { LanguageOption } from '$lib/server/language-context.js';
+  import LanguageManager from './LanguageManager.svelte';
   import PageLayout from './PageLayout.svelte';
   import { mobileMenuButtonKey } from './mobile-navigation';
   import { page } from '$app/state';
-  import { afterNavigate, invalidateAll } from '$app/navigation';
+  import { afterNavigate, goto, invalidateAll } from '$app/navigation';
   import { MediaQuery } from 'svelte/reactivity';
   import {
     TABS,
@@ -13,15 +17,8 @@
     type TabIcon,
     type ViewerRole,
   } from './tabs.js';
-  import { switchCurrentLanguage } from './language-switch.js';
+  import { fetchKnownWordCounts, formatWordCount, switchCurrentLanguage } from './language-switch.js';
   import { setContext, type Snippet } from 'svelte';
-
-  interface LanguageOption {
-    code: string;
-    displayName: string;
-    nativeName: string;
-    glyph: string;
-  }
 
   interface Props {
     user: {
@@ -37,8 +34,7 @@
     currentLanguage?: string | null;
     /** Language choices available to this viewer. */
     availableLanguages?: LanguageOption[];
-    /** Languages available through the Add a language page. */
-    addableLanguages?: LanguageOption[];
+    addableLanguages?: (LanguageOption & { hidden: boolean })[];
     children: Snippet;
   }
 
@@ -51,7 +47,9 @@
   }: Props = $props();
 
   const currentOption = $derived<LanguageOption | null>(
-    availableLanguages.find((l) => l.code === currentLanguage) ?? null,
+    availableLanguages.find((l) => l.code === currentLanguage)
+      ?? addableLanguages.find((l) => l.hidden && l.code === currentLanguage)
+      ?? null,
   );
 
   const desktop = new MediaQuery('(min-width: 960px)', true);
@@ -59,10 +57,29 @@
   let drawer = $state<globalThis.HTMLDialogElement>();
   let languageTrigger = $state<HTMLButtonElement>();
   let langPickerOpen = $state(false);
+  let managingLanguages = $state(false);
   let switching = $state(false);
   let switchError = $state<string | null>(null);
 
+  // The layout survives a reading session. Refresh on open and share one request
+  // when moving from the menu into the dialog.
+  const countsFor = $derived((langPickerOpen || managingLanguages) && user?.id);
+  let knownCounts = $state.raw<ReadonlyMap<string, number>>();
+  $effect(() => {
+    knownCounts = undefined;
+    if (!countsFor) return;
+    const controller = new AbortController();
+    fetchKnownWordCounts(controller.signal).then((counts) => {
+      if (!controller.signal.aborted) knownCounts = counts;
+    }).catch(() => {
+      // Keep the menu usable when counts are unavailable.
+      if (!controller.signal.aborted) knownCounts = undefined;
+    });
+    return () => controller.abort();
+  });
+
   afterNavigate(() => {
+    managingLanguages = false;
     drawer?.close();
     langPickerOpen = false;
   });
@@ -95,11 +112,40 @@
     };
   });
 
-  // Switch to a language the user already reads. Adding a *new* language
-  // happens on the dedicated /languages/new page, not here.
+  function openLanguageManager() {
+    // Return focus to the persistent trigger before the dropdown button disappears.
+    closeLanguagePicker();
+    drawer?.close();
+    managingLanguages = true;
+  }
+
+  async function refreshLanguage(code: string) {
+    const url = new URL(page.url);
+    const route = page.route.id;
+    if (route === '/dictionary/[language]' && page.params.language !== code) {
+      // Entries, searches and review books belong to the previous dictionary.
+      url.pathname = `/dictionary/${code}`;
+      url.search = '';
+      url.hash = '';
+      for (const key of ['mode', 'limit']) {
+        const value = page.url.searchParams.get(key);
+        if (value) url.searchParams.set(key, value);
+      }
+    } else if (route === '/stats/[language]' && page.params.language !== code) {
+      url.pathname = `/stats/${code}`;
+      url.searchParams.delete('textOffset');
+      url.searchParams.delete('collectionOffset');
+    } else if (route === '/library' || route === '/library/all' || route === '/words') {
+      url.searchParams.delete('offset');
+    }
+
+    if (url.href === page.url.href) return invalidateAll();
+    return goto(url, { invalidateAll: true, replaceState: true, keepFocus: true });
+  }
+
   async function pickLanguage(code: string) {
     if (switching) return;
-    if (code === currentLanguage) {
+    if (code === currentLanguage && (!page.params.language || page.params.language === code)) {
       closeLanguagePicker();
       drawer?.close();
       return;
@@ -110,8 +156,7 @@
       await switchCurrentLanguage(code);
       if (langPickerOpen) closeLanguagePicker();
       drawer?.close();
-      // Refresh language-scoped pages and the rail indicator.
-      await invalidateAll();
+      await refreshLanguage(code);
     } catch (e) {
       switchError = (e as Error).message;
     } finally {
@@ -180,6 +225,21 @@
   {/if}
 </div>
 
+{#if user && managingLanguages}
+  <Modal open title="Manage languages" width={480} onClose={() => managingLanguages = false}>
+    <LanguageManager
+      managed={availableLanguages}
+      {knownCounts}
+      addable={addableLanguages}
+      {currentLanguage}
+      onSwitch={async (code) => {
+        await refreshLanguage(code);
+        managingLanguages = false;
+      }}
+    />
+  </Modal>
+{/if}
+
 {#snippet menuButton()}
   <button
     type="button"
@@ -217,12 +277,27 @@
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
-    {:else}
-      <a class="brand" href={user ? '/languages/new' : '/library'} aria-label={user ? 'Add a language' : 'Parhiba Library'}>
+    {:else if user}
+      <button
+        type="button"
+        class="brand brand-trigger"
+        bind:this={languageTrigger}
+        aria-label="Manage languages"
+        aria-haspopup="dialog"
+        onclick={openLanguageManager}
+      >
         <span class="brand-mark" aria-hidden="true">अ</span>
         <span class="brand-text">
           <span class="brand-name">Parhiba</span>
-          <span class="brand-sub">{user ? 'Add a language' : 'Indo-Aryan Reader'}</span>
+          <span class="brand-sub">Manage languages</span>
+        </span>
+      </button>
+    {:else}
+      <a class="brand" href="/library" aria-label="Parhiba Library">
+        <span class="brand-mark" aria-hidden="true">अ</span>
+        <span class="brand-text">
+          <span class="brand-name">Parhiba</span>
+          <span class="brand-sub">Indo-Aryan Reader</span>
         </span>
       </a>
     {/if}
@@ -276,6 +351,7 @@
         to pick one.
       </p>
     {:else}
+      <span id="language-count-description" hidden>Count of words marked as known</span>
       <ul class="lang-list">
         {#each availableLanguages as opt (opt.code)}
           <li>
@@ -284,17 +360,14 @@
               class="lang-row"
               role="menuitemradio"
               aria-checked={opt.code === currentLanguage}
-              data-active={opt.code === currentLanguage ? '1' : '0'}
+              aria-describedby={knownCounts ? 'language-count-description' : undefined}
               disabled={switching}
               onclick={() => pickLanguage(opt.code)}
             >
-              <span class="lang-row-glyph" aria-hidden="true">{opt.glyph}</span>
-              <span class="lang-row-text">
-                <span class="lang-row-native">{opt.nativeName}</span>
-                <span class="lang-row-en">{opt.displayName}</span>
-              </span>
-              {#if opt.code === currentLanguage}
-                <span class="lang-row-current" aria-label="Current">●</span>
+              <span class="lang-row-native" lang={opt.code} dir="auto">{opt.nativeName}</span>
+              <span class="lang-row-en">{opt.displayName}</span>
+              {#if knownCounts}
+                <span class="lang-row-count">{formatWordCount(knownCounts, opt.code)}</span>
               {/if}
             </button>
           </li>
@@ -306,10 +379,11 @@
       <p class="lang-err" role="alert">Could not switch: {switchError}</p>
     {/if}
 
-    {#if addableLanguages.length > 0}
+    {#if user}
       <div class="lang-foot">
-        <!-- Adding a language is its own page. -->
-        <a class="lang-add-btn" href="/languages/new">Add a language</a>
+        <Button variant="text" aria-haspopup="dialog" disabled={switching} onclick={openLanguageManager}>
+          Manage languages
+        </Button>
       </div>
     {/if}
   </div>
@@ -590,73 +664,49 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
   }
   .lang-row {
     width: 100%;
+    min-height: 2.25rem;
     display: flex;
     align-items: center;
-    gap: 0.7rem;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid var(--rule, var(--color-border));
-    border-radius: 9px;
-    background: var(--card, var(--color-bg));
-    color: var(--ink, var(--color-fg));
-    cursor: pointer;
+    gap: 0.4rem;
+    padding: 0.3rem 0.4rem;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink);
     font: inherit;
-    text-align: left;
-    transition:
-      border-color 150ms ease,
-      background 150ms ease;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .lang-row[aria-checked='true'] {
+    background: var(--accent-soft);
   }
   .lang-row:hover:not(:disabled) {
-    border-color: color-mix(
-      in oklch,
-      var(--accent, var(--color-accent)) 50%,
-      var(--card-edge, var(--color-border))
-    );
+    background: color-mix(in oklch, var(--ink) 8%, var(--paper));
   }
-  .lang-row[data-active='1'] {
-    border-color: var(--accent, var(--color-accent));
-    background: var(--accent-soft, var(--color-accent));
+  .lang-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .lang-row:disabled {
     opacity: 0.6;
     cursor: not-allowed;
   }
-  .lang-row-glyph {
-    width: 32px;
-    height: 32px;
-    border-radius: 7px;
-    background: var(--ink, var(--color-fg));
-    color: var(--paper, var(--color-bg));
-    display: grid;
-    place-items: center;
-    font-family: var(--font-serif-dev, var(--font-serif));
-    font-size: 1.1rem;
-    flex-shrink: 0;
-  }
-  .lang-row-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    flex: 1;
-    min-width: 0;
-  }
   .lang-row-native {
-    font-family: var(--font-serif-dev, var(--font-serif));
-    font-size: 1rem;
-    color: var(--ink, var(--color-fg));
+    font: 0.95rem var(--font-serif-dev, var(--font-serif));
   }
   .lang-row-en {
-    font-family: var(--font-sans, var(--font-ui));
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     color: var(--ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .lang-row-current {
-    font-size: 0.85rem;
+  .lang-row-count {
+    margin-left: auto;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
   }
   .lang-empty {
     color: var(--ink-2);
@@ -672,38 +722,18 @@
     margin: 0;
   }
 
-  /* Footer action
-   * A single "Add a language" button under the active list, separated
-   * by a rule. It navigates to the dedicated add page rather than
-   * adding inline. */
   .lang-foot {
+    flex-shrink: 0;
     border-top: 1px solid var(--rule, var(--color-border));
-    padding-top: 0.55rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
+    padding-top: 0.25rem;
   }
-
-  /* "Add a language": filled so it reads as the call-to-action.
-   * Ink-on-paper clears WCAG AA in every theme. */
-  .lang-add-btn {
-    text-align: center;
-    color: var(--paper, var(--color-bg));
-    background: var(--ink, var(--color-fg));
-    border: 1px solid var(--ink, var(--color-fg));
-    border-radius: 8px;
-    text-decoration: none;
-    font-family: var(--font-sans, var(--font-ui));
-    font-size: 0.8rem;
-    font-weight: 500;
-    padding: 0.5rem 0.6rem;
-  }
-  .lang-add-btn:hover {
-    background: color-mix(in oklch, var(--ink, var(--color-fg)) 88%, transparent);
+  .lang-foot > :global(button) {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   @media (max-width: 959.98px) {
-    .nav-item, .brand, .logout {
+    .nav-item, .brand, .logout, .lang-row {
       min-height: var(--touch-target);
     }
     .logout {

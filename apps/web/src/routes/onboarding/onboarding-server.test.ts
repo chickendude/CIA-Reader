@@ -65,7 +65,7 @@ describe('onboarding +page.server.ts', () => {
       ).toThrow(expect.objectContaining({ status: 303 }));
     });
 
-    it('returns the full language list + baseline options for first-time users', async () => {
+    it('returns only the language list for first-time users', async () => {
       const { load } = await import('./+page.server.js');
       const data = await load({
         locals: { user: { id: 'u1', onboardedAt: null } },
@@ -75,14 +75,14 @@ describe('onboarding +page.server.ts', () => {
       expect(data.languages.map((l: { code: string }) => l.code)).toEqual(
         expect.arrayContaining(['hi', 'mr', 'or']),
       );
-      expect(data.baselines).toEqual(['none', 'beginner', 'intermediate']);
+      expect(data).not.toHaveProperty('baselines');
     });
   });
 
   describe('default action', () => {
     it('rejects with 401 when unauthenticated', async () => {
       const action = await loadDefaultAction();
-      const result = await action(formEvent({ language: 'hi', baseline: 'none' }));
+      const result = await action(formEvent({ language: 'hi' }));
       expect(result).toMatchObject({ status: 401, data: { ok: false } });
       expect(completeOnboarding).not.toHaveBeenCalled();
     });
@@ -91,23 +91,12 @@ describe('onboarding +page.server.ts', () => {
       const action = await loadDefaultAction();
       const result = await action(
         formEvent(
-          { language: 'xx', baseline: 'none' },
+          { language: 'xx' },
           { user: { id: 'u1', onboardedAt: null } },
         ),
       );
       expect(result).toMatchObject({ status: 400, data: { ok: false } });
       expect(completeOnboarding).not.toHaveBeenCalled();
-    });
-
-    it('rejects an invalid baseline', async () => {
-      const action = await loadDefaultAction();
-      const result = await action(
-        formEvent(
-          { language: 'hi', baseline: 'expert' },
-          { user: { id: 'u1', onboardedAt: null } },
-        ),
-      );
-      expect(result).toMatchObject({ status: 400, data: { ok: false } });
     });
 
     it('commits a valid choice and redirects to /', async () => {
@@ -116,19 +105,19 @@ describe('onboarding +page.server.ts', () => {
       await expect(
         action(
           formEvent(
-            { language: 'or', baseline: 'beginner' },
+            { language: 'or' },
             { user: { id: 'u1', onboardedAt: null } },
           ),
         ),
       ).rejects.toMatchObject({ status: 303, location: '/' });
-      expect(completeOnboarding).toHaveBeenCalledWith('u1', 'or', 'beginner');
+      expect(completeOnboarding).toHaveBeenCalledWith('u1', 'or');
     });
 
     it('is idempotent when a user is already onboarded (returns ok without re-upserting)', async () => {
       const action = await loadDefaultAction();
       const result = await action(
         formEvent(
-          { language: 'hi', baseline: 'none' },
+          { language: 'hi' },
           { user: { id: 'u1', onboardedAt: new Date() } },
         ),
       );

@@ -83,15 +83,16 @@ describe('completeOnboarding', () => {
     chain.returning
       .mockReturnValueOnce([{ userId: 'u1', language: 'hi', baseline: 'beginner' }])
       .mockReturnValueOnce([{ id: 'u1', onboardedAt: new Date(), email: 'a@b.c' }]);
-    const result = await completeOnboarding('u1', 'hi', 'beginner');
+    const result = await completeOnboarding('u1', 'hi');
     expect(fakeDb.insert).toHaveBeenCalledTimes(1);
     expect(fakeDb.update).toHaveBeenCalledTimes(1);
     expect(chain.values).toHaveBeenCalledWith({
       userId: 'u1',
       language: 'hi',
-      baseline: 'beginner',
     });
-    expect(chain.onConflictDoUpdate).toHaveBeenCalled();
+    expect(chain.onConflictDoUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      set: { hiddenInSwitcher: false, updatedAt: expect.any(Date) },
+    }));
     expect(result.language.baseline).toBe('beginner');
     expect(result.user.onboardedAt).toBeInstanceOf(Date);
   });
@@ -100,6 +101,6 @@ describe('completeOnboarding', () => {
     chain.returning
       .mockReturnValueOnce([{ userId: 'u1', language: 'or', baseline: 'none' }])
       .mockReturnValueOnce([]);
-    await expect(completeOnboarding('u1', 'or', 'none')).rejects.toThrow('user not found');
+    await expect(completeOnboarding('u1', 'or')).rejects.toThrow('user not found');
   });
 });

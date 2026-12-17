@@ -1,16 +1,15 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SUPPORTED_LANGUAGE_CODES } from '@ciareader/shared-types';
+const knownLemmaCountsByLanguage = vi.fn();
+vi.mock('$lib/server/learning-stats.js', () => ({ knownLemmaCountsByLanguage: (id: string) => knownLemmaCountsByLanguage(id) }));
 
-const listUserLanguages = vi.fn();
 const addUserLanguage = vi.fn();
+const setUserLanguageVisibility = vi.fn();
 
-vi.mock('$lib/server/profile.js', () => ({
-  listUserLanguages: (...a: unknown[]) => listUserLanguages(...a),
-}));
 vi.mock('$lib/server/user-languages.js', () => ({
   addUserLanguage: (...a: unknown[]) => addUserLanguage(...a),
+  setUserLanguageVisibility: (...a: unknown[]) => setUserLanguageVisibility(...a),
 }));
 
 type Mod = typeof import('./+page.server.js');
@@ -34,13 +33,15 @@ async function callLoad(user: typeof USER | null) {
 }
 
 async function callAction(
-  fields: { language?: string; baseline?: string },
+  fields: { language?: string; baseline?: string; visibility?: string; popup?: string },
   user: typeof USER | null = USER,
   cookies = makeCookies(),
 ) {
   const { actions } = (await import('./+page.server.js')) as Mod;
   const fd = new FormData();
   if (fields.language !== undefined) fd.append('language', fields.language);
+  if (fields.popup !== undefined) fd.append('popup', fields.popup);
+  if (fields.visibility !== undefined) fd.append('visibility', fields.visibility);
   if (fields.baseline !== undefined) fd.append('baseline', fields.baseline);
   const event = {
     locals: { user },
@@ -56,8 +57,7 @@ async function callAction(
 }
 
 beforeEach(() => {
-  listUserLanguages.mockReset();
-  listUserLanguages.mockResolvedValue([{ language: 'hi' }]);
+  setUserLanguageVisibility.mockReset();
   addUserLanguage.mockReset();
   addUserLanguage.mockResolvedValue(undefined);
 });
@@ -65,31 +65,26 @@ beforeEach(() => {
 afterEach(() => vi.resetModules());
 
 describe('/languages/new loader', () => {
+  it('loads the signed-in reader’s word counts for a direct visit', async () => {
+    const knownCounts = new Map([['hi', 42]]);
+    knownLemmaCountsByLanguage.mockResolvedValue(knownCounts);
+    expect(await callLoad(USER)).toEqual({ knownCounts });
+    expect(knownLemmaCountsByLanguage).toHaveBeenCalledWith('u1');
+  });
+
   it('redirects anonymous visitors to /login with a next param', async () => {
     const res = (await callLoad(null)) as { status: number; location: string };
     expect(res.status).toBe(303);
     expect(res.location).toBe('/login?next=%2Flanguages%2Fnew');
   });
-
-  it('offers the supported languages the user has not added yet', async () => {
-    const data = (await callLoad(USER)) as {
-      addable: Array<{ code: string }>;
-      baselines: readonly string[];
-    };
-    const codes = data.addable.map((l) => l.code);
-    expect(codes).not.toContain('hi'); // already added
-    expect(codes).toContain('ru');
-    expect(codes.length).toBe(SUPPORTED_LANGUAGE_CODES.length - 1);
-    expect(data.baselines).toEqual(['none', 'beginner', 'intermediate']);
-  });
 });
 
 describe('/languages/new add action', () => {
-  it('adds the chosen language with its baseline, switches, and redirects to /library', async () => {
-    const { res, cookies } = await callAction({ language: 'mr', baseline: 'beginner' });
+  it('adds the chosen language, switches, and redirects to /library', async () => {
+    const { res, cookies } = await callAction({ language: 'mr' });
     expect((res as { status: number; location: string }).status).toBe(303);
     expect((res as { location: string }).location).toBe('/library');
-    expect(addUserLanguage).toHaveBeenCalledWith('u1', 'mr', 'beginner');
+    expect(addUserLanguage).toHaveBeenCalledWith('u1', 'mr');
     expect(cookies.set).toHaveBeenCalledWith(
       'cia_lang',
       'mr',
@@ -97,34 +92,54 @@ describe('/languages/new add action', () => {
     );
   });
 
-  it('defaults the baseline to none when omitted', async () => {
-    await callAction({ language: 'or' });
-    expect(addUserLanguage).toHaveBeenCalledWith('u1', 'or', 'none');
+  it('switches from the popup without redirecting the underlying page', async () => {
+    const { res, cookies } = await callAction({ language: 'mr', popup: 'true' });
+    expect(res).toEqual({ ok: true, current: 'mr' });
+    expect(addUserLanguage).toHaveBeenCalledWith('u1', 'mr');
+    expect(cookies.set).toHaveBeenCalledWith('cia_lang', 'mr', expect.any(Object));
   });
 
-  it('just switches (no add) when the language is already active', async () => {
-    listUserLanguages.mockResolvedValue([{ language: 'hi' }, { language: 'mr' }]);
-    const { res, cookies } = await callAction({ language: 'mr', baseline: 'intermediate' });
-    expect(addUserLanguage).not.toHaveBeenCalled();
-    expect(cookies.set).toHaveBeenCalledWith('cia_lang', 'mr', expect.any(Object));
-    expect((res as { status: number }).status).toBe(303);
+  it('ignores the starting level from an older form', async () => {
+    await callAction({ language: 'mr', baseline: 'intermediate' });
+    expect(addUserLanguage).toHaveBeenCalledWith('u1', 'mr');
   });
 
   it('rejects an unsupported language with 400', async () => {
-    const { res } = await callAction({ language: 'xx', baseline: 'none' });
-    expect((res as { status: number }).status).toBe(400);
-    expect(addUserLanguage).not.toHaveBeenCalled();
-  });
-
-  it('rejects an unknown baseline with 400', async () => {
-    const { res } = await callAction({ language: 'mr', baseline: 'fluent' });
+    const { res } = await callAction({ language: 'xx' });
     expect((res as { status: number }).status).toBe(400);
     expect(addUserLanguage).not.toHaveBeenCalled();
   });
 
   it('bounces an anonymous submitter to /login', async () => {
-    const { res } = await callAction({ language: 'mr', baseline: 'none' }, null);
+    const { res } = await callAction({ language: 'mr' }, null);
     expect((res as { status: number; location: string }).status).toBe(303);
     expect((res as { location: string }).location).toContain('/login');
+  });
+});
+
+describe('/languages/new visibility', () => {
+  it.each(['hide', 'show'])('keeps the selected language on %s', async (visibility) => {
+    const cookies = makeCookies();
+    cookies.get.mockReturnValue('hi');
+    setUserLanguageVisibility.mockResolvedValue({ ok: true });
+    const { res } = await callAction({ language: 'hi', visibility, popup: 'true' }, USER, cookies);
+    expect(res).toEqual({ ok: true });
+    expect(setUserLanguageVisibility).toHaveBeenCalledWith('u1', 'hi', visibility);
+    expect(cookies.set).not.toHaveBeenCalled();
+    expect(addUserLanguage).not.toHaveBeenCalled();
+  });
+
+  it('leaves the cookie alone if hiding the last language fails', async () => {
+    setUserLanguageVisibility.mockResolvedValue({ ok: false, message: 'Keep at least one language visible.' });
+    const { res, cookies } = await callAction({ language: 'hi', visibility: 'hide' });
+    expect(res).toMatchObject({ status: 400, data: { language: 'hi', ok: false } });
+    expect(cookies.set).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid changes without adding a language', async () => {
+    const { res } = await callAction({ language: 'hi', visibility: 'remove' });
+    expect(res).toMatchObject({ status: 400 });
+    expect(setUserLanguageVisibility).not.toHaveBeenCalled();
+    expect(addUserLanguage).not.toHaveBeenCalled();
   });
 });

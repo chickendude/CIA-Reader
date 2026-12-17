@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { completeOnboarding, type LanguageBaseline } from '$lib/server/onboarding.js';
+import { completeOnboarding } from '$lib/server/onboarding.js';
 import {
   LANGUAGES,
   SUPPORTED_LANGUAGE_CODES,
@@ -8,11 +8,8 @@ import {
 } from '@ciareader/shared-types';
 import type { Actions, PageServerLoad } from './$types';
 
-const BASELINES: readonly LanguageBaseline[] = ['none', 'beginner', 'intermediate'] as const;
-
 const onboardingSchema = z.object({
   language: z.enum(SUPPORTED_LANGUAGE_CODES as readonly [LanguageCode, ...LanguageCode[]]),
-  baseline: z.enum(BASELINES as readonly [LanguageBaseline, ...LanguageBaseline[]]),
 });
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -28,7 +25,6 @@ export const load: PageServerLoad = ({ locals, url }) => {
       nativeName: LANGUAGES[code].nativeName,
       script: LANGUAGES[code].script,
     })),
-    baselines: BASELINES,
   };
 };
 
@@ -53,7 +49,7 @@ export const actions: Actions = {
         message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
       } satisfies OnboardingResult);
     }
-    await completeOnboarding(locals.user.id, parsed.data.language, parsed.data.baseline);
+    await completeOnboarding(locals.user.id, parsed.data.language);
     throw redirect(303, '/');
   },
 };

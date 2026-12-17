@@ -21,3 +21,14 @@ export function switchCurrentLanguage(code: string): Promise<void> {
 export function addLanguage(code: string): Promise<void> {
   return send('/api/v1/me/languages', 'POST', code);
 }
+
+export async function fetchKnownWordCounts(signal: AbortSignal): Promise<Map<string, number>> {
+  const response = await fetch('/api/v1/me/languages', { signal, cache: 'no-store' });
+  if (!response.ok) throw new Error(`Could not load language counts (${response.status})`);
+  const { languages }: { languages: { code: string; knownLemmaCount: number }[] } = await response.json();
+  return new Map(languages.map(({ code, knownLemmaCount }) => [code, knownLemmaCount]));
+}
+
+export function formatWordCount(counts: ReadonlyMap<string, number>, code: string): string {
+  return (counts.get(code) ?? 0).toLocaleString('en-US');
+}
