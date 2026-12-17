@@ -103,6 +103,8 @@ Browse the populated dictionary, inspect imported forms and reprocess a Russian 
 
 Record dictionary size, recognized word percentage, ambiguous words, missing definitions and remaining unparsed words. Manually inspect matches to measure correctness as well as coverage.
 
+See the [Phase 3 import and verification report](russian-import.md) for the source comparison, results and repeatable checks.
+
 ### Phase 3A. Related words across languages
 
 Allow staff to link any number of dictionary entries from the same language. Keep the original phase numbers for the remaining work.

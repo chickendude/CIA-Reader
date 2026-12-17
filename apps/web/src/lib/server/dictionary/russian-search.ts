@@ -6,6 +6,13 @@ export function russianSearch({ query, id, headword }: SearchInput) {
   const spelling = sql`russian_spelling(${query})`;
   const prefix = (column: SQLWrapper) =>
     sql`left(russian_spelling(${column}), length(${spelling}))`;
+  // Only an explicit ё needs the slower character-by-character check.
+  const matchesPrefix = (column: SQLWrapper) => {
+    const starts = sql`starts_with(russian_key(${column}), russian_key(${query}))`;
+    return /ё/iu.test(query.normalize('NFC'))
+      ? sql`(${starts} AND russian_matches(${query}, ${prefix(column)}))`
+      : starts;
+  };
   const key = sql`split_part(russian_key(${query}), ' ', 1)`;
   const forms = sql`
     SELECT f.lemma_id, f.surface FROM lemma_forms f
@@ -22,10 +29,10 @@ export function russianSearch({ query, id, headword }: SearchInput) {
       )
   )`;
   return {
-    matches: sql`(russian_matches(${query}, ${prefix(headword)})
+    matches: sql`(${matchesPrefix(headword)}
       OR ${id} IN (SELECT e.lemma_id FROM dictionary_entries e,
         jsonb_array_elements_text(e.entry->'alternative_headwords') alt(surface)
-        WHERE russian_matches(${query}, ${prefix(sql`alt.surface`)}))
+        WHERE e.entry ? 'alternative_headwords' AND ${matchesPrefix(sql`alt.surface`)})
       OR ${matchingForms(false)})`,
     order: sql`CASE
       WHEN russian_spelling(${headword})=${spelling} THEN 0

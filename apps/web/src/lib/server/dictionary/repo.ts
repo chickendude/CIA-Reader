@@ -2,6 +2,7 @@
 import type { LemmaGrammar } from '../../dictionary/grammar.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 
+import type { DictionaryImportSource, ImportEntry, ImportResult } from './types.js';
 import type { Lemma, Translation } from '../db/schema.js';
 
 export type LemmaLookupKey = {
@@ -85,6 +86,7 @@ export type ImportRunAudit = {
  * is a no-op.
  */
 export interface DictionaryRepo {
+  importBatch?(source: DictionaryImportSource, entries: ImportEntry[], result: ImportResult): Promise<void>;
   findLemmaBySource(key: LemmaLookupKey): Promise<Lemma | null>;
   insertLemma(payload: LemmaUpsertPayload): Promise<Lemma>;
   /**

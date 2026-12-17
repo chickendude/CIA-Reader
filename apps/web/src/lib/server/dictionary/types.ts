@@ -38,6 +38,8 @@ export type ImportEntry = LemmaGrammar & {
   frequencyRank?: number;
   translations: TranslationPayload[];
   forms?: FormPayload[];
+  sourceAttribution?: string;
+  evidence?: Record<string, unknown>;
 };
 
 export type DictionaryImportSource = {
@@ -48,6 +50,8 @@ export type DictionaryImportSource = {
   sourceAttribution: string;
   /** License identifier (SPDX-ish). Used for docs and the source-inventory page. */
   license: string;
+  batchSize?: number;
+  seedOnly?: boolean;
   entries(): AsyncIterable<ImportEntry> | Iterable<ImportEntry>;
 };
 

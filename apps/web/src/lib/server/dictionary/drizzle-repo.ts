@@ -12,6 +12,8 @@ import type { PgDatabase } from 'drizzle-orm/pg-core';
 import { dictionaryImports, lemmaForms, lemmas, translations } from '../db/schema.js';
 import type { Lemma, Translation } from '../db/schema.js';
 
+import { writeImportBatch } from './import-batch.js';
+import type { DictionaryImportSource, ImportEntry, ImportResult } from './types.js';
 import { missingImportForms } from './repo.js';
 import type {
   DictionaryRepo,
@@ -31,6 +33,10 @@ type DrizzleDb = PgDatabase<any, any, any>;
 
 export class DrizzleDictionaryRepo implements DictionaryRepo {
   constructor(private readonly db: DrizzleDb) {}
+
+  async importBatch(source: DictionaryImportSource, entries: ImportEntry[], result: ImportResult) {
+    await this.db.transaction((tx) => writeImportBatch(tx, source, entries, result));
+  }
 
   async findLemmaBySource(key: LemmaLookupKey): Promise<Lemma | null> {
     const rows = await this.db

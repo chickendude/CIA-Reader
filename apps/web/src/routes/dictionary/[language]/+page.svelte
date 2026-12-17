@@ -86,6 +86,9 @@
     <footer>
       {#if data.language.code === 'hi'}
         The Hindi dictionary includes entries from <a href="https://en.wiktionary.org/wiki/Category:Hindi_language">Wiktionary</a>.
+      {:else if data.language.code === 'ru'}
+        The Russian dictionary includes entries from <a href="https://en.wiktionary.org/wiki/Category:Russian_language">Wiktionary</a>
+        and <a href="https://en.openrussian.org/dictionary-data">OpenRussian</a>.
       {/if}
       All dictionary data on Parhiba is released under <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="license">CC BY-SA 4.0</a>.
     </footer>

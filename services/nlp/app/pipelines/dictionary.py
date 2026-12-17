@@ -58,7 +58,8 @@ def saved_matches(language: str, spellings: list[str]):
             sql.SQL("""
             WITH matches AS (
                 SELECT {headword} AS spelling, l.id, l.headword, l.pos,
-                       '{{}}'::jsonb AS features, NULL::text AS reading, 2 AS priority
+                       '{{}}'::jsonb AS features, NULL::text AS reading, 2 AS priority,
+                       l.frequency_rank
                 FROM lemmas l WHERE l.language = %(language)s
                   AND {headword_filter}
                   AND (l.source_attribution IS DISTINCT FROM 'Stanza UD' OR l.curator_locked
@@ -69,18 +70,18 @@ def saved_matches(language: str, spellings: list[str]):
                                   AND t.target_id = l.id AND NOT t.hidden AND NOT t.is_private))
                 UNION ALL
                 SELECT {surface}, l.id, l.headword, l.pos,
-                       f.features, f.romanization, 1
+                       f.features, f.romanization, 1, l.frequency_rank
                 FROM lemma_forms f JOIN lemmas l ON l.id = f.lemma_id
                 WHERE l.language = %(language)s AND f.quarantined_at IS NULL
                   AND {surface_filter}
                 UNION ALL
-                SELECT {surface}, l.id, l.headword, l.pos, '{{}}'::jsonb, NULL, 2
+                SELECT {surface}, l.id, l.headword, l.pos, '{{}}'::jsonb, NULL, 2, l.frequency_rank
                 FROM dictionary_pattern_forms f JOIN lemmas l ON l.id=f.lemma_id
                 WHERE l.language = %(language)s
                   AND {pattern_filter}
                 UNION ALL
                 SELECT {override}, l.id, l.headword, l.pos,
-                       '{{}}'::jsonb, NULL, 0
+                       '{{}}'::jsonb, NULL, 0, l.frequency_rank
                 FROM form_lemma_overrides o JOIN lemmas l ON l.id = o.chosen_lemma_id
                 WHERE o.language = %(language)s AND l.language = o.language
                   AND o.context_signature = '' AND {override} = ANY(%(words)s)
@@ -91,8 +92,16 @@ def saved_matches(language: str, spellings: list[str]):
                    LATERAL jsonb_array_elements_text(e.entry->'excluded_forms') excluded(surface)
                 WHERE e.lemma_id = matches.id AND {excluded} = spelling
             )
-            ORDER BY spelling, priority, id, reading NULLS LAST, features
+            ORDER BY spelling, {ranking} priority, id, reading NULLS LAST, features
             """).format(
+                # A shared spelling can have many Russian entries. Always keep
+                # overrides first, then prefer common entries over arbitrary UUIDs.
+                ranking=sql.SQL(
+                    "(priority=0) DESC, (spelling=russian_spelling(headword)) DESC, "
+                    # Many common prepositions also have unranked letter entries.
+                    "frequency_rank NULLS LAST, (pos='ADP') DESC,"
+                    if russian else ""
+                ),
                 headword=spelling(headword),
                 surface=spelling(surface),
                 headword_filter=first_word(headword),

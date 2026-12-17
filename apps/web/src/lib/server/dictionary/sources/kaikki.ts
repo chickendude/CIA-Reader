@@ -29,6 +29,7 @@ export type KaikkiSense = {
   /** Present when this sense defines an inflection of another lemma
    *  (e.g. "inessive singular of etxe"). Used to skip non-root entries. */
   form_of?: Array<{ word?: string }>;
+  alt_of?: Array<{ word?: string }>;
 };
 
 export type KaikkiEntry = {
@@ -36,7 +37,12 @@ export type KaikkiEntry = {
   pos: string;
   lang_code?: string;
   senses?: KaikkiSense[];
-  forms?: Array<{ form: string; tags?: string[] }>;
+  forms?: Array<{ form: string; tags?: string[]; source?: string }>;
+  tags?: string[];
+  etymology_number?: number;
+  head_templates?: Array<{ name: string; args?: Record<string, string> }>;
+  categories?: Array<string | { name?: string }>;
+  related?: Array<{ word?: string; tags?: string[] }>;
 };
 
 /**
@@ -206,7 +212,7 @@ export function kaikkiToImportEntry(
   return entry;
 }
 
-async function* readKaikkiFile(filePath: string): AsyncIterable<KaikkiEntry> {
+export async function* readKaikkiFile(filePath: string): AsyncIterable<KaikkiEntry> {
   const stream = createReadStream(filePath, { encoding: 'utf-8' });
   try {
     for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
@@ -259,7 +265,7 @@ async function* streamKaikkiSource(
  * a fixture path; production reads the gitignored file under
  * `apps/web/data/dictionaries/...`.
  */
-function resolvePath(opts: KaikkiSourceOptions): string {
+export function resolvePath(opts: Pick<KaikkiSourceOptions, 'envVar' | 'defaultPath'>): string {
   const fromEnv = process.env[opts.envVar];
   if (fromEnv) return fromEnv;
   // From .../src/lib/server/dictionary/sources/ up to apps/web/, then

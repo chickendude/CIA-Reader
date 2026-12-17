@@ -33,10 +33,16 @@ export async function runDictionaryImport(
     formsCreated: 0,
   };
 
-  const entries = source.entries();
-  for await (const entry of toAsyncIterable(entries)) {
-    await importEntry(repo, source, entry, result);
+  const batch: ImportEntry[] = [];
+  for await (const entry of toAsyncIterable(source.entries())) {
+    if (!repo.importBatch || !source.batchSize) {
+      await importEntry(repo, source, entry, result);
+      continue;
+    }
+    batch.push(entry);
+    if (batch.length >= source.batchSize) await repo.importBatch(source, batch.splice(0), result);
   }
+  if (batch.length) await repo.importBatch!(source, batch, result);
 
   await repo.recordImportRun({
     sourceName: result.sourceName,
@@ -68,7 +74,7 @@ async function importEntry(
     glossDefault: entry.glossDefault,
     frequencyRank: entry.frequencyRank,
     source: 'official_dictionary' as const,
-    sourceAttribution: source.sourceAttribution,
+    sourceAttribution: entry.sourceAttribution ?? source.sourceAttribution,
     sourceId: entry.sourceId,
   };
 
@@ -83,6 +89,7 @@ async function importEntry(
     result.lemmasSkippedCuratorLocked += 1;
     return;
   }
+  if (existing && source.seedOnly) return;
   if (existing) {
     const updated = await repo.updateLemmaFromSource(existing.id, lemmaPayload);
     lemmaId = updated.id;
@@ -99,7 +106,7 @@ async function importEntry(
       source: 'official_dictionary' as const,
       body: translation.body,
       targetLanguage: translation.targetLanguage ?? 'en',
-      sourceAttribution: translation.sourceAttribution ?? source.sourceAttribution,
+      sourceAttribution: translation.sourceAttribution ?? lemmaPayload.sourceAttribution,
       sourceId: translation.sourceId,
     };
     const existingTranslation = await repo.findTranslation(

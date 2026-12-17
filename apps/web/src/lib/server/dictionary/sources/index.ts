@@ -30,6 +30,7 @@ import { kaikkiEnTranslationsYiddishSource } from './kaikki-en-translations-yidd
 import { kaikkiHindiSource } from './kaikki-hindi.js';
 import { kaikkiMarathiSource } from './kaikki-marathi.js';
 import { kaikkiOdiaSource } from './kaikki-odia.js';
+import { kaikkiRussianSource } from './kaikki-russian.js';
 import { kaikkiYiddishSource } from './kaikki-yiddish.js';
 
 export type RegistryEntry = {
@@ -40,6 +41,7 @@ export type RegistryEntry = {
 export const dictionarySources: RegistryEntry[] = [
   { name: hindiSeedSource.name, source: hindiSeedSource },
   { name: russianSeedSource.name, source: russianSeedSource },
+  { name: kaikkiRussianSource.name, source: kaikkiRussianSource },
   { name: kaikkiHindiSource.name, source: kaikkiHindiSource },
   { name: dsalPlattsSource.name, source: dsalPlattsSource },
   { name: kaikkiMarathiSource.name, source: kaikkiMarathiSource },

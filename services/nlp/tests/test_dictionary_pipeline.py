@@ -179,11 +179,11 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
         monkeypatch.setenv("DATABASE_URL", url)
         monkeypatch.setattr(psycopg, "connect", lambda _: nullcontext(conn))
 
-        def root(word):
+        def root(word, pos="NOUN"):
             return conn.execute(
                 """INSERT INTO lemmas (language, headword, pos, script, source)
-                   VALUES ('ru', %s, 'NOUN', 'Cyrl', 'curator') RETURNING id""",
-                (word,),
+                   VALUES ('ru', %s, %s, 'Cyrl', 'curator') RETURNING id""",
+                (word, pos),
             ).fetchone()[0]
 
         book = root("тест-кни́га")
@@ -220,3 +220,20 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
         assert [[c.lemma for c in t.candidates] for t in tokens if t.is_word] == [
             ["тест-все", "тест-всё"], ["тест-всё"], ["тест-ёё"], [], ["тест-ёлка"]
         ]
+
+        table = root("тест-стол")
+        adjective = root("тест-столовый")
+        conn.execute("UPDATE lemmas SET frequency_rank=149 WHERE id=%s", (table,))
+        conn.execute("UPDATE lemmas SET frequency_rank=1829 WHERE id=%s", (adjective,))
+        conn.execute(
+            """INSERT INTO lemma_forms (lemma_id, surface)
+               VALUES (%s, 'тест-столо́в'), (%s, 'тест-столо́в')""",
+            (adjective, table),
+        )
+        choices = pipeline.process("тест-столов").tokens[0].candidates
+        assert [c.lemma for c in choices] == ["тест-стол", "тест-столовый"]
+
+        root("тест-в")
+        root("тест-в", "ADP")
+        choices = pipeline.process("тест-в").tokens[0].candidates
+        assert [c.pos for c in choices] == ["ADP", "NOUN"]

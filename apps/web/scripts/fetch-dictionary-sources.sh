@@ -123,6 +123,20 @@ fetch_kaikki() {
   download_with_conditional "$lang_slug" "$url" "$out"
 }
 
+# Filter the maintained English Wiktextract dump before saving it locally.
+fetch_russian() {
+  local out="$DATA_ROOT/kaikki-russian"
+  mkdir -p "$out"
+  if skip_if_fresh kaikki-russian "$out/raw.jsonl"; then return; fi
+  curl -fsSL --retry 3 --continue-at - --output "$out/raw.jsonl.gz.tmp" \
+    https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz
+  gzip -dc "$out/raw.jsonl.gz.tmp" | LC_ALL=C grep -aF '"ru"' | \
+    python3 scripts/russian-source.py kaikki > "$out/raw.jsonl.tmp"
+  test -s "$out/raw.jsonl.tmp"
+  mv "$out/raw.jsonl.tmp" "$out/raw.jsonl"
+  rm "$out/raw.jsonl.gz.tmp"
+}
+
 fetch_kaikki_edition() {
   # A non-English Wiktionary edition (so the glosses are in that edition's
   # language). Its dumps live under a per-edition host segment and a
@@ -198,6 +212,7 @@ dsal_check() {
 
 case "${1-all}" in
   all)
+    fetch_russian
     fetch_kaikki kaikki-hindi Hindi
     fetch_kaikki kaikki-marathi Marathi
     fetch_kaikki kaikki-odia Odia
@@ -205,6 +220,12 @@ case "${1-all}" in
     fetch_kaikki kaikki-basque Basque
     fetch_kaikki_edition kaikki-basque-es eswiktionary Vasco
     fetch_kaikki_en_translations
+    ;;
+  kaikki-russian)
+    fetch_russian
+    ;;
+  openrussian)
+    python3 scripts/russian-source.py openrussian
     ;;
   kaikki-hindi)
     fetch_kaikki kaikki-hindi Hindi
@@ -249,7 +270,7 @@ case "${1-all}" in
     ;;
   *)
     echo "unknown source: $1" >&2
-    echo "available: kaikki-hindi, kaikki-marathi, kaikki-odia, kaikki-yiddish, kaikki-basque, kaikki-basque-es, kaikki-en-translations" >&2
+    echo "available: kaikki-russian, openrussian, kaikki-hindi, kaikki-marathi, kaikki-odia, kaikki-yiddish, kaikki-basque, kaikki-basque-es, kaikki-en-translations" >&2
     echo "  operator-scraped (checked only, never fetched here): dsal-molesworth, dsal-vaze, dsal-platts, dsal-praharaj" >&2
     echo "  loshn-koydesh detection aids (not imported): kaikki-hebrew, kaikki-aramaic, loshn-koydesh-aids" >&2
     exit 1

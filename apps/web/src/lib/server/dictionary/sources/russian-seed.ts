@@ -16,7 +16,7 @@ function entry(headword: string, pos: string, meaning: string, forms = '', gramm
 }
 
 // Store each spelling once per entry, even when it represents several grammatical forms.
-const entries = [
+export const russianSeedEntries = [
   entry('я', 'PRON', 'I', 'меня мне мной мною'),
   entry('ты', 'PRON', 'you', 'тебя тебе тобой тобою'),
   entry('он', 'PRON', 'he', 'его ему им него нему ним нём'),
@@ -53,5 +53,6 @@ export const russianSeedSource: DictionaryImportSource = {
   language: 'ru',
   sourceAttribution: 'Parhiba Russian starter dictionary',
   license: 'CC0-1.0',
-  entries: () => entries,
+  seedOnly: true,
+  entries: () => russianSeedEntries,
 };
