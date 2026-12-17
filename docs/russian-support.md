@@ -136,6 +136,7 @@ Remove one of the two links from `прочита́ть` and verify that only tha
 - Scope dictionary revisions by language so Russian edits cannot invalidate Hindi books.
 - Reuse the existing review interface for unparsed words, ambiguous occurrences, missing definitions, ignored words and stale decisions.
 - Allow manual candidate confirmation from the reader and review page.
+- Let staff request AI checks for ambiguous occurrences in Book review. Keep suggestions distinct from human confirmations.
 - Preserve overlapping phrase matches, individual word matches and independent vocabulary states.
 - Apply the existing Hindi frequency and study coverage rules to Russian, including ambiguous and confirmed readings.
 - Preserve existing Hindi data, URLs and review history through compatible migrations.
@@ -149,6 +150,8 @@ Import these sentences.
 > Мост сделан из стали.
 
 The word `стали` should offer both `стать` and `сталь`. Confirm the appropriate entry in each sentence, reload the reader and verify selections, frequencies and study coverage.
+
+See the [Phase 4 verification results](russian-import.md#phase-4-context-review-and-word-counts) for the confirmed readings and counts.
 
 ### Phase 5. Russian inflection patterns
 
@@ -224,6 +227,6 @@ Run the NLP tests, affected web tests, database integration tests, web type chec
 - A root form means the dictionary lemma, such as `читать` for `читали`.
 - All form matches come from the editable dictionary. No morphological analyzer is required for reading or editing.
 - Hindi gender editing is included. Automatic backfilling of existing Hindi gender is deferred.
-- AI context selection, automatic stress annotation of book text and Russian-specific grammatical construction detection are deferred.
+- Automatic stress annotation of book text and Russian-specific grammatical construction detection are deferred.
 
 Complete and verify each phase separately before moving to the next so the parser and dictionary quality can be evaluated as they develop.

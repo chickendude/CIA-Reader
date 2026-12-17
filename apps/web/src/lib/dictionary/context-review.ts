@@ -1,10 +1,19 @@
-export function hindiReviewHref(from: URL, textId?: string) {
-  const params = new URLSearchParams({ returnTo: from.pathname + from.search + from.hash });
-  if (textId) params.set('textId', textId);
-  return `/moderation/hindi?${params}`;
+import { getLanguage } from '@ciareader/shared-types';
+
+export type ReviewLanguage = 'hi' | 'ru';
+
+export function supportsContextReview(language?: string): language is ReviewLanguage {
+  return language === 'hi' || language === 'ru';
 }
 
-export function reviewDestination(url: URL) {
+export function reviewHref(language: ReviewLanguage, from: URL, textId?: string) {
+  const params = new URLSearchParams({ returnTo: from.pathname + from.search + from.hash });
+  if (textId) params.set('textId', textId);
+  return `/moderation/${language === 'ru' ? 'russian' : 'hindi'}?${params}`;
+}
+
+export function reviewDestination(url: URL, language: ReviewLanguage) {
+  const name = getLanguage(language).displayName;
   const raw = url.searchParams.get('returnTo');
   if (raw?.startsWith('/') && URL.canParse(raw, url.origin)) {
     const target = new URL(raw, url.origin);
@@ -13,9 +22,9 @@ export function reviewDestination(url: URL) {
         : target.pathname.endsWith('/workshop') || target.pathname === '/dictionary/hi/review' ? 'dictionary workshop'
         : ['/moderation', '/moderation/dictionary'].includes(target.pathname) ? 'moderation'
         : target.pathname.startsWith('/library/') ? 'book details'
-        : 'Hindi dictionary';
+        : `${name} dictionary`;
       return { href: target.pathname + target.search + target.hash, label: `Return to ${parent}` };
     }
   }
-  return { href: '/dictionary/hi', label: 'Return to Hindi dictionary' };
+  return { href: `/dictionary/${language}`, label: `Return to ${name} dictionary` };
 }

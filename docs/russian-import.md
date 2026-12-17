@@ -59,6 +59,27 @@ Rerunning the import clears obsolete automatic related links and pending suggest
 
 Verification covered both directions of `прочита́ть` with `чита́ть` and `прочи́тывать`, and `идти́` with `ходи́ть`. The dictionary and reader were checked at 360 and 1200 pixels. The Hindi workshop also saved a general relationship between `घर` and `मकान` in the test database.
 
+## Phase 4. Context review and word counts
+
+Migration `0089_dictionary_context` keeps the existing Hindi analyses and review history. The reader now checks the dictionary revision for the book's language. Older Russian books retain their token counts until reprocessing. Open **Book review** in the Russian workshop and select **Reprocess book** to update an older book.
+
+In the reader, select **Choose definition** to confirm a reading for one occurrence. Staff can also open **Book review**, filter by **Uncertain**, and confirm an entry beside its sentence. The workshop's **Review** tab lists unresolved forms, missing definitions and ignored spellings. After reprocessing, a changed candidate list sends an earlier choice to **Needs review**.
+
+Russian and Hindi Book review use the same AI settings. With `OPENAI_API_KEY` configured, staff can select **AI check next** for up to five eligible occurrences on the current page or **AI check all** for all eligible occurrences matching the filters. Each check sends the marked passage and candidate entries to the configured provider. Russian entries include available grammatical details such as gender and aspect. Open **AI suggested** to review the proposed readings and reasons. **Confirm entry** saves a human decision. AI checks skip human confirmations.
+
+The browser check imported `Они стали читать. Мост сделан из стали.` with the starter dictionary. The reader confirmed `стать` in the first sentence and Book review confirmed `сталь` in the second. Each unresolved ambiguity contributed half a word to each possible study entry. Reader counts included only resolved readings.
+
+| Saved choices | Reader count for стать | Reader count for сталь | Study count for стать | Study count for сталь |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 0 | 0 | 1 | 1 |
+| First sentence | 1 | 0 | 1.5 | 0.5 |
+| Both sentences | 1 | 1 | 1 | 1 |
+| After reprocessing and reload | 1 | 1 | 1 | 1 |
+
+Verification covered keyboard selection, desktop and mobile widths, reprocessing an older book, and opening the original Hindi review URL. The database tests also cover ignored occurrences, overlapping phrases, independent learning states and language-specific dictionary revisions.
+
+A browser test with a simulated provider checked five Russian occurrences by keyboard and the remaining 19 at mobile width. It also verified that a human could confirm a suggestion. This test covered the review workflow without evaluating model accuracy.
+
 ## Sources and review
 
 The primary source was the 1 October 2026 [English Wiktextract dump from Kaikki](https://kaikki.org/dictionary/rawdata.html), filtered to 443,260 Russian records. Credit goes to [English Wiktionary contributors under CC BY-SA 4.0](https://en.wiktionary.org/wiki/Wiktionary:Copyrights). The [OpenRussian dictionary export](https://en.openrussian.org/dictionary-data) was downloaded on 16 December 2026 under CC BY-SA.

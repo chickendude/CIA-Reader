@@ -28,10 +28,10 @@ it.skipIf(!url)(
       await expect(
         drizzle(client, { schema }).transaction(async (tx) => {
           state.db = tx as unknown as DB;
-          const { persistHindiTokens, confirmHindiMerge, undoHindiMerge } =
+          const { persistDictionaryTokens, confirmHindiMerge, undoHindiMerge } =
             await import('./hindidb');
           const { loadChapterTokens } = await import('./tokens');
-          const { reviewPage } = await import('./hindi-review');
+          const { reviewPage } = await import('./book-review');
           const [user] = await tx
             .insert(schema.users)
             .values({ email: randomUUID() + '@example.invalid' })
@@ -105,9 +105,9 @@ it.skipIf(!url)(
               rules: ['headword'],
             },
           ];
-          const [dict] = await tx.select().from(schema.hindiDictionaryState);
+          const [dict] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi'));
           const parse = () =>
-            persistHindiTokens(ch!.id, tokens, {
+            persistDictionaryTokens(ch!.id, tokens, {
               revision: dict!.revision,
               parser_version: 'test',
               stats: { source_words: 12, unresolved_occurrences: 11 },

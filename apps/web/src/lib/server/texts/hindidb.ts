@@ -1,3 +1,4 @@
+import { supportsContextReview } from '$lib/dictionary/context-review';
 import { createHash } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { and, between, eq, inArray, sql } from 'drizzle-orm';
@@ -24,7 +25,7 @@ import { canReadText } from '../auth/can-read.js';
 import { isCuratorOrAdmin } from '../dictionary/permissions.js';
 import type { User } from '../db/schema.js';
 import { hindiSyllableRuns, matchHindiMerges } from '$lib/dictionary/hindi-merge';
-import { nlpClient, type HindiAnalysis, type NlpToken, type OcrBBox } from '../nlp-client.js';
+import { nlpClient, type DictionaryAnalysis, type NlpToken, type OcrBBox } from '../nlp-client.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type StoredToken = NlpToken & { bbox?: OcrBBox | null };
@@ -45,13 +46,23 @@ async function lockChapter(tx: Tx, chapterId: string) {
   return { chapter, hash, spans, analysis };
 }
 
-export async function persistHindiTokens(
+export async function persistDictionaryTokens(
   chapterId: string,
   tokens: StoredToken[],
-  analysis: HindiAnalysis,
+  analysis: DictionaryAnalysis,
+  language: 'hi' | 'ru' = 'hi',
 ) {
   return db.transaction(async (tx) => {
     const { chapter, hash, spans, analysis: previous } = await lockChapter(tx, chapterId);
+    const [state] = await tx.select({ revision: schema.hindiDictionaryState.revision })
+      .from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, language)).for('share');
+    if (!state || state.revision !== analysis.revision)
+      throw new Error('The dictionary changed during processing. Reprocess this text.');
+    if (language === 'ru') {
+      if (tokens.map(t => t.surface).join('') !== chapter.body)
+        error(409, 'The chapter changed during processing.');
+      return writeDictionaryTokens(tx, chapterId, tokens, analysis);
+    }
     const hasHyphen = /[-‐‑]/u.test(chapter.body);
     if (hasHyphen) {
       if (tokens.map((t) => t.surface).join('') !== chapter.body)
@@ -63,7 +74,7 @@ export async function persistHindiTokens(
       const result = applyHindiStutters(tokens, analysis, reviewed, hash);
       const saved =
         previous?.stats.stutter_text_hash === hash ? storedHindiMerges(previous.stats) : [];
-      if (!saved.length) return writeHindiTokens(tx, chapterId, result.tokens, result.analysis);
+      if (!saved.length) return writeDictionaryTokens(tx, chapterId, result.tokens, result.analysis);
       const entries = await hindiMergeEntries(
         tx,
         inArray(
@@ -83,13 +94,13 @@ export async function persistHindiTokens(
         valid,
         fragmentReading,
       );
-      return writeHindiTokens(tx, chapterId, projected.tokens, {
+      return writeDictionaryTokens(tx, chapterId, projected.tokens, {
         ...result.analysis,
         stats: projected.stats,
         occurrences: projected.occurrences,
       });
     }
-    return writeHindiTokens(tx, chapterId, tokens, analysis);
+    return writeDictionaryTokens(tx, chapterId, tokens, analysis);
   });
 }
 
@@ -102,7 +113,7 @@ export async function setDictionarySplit(
   actor: Pick<User, 'id' | 'role'>,
 ) {
   await db.transaction(async tx => {
-    const { chapter } = await editableHindiChapter(tx, chapterId, actor);
+    const { chapter } = await editableChapter(tx, chapterId, actor);
     const [match] = await tx.select({ start: schema.hindiOccurrences.sourceStart, end: schema.hindiOccurrences.sourceEnd })
       .from(schema.hindiOccurrences).where(and(eq(schema.hindiOccurrences.chapterId, chapterId),
         eq(schema.hindiOccurrences.startIdx, first), eq(schema.hindiOccurrences.endIdx, last + 1))).limit(1);
@@ -114,22 +125,23 @@ export async function setDictionarySplit(
   });
 }
 
-async function editableHindiChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
+async function editableChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
   const locked = await lockChapter(tx, chapterId);
   const [book] = await tx
     .select()
     .from(schema.texts)
     .where(eq(schema.texts.id, locked.chapter.textId))
     .for('share');
-  if (!book || book.language !== 'hi' || !(await canReadText(actor, book)))
+  if (!book || !supportsContextReview(book.language) || !(await canReadText(actor, book)))
     error(404, 'Book not found');
   if (book.visibility === 'official' ? !isCuratorOrAdmin(actor) : actor.id !== book.ownerId)
     error(403, 'Only the owner or Official library staff can change this grouping.');
-  return locked;
+  return { ...locked, language: book.language };
 }
 
 async function mergeChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
-  const { chapter, hash, analysis } = await editableHindiChapter(tx, chapterId, actor);
+  const { chapter, hash, analysis, language } = await editableChapter(tx, chapterId, actor);
+  if (language !== 'hi') error(404, 'Book not found');
   if (!analysis) error(409, 'Process the chapter before merging its words.');
   const tokens = await tx
     .select({
@@ -168,7 +180,7 @@ async function replaceMergeOccurrences(
   tx: Tx,
   chapterId: string,
   merge: MergeSelection,
-  occurrences: HindiAnalysis['occurrences'],
+  occurrences: DictionaryAnalysis['occurrences'],
 ) {
   await tx
     .delete(schema.hindiOccurrences)
@@ -192,7 +204,7 @@ async function replaceMergeOccurrences(
     );
 }
 
-async function writeMergeStats(tx: Tx, chapterId: string, stats: HindiAnalysis['stats']) {
+async function writeMergeStats(tx: Tx, chapterId: string, stats: DictionaryAnalysis['stats']) {
   await tx
     .update(schema.hindiChapterAnalyses)
     .set({ stats, sourceWords: stats.source_words, unresolvedWords: stats.unresolved_occurrences })
@@ -267,7 +279,7 @@ export async function undoHindiMerge(
       let original = originals[merge.first];
       if (fresh) {
         const { parse } = fresh;
-        const [dict] = await tx.select().from(schema.hindiDictionaryState).for('share');
+        const [dict] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi')).for('share');
         if (
           fresh.body !== chapter.body ||
           !parse.hindi_analysis ||
@@ -435,16 +447,12 @@ export async function reviewHindiStutter(
   });
 }
 
-async function writeHindiTokens(
+async function writeDictionaryTokens(
   tx: Tx,
   chapterId: string,
   tokens: StoredToken[],
-  analysis: HindiAnalysis,
+  analysis: DictionaryAnalysis,
 ) {
-  const [state] = await tx.select().from(schema.hindiDictionaryState).for('share');
-  if (!state || state.revision !== analysis.revision) {
-    throw new Error('Hindi dictionary changed during processing; reprocess this text.');
-  }
   const existing = await tx
     .select({
       id: schema.textTokens.id,

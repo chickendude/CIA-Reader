@@ -1,7 +1,7 @@
 import { inArray, sql } from 'drizzle-orm';
 import { liveTokenMatches } from '../dictionary/live-matches';
 import { db, type DB } from '../db/index.js';
-import { currentHindiChoiceStatus } from './hindi-context.js';
+import { currentChoiceStatus } from './context-choices.js';
 
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 
@@ -11,7 +11,7 @@ type ReviewOccurrence = {
 };
 
 async function loadReviewIndex(connection: Pick<DB, 'execute'>, textId: string, chapterIds: string[]) {
-  // HindiDB reviews each word or phrase at its exact span. A longer phrase
+  // Review each word or phrase at its exact span. A longer phrase
   // starting at the same word is a separate occurrence.
   return connection.execute<ReviewOccurrence>(sql`
     WITH chapters AS MATERIALIZED (
@@ -40,7 +40,8 @@ async function loadReviewIndex(connection: Pick<DB, 'execute'>, textId: string, 
       WHERE t.is_word AND NOT t.analyzed
     ), entry_groups AS MATERIALIZED (
       -- Extract the group once per dictionary entry before sorting occurrences.
-      SELECT lemma_id,coalesce(entry->>'group_id',external_id) AS group_id FROM hindi_entries
+      SELECT lemma_id,coalesce(entry->>'group_id',external_id) AS group_id FROM dictionary_entries
+      WHERE lemma_id IN (SELECT lemma_id FROM readings)
     ), spans AS MATERIALIZED (
       SELECT r.chapter_id,r.start,r.stop,jsonb_agg(DISTINCT r.lemma_id) AS ids,
         count(DISTINCT coalesce(h.group_id,r.lemma_id::text)) AS choices
@@ -48,7 +49,7 @@ async function loadReviewIndex(connection: Pick<DB, 'execute'>, textId: string, 
       GROUP BY r.chapter_id,r.start,r.stop
     ), saved AS MATERIALIZED (
       SELECT c.chapter_id,c.source_start AS start,c.source_end AS stop,
-        ${currentHindiChoiceStatus(sql`coalesce(s.ids,'[]')`, sql`ch.body_hash`)} AS status
+        ${currentChoiceStatus(sql`coalesce(s.ids,'[]')`, sql`ch.body_hash`)} AS status
       FROM chapters ch JOIN hindi_context_choices c ON c.chapter_id=ch.id
       LEFT JOIN spans s ON s.chapter_id=c.chapter_id AND s.start=c.source_start AND s.stop=c.source_end
     ), decisions AS MATERIALIZED (
@@ -105,7 +106,7 @@ const statusOrder: Record<ReviewStatus, number> = {
 async function reviewIndex(connection: Pick<DB, 'execute'>, textId: string) {
   const [state] = await connection.execute<{ version: string; chapters: ChapterState[] }>(sql`
     SELECT jsonb_build_array(
-      (SELECT revision FROM hindi_dictionary_state WHERE id=1),
+      (SELECT d.revision FROM hindi_dictionary_state d JOIN texts t ON t.language::text=d.language WHERE t.id=${textId}),
       (SELECT jsonb_agg(surface ORDER BY surface) FROM hindi_review_ignored WHERE text_id=${textId})
     )::text AS version,
     coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'idx',idx,'revision',hindi_review_revision))

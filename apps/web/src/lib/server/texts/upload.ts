@@ -1,3 +1,4 @@
+import type { Media } from '../../library/media.js';
 import { eq } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -117,7 +118,7 @@ function normalizeTitle(title: string): string {
   return title.normalize('NFC').trim().replace(/\s+/g, ' ');
 }
 
-function validateInput(
+export function validateInput(
   input: CreatePastedTextInput,
   byteCap: number,
 ): { language: LanguageCode; title: string; body: string } {
@@ -156,7 +157,7 @@ function validateInput(
  * and `.txt` go through the same `splitIntoChapters`; EPUB
  * will pass already-structured chapters straight in.
  */
-async function insertTextWithChapters(
+export async function insertTextWithChapters(
   owner: Pick<User, 'id'>,
   args: {
     sourceType: SourceType;
@@ -170,23 +171,28 @@ async function insertTextWithChapters(
     }>;
     now: Date;
   },
+  catalog?: { tx: Pick<typeof db, 'insert'>; media: Media },
 ): Promise<CreatedText> {
-  const [text] = await db
+  const conn = catalog?.tx ?? db;
+  const [text] = await conn
     .insert(schema.texts)
     .values({
-      ownerId: owner.id,
+      // Direct catalog imports belong to the catalog. They should not
+      // populate the importing admin's personal library.
+      ownerId: catalog ? null : owner.id,
       language: args.language,
       title: args.title,
       sourceType: args.sourceType,
       status: 'pending',
-      visibility: 'private',
+      visibility: catalog ? 'official' : 'private',
+      ...(catalog && { ...catalog.media, staffOnly: true }),
       createdAt: args.now,
       updatedAt: args.now,
     })
     .returning();
   if (!text) throw new Error('Failed to insert text row');
 
-  const chapterRows = (await db
+  const chapterRows = (await conn
     .insert(schema.textChapters)
     .values(
       args.chapters.map((c) => ({
@@ -205,14 +211,14 @@ async function insertTextWithChapters(
   // order across drivers.
   chapterRows.sort((a, b) => a.idx - b.idx);
 
-  // Kick the NLP worker. The default dispatcher is a no-op so
-  // tests + dev environments without arq still succeed; production
-  // wiring registers a Redis-backed dispatcher at boot.
-  await enqueueNlpJob({
-    textId: (text as Text).id,
-    chapterIds: chapterRows.map((c) => c.id),
-    now: args.now,
-  });
+  // The catalog importer queues the entire batch once its transaction commits.
+  if (!catalog) {
+    await enqueueNlpJob({
+      textId: text.id,
+      chapterIds: chapterRows.map((c) => c.id),
+      now: args.now,
+    });
+  }
 
   return {
     text: text as Text,

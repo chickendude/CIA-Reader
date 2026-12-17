@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { grammarLabel } from '$lib/dictionary/grammar';
+  import { reprocessWithToast } from '$lib/text/reprocess';
   import { readerChapterHref } from '$lib/components/reader/url-anchor.js';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
@@ -13,11 +15,27 @@
   import ContextChoiceButton from '$lib/components/reader/ContextChoiceButton.svelte';
   import type { PageProps } from './$types';
 
-  const { pushToast } = getToastStore();
+  const toastStore = getToastStore();
+  const { pushToast } = toastStore;
 
   let { data }: PageProps = $props();
   let busy = $state(false);
   let message = $state('');
+  const language = $derived(data.language.code);
+  const title = $derived(data.language.displayName + ' dictionary review');
+  const book = $derived(data.books.find(b => b.id === data.result?.book.id));
+  let reprocessing = $state(false);
+
+  async function reprocess() {
+    if (!book?.canReprocess || reprocessing || busy) return;
+    reprocessing = true;
+    try {
+      if (await reprocessWithToast(book, toastStore)) await invalidateAll();
+    } finally {
+      reprocessing = false;
+    }
+  }
+
   const rows = $derived(data.result?.occurrences ?? []);
   const nextChecks = $derived(data.result?.nextAiChecks ?? []);
   let stopping = $state(false);
@@ -45,7 +63,7 @@
 
   function link(status: ReviewFilter = data.status, textId = data.result?.book.id ?? '', offset = 0) {
     const params = new URLSearchParams({ textId, returnTo: data.destination.href });
-    if (status !== 'attention') params.set('status', status);
+    if (status !== 'attention' || language === 'ru') params.set('status', status);
     if (word) params.set('q', word);
     if (offset) params.set('offset', String(offset));
     return `?${params}`;
@@ -63,7 +81,7 @@
   }
 
   async function runAi(all: boolean) {
-    if (busy || !data.result) return;
+    if (busy || reprocessing || !data.result) return;
     busy = true;
     stopping = false;
     let saved = 0;
@@ -110,10 +128,10 @@
 
 </script>
 
-<svelte:head><title>Hindi dictionary review | Parhiba</title></svelte:head>
+<svelte:head><title>{title} | Parhiba</title></svelte:head>
 
 {#snippet heading()}
-  <SubpageHeading title="Hindi dictionary review" href={data.destination.href} closeLabel={data.destination.label} />
+  <SubpageHeading {title} href={data.destination.href} closeLabel={data.destination.label} />
 {/snippet}
 
 <PageLayout {heading}>
@@ -131,7 +149,7 @@
         }))} />
       </div>
       <label class="field">Word
-        <TextField type="search" lang="hi" name="q" maxlength={200} value={word}
+        <TextField type="search" lang={language} name="q" maxlength={200} value={word}
           oninput={event => queueSearch(event.currentTarget.value)}
           oncompositionstart={() => { composing = true; clearTimeout(timer); }}
           oncompositionend={event => { composing = false; queueSearch(event.currentTarget.value); }} />
@@ -145,11 +163,19 @@
     </div>
 
     <div class="summary">
+      {#if book?.canReprocess}
+        <Button disabled={reprocessing || busy} onclick={reprocess}>
+          {reprocessing ? 'Reprocessing…' : 'Reprocess book'}
+        </Button>
+      {/if}
+      {#if data.result.stale && !reprocessing}
+        <span role="status">This book needs reprocessing.</span>
+      {/if}
       {#if rows.length}
-        <Button disabled={busy || !data.aiConfigured || nextChecks.length === 0} onclick={() => void runAi(false)}>
+        <Button disabled={busy || reprocessing || !data.aiConfigured || nextChecks.length === 0} onclick={() => void runAi(false)}>
           AI check next {nextChecks.length}
         </Button>
-        <Button disabled={busy || !data.aiConfigured || !data.result.hasAiAlternatives} onclick={() => void runAi(true)}>
+        <Button disabled={busy || reprocessing || !data.aiConfigured || !data.result.hasAiAlternatives} onclick={() => void runAi(true)}>
           AI check all
         </Button>
         {#if busy}
@@ -162,33 +188,33 @@
       ? `AI checks send the passages and candidate definitions to ${data.aiModel}.`
       : 'Set OPENAI_API_KEY to enable AI checks.'}</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    {#each rows as { token, chapterIdx, context, surface, status, key, spanEntries, reason } (key)}
-      {@const candidates = [{ lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '', glossDefault: token.glossDefault, selectedBy: token.selectedBy }, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
+    {#each rows as { token, chapterIdx, context, surface, status, key, sourceEnd, spanEntries, reason } (key)}
+      {@const candidates = [token, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
       <article>
         <header>
-          <h2 lang="hi">{surface}</h2>
+          <h2 lang={language}>{surface}</h2>
           <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)'
             : status === 'unconfirmed' ? 'Uncertain (unconfirmed)' : reviewStatusLabels[status]}</span>
           <a href={readerChapterHref(data.result.book.id, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
-        <p class="sentence" lang="hi">{context.before}<mark>{context.match}</mark>{context.after}</p>
+        <p class="sentence" lang={language}>{context.before}<mark>{context.match}</mark>{context.after}</p>
         {#if reason}<p class="review-note"><strong>Saved review note</strong> {reason}</p>{/if}
         {#if status === 'unparsed' || candidates.length === 0}
-          <Button href={`/dictionary/hi?view=review&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>
+          <Button href={`/dictionary/${language}?view=review&textId=${data.result.book.id}&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>
         {:else}
         {#each candidates as candidate}
           {#if candidate.lemmaId}<div class="candidate">
-            <div><strong lang="hi">{candidate.headword}</strong> <small>{candidate.pos}</small>
+            <div><strong lang={language}>{candidate.headword}</strong> <small>{candidate.pos} {grammarLabel(candidate)}</small>
               {#if candidate.glossDefault}<p>{candidate.glossDefault}</p>{/if}
             </div>
-            <ContextChoiceButton {token} lemmaId={candidate.lemmaId} label={`${candidate.headword} ${candidate.pos}`} selectedBy={candidate.selectedBy} />
+            <ContextChoiceButton {token} {sourceEnd} {spanEntries} lemmaId={candidate.lemmaId} label={`${candidate.headword} ${candidate.pos}`} selectedBy={candidate.selectedBy} />
           </div>{/if}
         {/each}
         {/if}
       </article>
     {/each}
     <Pagination offset={data.result.offset} limit={20} total={data.result.total} hrefFor={(offset) => link(data.status, data.result!.book.id, offset)} />
-  {:else}<p>No Hindi books are available for review.</p>{/if}
+  {:else}<p>No {data.language.displayName} books are available for review.</p>{/if}
 </div>
 </PageLayout>
 

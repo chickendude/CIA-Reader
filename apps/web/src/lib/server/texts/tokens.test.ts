@@ -25,7 +25,7 @@ function makeSelectChain() {
 const hindiAnalysis = vi.fn<() => { stale: boolean; language: string }[]>(() => []);
 const liveForms = vi.fn();
 const selectFn = vi.fn(() => makeSelectChain());
-vi.mock('./hindi-context.js', () => ({ loadHindiContextChoices: async () => new Map(), canVerifyHindiContext: async () => false, contextVersion: () => 'version' }));
+vi.mock('./context-choices.js', () => ({ loadContextChoices: async () => new Map(), canVerifyContextChoice: async () => false, contextVersion: () => 'version' }));
 
 vi.mock('../db/index.js', () => ({
   db: {

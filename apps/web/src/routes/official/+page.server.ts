@@ -1,24 +1,14 @@
-/**
- * Public official library page.
- *
- * Distinct from /library?tab=official: this URL is public,
- * SEO-crawlable, and renders without the authed shell. Anyone can
- * browse the catalog of texts an admin has promoted to official
- * visibility, click through to read, and only hit a sign-in prompt
- * if they try to mark a word known.
- */
+import { mediaFilter } from '$lib/library/media.js';
 import { error } from '@sveltejs/kit';
 
 import {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
-  catalogSort, listOfficialBooks,
+  catalogSort,
+  listOfficialBooks,
+  listSeries,
 } from '$lib/server/texts/library.js';
-import {
-  LANGUAGES,
-  isSupportedLanguage,
-  type LanguageCode,
-} from '@ciareader/shared-types';
+import { isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
 import type { PageServerLoad } from './$types';
 
 function readInt(url: URL, key: string, fallback: number): number {
@@ -38,27 +28,31 @@ export const load: PageServerLoad = async ({ url, locals }) => {
     language = langRaw;
   }
 
-  const limit = Math.min(
-    Math.max(readInt(url, 'limit', DEFAULT_PAGE_SIZE), 1),
-    MAX_PAGE_SIZE,
-  );
+  const limit = Math.min(Math.max(readInt(url, 'limit', DEFAULT_PAGE_SIZE), 1), MAX_PAGE_SIZE);
   const offset = Math.max(readInt(url, 'offset', 0), 0);
 
   const sort = catalogSort(url.searchParams.get('sort'), locals.user?.id);
-  const page = await listOfficialBooks({
-    userId: locals.user?.id, sort,
-    limit,
-    offset,
-    language: language ?? undefined,
-  });
+  const filters = mediaFilter(url);
+  const seriesPage =
+    !filters.series && url.searchParams.get('view') === 'series'
+      ? await listSeries({ ...filters, language: language ?? undefined, limit, offset })
+      : null;
+  const page = seriesPage
+    ? { ...seriesPage, cards: [] }
+    : await listOfficialBooks({
+        ...filters,
+        userId: locals.user?.id,
+        sort,
+        limit,
+        offset,
+        language: language ?? undefined,
+      });
 
   return {
-    page, sort,
+    page,
+    sort,
+    filters,
+    seriesPage,
     language,
-    languages: Object.values(LANGUAGES).map((d) => ({
-      code: d.code,
-      displayName: d.displayName,
-      nativeName: d.nativeName,
-    })),
   };
 };

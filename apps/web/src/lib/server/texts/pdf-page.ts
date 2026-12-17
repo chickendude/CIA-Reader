@@ -115,7 +115,7 @@ export async function processPdfPage(
       chapterId: chapter.id,
       language,
       tokens: ocr.tokens,
-      hindiAnalysis: ocr.hindi_analysis,
+      analysis: ocr.hindi_analysis,
     });
 
     // A page counts as done once it has an image key. Mark the text
@@ -218,7 +218,7 @@ export async function reprocessPdfText(textId: string, onProgress?: ReprocessPro
         chapterId: ch.id,
         language,
         tokens: ocr.tokens,
-        hindiAnalysis: ocr.hindi_analysis,
+        analysis: ocr.hindi_analysis,
       });
       onProgress?.(idx + 1, chapters.length);
     }

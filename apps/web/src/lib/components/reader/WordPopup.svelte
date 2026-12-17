@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { supportsContextReview } from '$lib/dictionary/context-review';
   import RelatedWords from '$lib/components/dictionary/RelatedWords.svelte';
   import type { RelatedWord } from '$lib/dictionary/relations';
   import { grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
@@ -958,8 +959,10 @@
       (token.numberForms != null || looksLikeNumberToken(token.surface)),
   );
 
-  const canChooseDefinition = $derived(isAdmin && !!token?.lemmaId && token.candidates.length > 0 &&
-    (language === 'hi' ? !!(token.canVerifyContext && token.contextVersion) : isOwner));
+  const canChooseDefinition = $derived(!!token?.lemmaId && token.candidates.length > 0 &&
+    (supportsContextReview(language)
+      ? (isAdmin || language === 'ru') && !!token.canVerifyContext && !!token.contextVersion
+      : isAdmin && isOwner));
   const canEditEntry = $derived(dictionaryEditor && token?.isWord && !isNumberToken && !pendingSelection);
   const canSplit = $derived(token?.dictionaryGroup && token.canVerifyContext && !pendingSelection);
   const canIgnoreOccurrence = $derived(token?.ignoredHere !== undefined && token.isWord && !isNumberToken && !pendingSelection);
@@ -1714,9 +1717,9 @@
   {#snippet footer()}
     {@const phraseStatus = phrase && isOwner && !token?.lemmaId}
     {@const wordStatus = token?.lemmaId && !isNumberToken && (isOwner || isAdmin)}
-    {#if token && (phraseStatus || wordStatus)}
+    {#if token && (phraseStatus || wordStatus || canChooseDefinition)}
       <footer class="word-actions">
-        {#if wordStatus && canChooseDefinition}
+        {#if canChooseDefinition}
           {#key token.id}
             <DefinitionPicker {token} {language} onPick={pickCandidate} />
           {/key}
@@ -2346,7 +2349,7 @@
       </section>
     {/if}
 
-    {#if isDesktop && language === 'hi' && token.candidates.length > 0}
+    {#if isDesktop && supportsContextReview(language) && token.candidates.length > 0}
       <details class="dictionary-entries" bind:open={showAlternates}>
         <summary>Other dictionary entries ({token.candidates.length})</summary>
         {#if showAlternates}

@@ -1,6 +1,6 @@
 import type { LanguageCode } from '@ciareader/shared-types';
 import { genders, animacies, aspects, motions, type GrammarChoices } from './grammar';
-import { hindiReviewHref } from './hindi-review-link';
+import { reviewHref } from './context-review';
 import { hindiPatterns, normalizeHindiForm } from './hindi-patterns';
 import { partsOfSpeech, type Inventory } from './workshop';
 import { relatedWord, russianCounterparts, type RelationRule } from './relations';
@@ -27,7 +27,7 @@ interface DictionaryProfile {
   phraseWord: RegExp;
   verbHint?: (word: string) => boolean;
   negativeVariants?: readonly string[];
-  reviewHref?: typeof hindiReviewHref;
+  reviewHref?: (from: URL, textId?: string) => string;
   preferenceKey?: string;
   inventory: (lemma: string, pos: string, paradigm: string) => Inventory;
   generate: (lemma: string, pos: string, paradigm: string) => string[];
@@ -82,6 +82,7 @@ const russianVerb = { aspect: aspects, motion: motions };
 const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
   ru: {
     ...savedForms,
+    reviewHref: (from, textId) => reviewHref('ru', from, textId),
     relations: [...russianCounterparts, relatedWord],
     grammar: { NOUN: russianNoun, PROPN: russianNoun, VERB: russianVerb, AUX: russianVerb },
     spellingKey: (word) => word.toLowerCase().replace(/\u0301/gu, ''),
@@ -100,7 +101,7 @@ const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
     phraseWord: /^(?=.*\p{L})[\p{Script_Extensions=Devanagari}\p{M}\p{N}]+$/u,
     verbHint: (word) => word.endsWith('ना'),
     negativeVariants: ['न', 'नहीं'],
-    reviewHref: hindiReviewHref,
+    reviewHref: (from, textId) => reviewHref('hi', from, textId),
     preferenceKey: 'hindi',
     normalize: normalizeHindiForm,
     partsOfSpeech,

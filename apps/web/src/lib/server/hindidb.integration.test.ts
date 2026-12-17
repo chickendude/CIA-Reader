@@ -79,7 +79,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
         state.db = tx as unknown as DB;
         const { libraryBookStats } = await import('./texts/book-stats');
         const { workshopQueue } = await import('./dictionary/workshop-queue');
-        const { bookAttention } = await import('./texts/hindi-attention');
+        const { bookAttention } = await import('./texts/review-index');
         const { saveDraft } = await import('./dictionary/workshop');
         const { emptyDraft } = await import('$lib/dictionary/workshop');
         const [user] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid' }).returning();
@@ -100,7 +100,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           chapterId: ch.id, idx, surface, isWord: surface !== ' ', isOov: surface !== ' ',
         })))).returning();
         await tx.insert(schema.hindiDictionaryState).values({ id: 1 }).onConflictDoNothing();
-        const [dictionary] = await tx.select().from(schema.hindiDictionaryState);
+        const [dictionary] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi'));
         await tx.insert(schema.hindiChapterAnalyses).values({
           chapterId: chapters[0]!.id, revision: dictionary!.revision, parserVersion: 'test',
           sourceWords: 3, unresolvedWords: 3, stats: {},
@@ -163,7 +163,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
     try {
       await expect(drizzle(client, { schema }).transaction(async tx => {
         state.db = tx as unknown as DB;
-        const { bookAttention } = await import('./texts/hindi-attention');
+        const { bookAttention } = await import('./texts/review-index');
         const [book] = await tx.insert(schema.texts).values({
           language: 'hi', title: 'Review pagination', sourceType: 'paste',
         }).returning();
@@ -174,7 +174,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           Array.from({ length: 12 }, (_, idx) => ({ chapterId: chapter.id, idx, surface: 'क', isWord: true, isOov: true })),
         )).returning();
         await tx.insert(schema.hindiDictionaryState).values({ id: 1 }).onConflictDoNothing();
-        const [dictionary] = await tx.select().from(schema.hindiDictionaryState);
+        const [dictionary] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi'));
         await tx.insert(schema.hindiChapterAnalyses).values(chapters.map(chapter => ({
           chapterId: chapter.id, revision: dictionary!.revision, parserVersion: 'test',
           sourceWords: 12, unresolvedWords: 12, stats: {},
@@ -208,7 +208,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
         database.transaction(async (tx) => {
           state.db = tx as unknown as DB;
           const { listTextStats, listCollectionStats } = await import('./learning-stats.js');
-          const { persistHindiTokens } = await import('./texts/hindidb.js');
+          const { persistDictionaryTokens } = await import('./texts/hindidb.js');
           const { lemmaBookFrequency } = await import('./texts/book-frequency.js');
           const [user] = await tx
             .insert(schema.users)
@@ -243,8 +243,8 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
               })),
             )
             .returning();
-          const revision = (await tx.select().from(schema.hindiDictionaryState))[0]!.revision;
-          await persistHindiTokens(
+          const revision = (await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi')))[0]!.revision;
+          await persistDictionaryTokens(
             chapter!.id,
             [
               {
@@ -292,9 +292,9 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             { userId: user!.id, lemmaId: entries[0]!.id, status: 'known' },
             { userId: user!.id, lemmaId: entries[1]!.id, status: 'learning' },
           ]);
-          const { loadHindiContextChoices } = await import('./texts/hindi-context.js');
+          const { loadContextChoices } = await import('./texts/context-choices.js');
           const { loadChapterTokens } = await import('./texts/tokens.js');
-          const { reviewPage, reviewAiQueue } = await import('./texts/hindi-review.js');
+          const { reviewPage, reviewAiQueue } = await import('./texts/book-review.js');
           const attention = (status: ReviewFilter = 'attention') =>
             reviewPage(text!.id, { ...user!, role: 'admin' }, 0, '', status);
           expect(await attention('uncertain')).toMatchObject({
@@ -311,19 +311,19 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(await reviewAiQueue(text!.id, actor, 'खाना', 'uncertain')).toEqual(pendingChecks);
           expect(pendingChecks).toEqual((await attention('unconfirmed')).nextAiChecks);
           expect(await reviewAiQueue(text!.id, actor, 'different', 'unconfirmed')).toEqual([]);
-          const { saveHindiContextChoice } = await import('./texts/hindi-context.js');
+          const { saveContextChoice } = await import('./texts/context-choices.js');
           const { id, version } = pendingChecks[0]!;
-          await expect(saveHindiContextChoice(id, entries.map(e => e.id), version, actor,
+          await expect(saveContextChoice(id, entries.map(e => e.id), version, actor,
             { model: 'test', reason: 'Two readings', outcome: 'selected' })).rejects.toMatchObject({ status: 400 });
           for (const outcome of ['uncertain', 'none_fit'] as const) {
-            await saveHindiContextChoice(id, [], version, actor, { model: 'test', reason: 'Cannot choose', outcome });
+            await saveContextChoice(id, [], version, actor, { model: 'test', reason: 'Cannot choose', outcome });
             expect(await attention('uncertain')).toMatchObject({
               total: 1, attentionCounts: { attention: 0, uncertain: 1 },
               occurrences: [{ status: outcome, reason: 'Cannot choose' }],
             });
             expect(await attention('unconfirmed')).toMatchObject({ total: 0 });
             expect(await attention('ai_suggested')).toMatchObject({ total: 0 });
-            expect((await loadHindiContextChoices(chapter!.id)).get(0)?.selectedLemmaIds).toEqual([]);
+            expect((await loadContextChoices(chapter!.id)).get(0)?.selectedLemmaIds).toEqual([]);
             await tx.delete(schema.hindiContextChoices).where(eq(schema.hindiContextChoices.chapterId, chapter!.id));
           }
           // An imported review can remember two spellings even if only one entry survived.
@@ -338,10 +338,10 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
               surface: 'खाना', current_surface: 'खाना', sentence_text: chapter!.body, current_sentence: chapter!.body,
             },
           });
-          expect((await loadHindiContextChoices(chapter!.id)).has(0)).toBe(false);
+          expect((await loadContextChoices(chapter!.id)).has(0)).toBe(false);
           expect(await attention()).toMatchObject({ total: 0, occurrences: [] });
           await tx.insert(schema.hindiOccurrences).values(removed!);
-          expect((await loadHindiContextChoices(chapter!.id)).get(0)?.status).toBe('needs_review');
+          expect((await loadContextChoices(chapter!.id)).get(0)?.status).toBe('needs_review');
           expect(await attention()).toMatchObject({ total: 1, attentionCounts: { needs_review: 1 } });
           await tx.delete(schema.hindiContextChoices).where(eq(schema.hindiContextChoices.chapterId, chapter!.id));
           await tx.insert(schema.hindiContextChoices).values({
@@ -350,7 +350,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             origin: 'ai', status: 'ai_suggested',
             metadata: { chapter_hash: createHash('md5').update(chapter!.body).digest('hex'), reason: 'Imported reading.' },
           });
-          expect((await loadHindiContextChoices(chapter!.id)).get(0)).toMatchObject({
+          expect((await loadContextChoices(chapter!.id)).get(0)).toMatchObject({
             selectedLemmaIds: [entries[1]!.id], status: 'ai_suggested',
           });
           const [selectedToken] = (await loadChapterTokens(chapter!.id, user!.id, text!.id))!;
@@ -358,7 +358,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(selectedToken!.candidates.map((c) => c.lemmaId)).toContain(entries[0]!.id);
           expect(await attention()).toMatchObject({ total: 0, occurrences: [], attentionCounts: { attention: 0, ai_suggested: 1 } });
           expect(await attention('ai_suggested')).toMatchObject({ total: 1, occurrences: [{ status: 'ai_suggested', reason: 'Imported reading.' }] });
-          await saveHindiContextChoice(selectedToken!.id,[entries[1]!.id],selectedToken!.contextVersion!,user!);
+          await saveContextChoice(selectedToken!.id,[entries[1]!.id],selectedToken!.contextVersion!,user!);
           const [confirmed] = (await loadChapterTokens(chapter!.id,user!.id))!;
           expect(confirmed!.selectedBy).toBe('human');
           expect(await attention('confirmed')).toMatchObject({
@@ -367,11 +367,11 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(await attention('uncertain')).toMatchObject({ total: 0, occurrences: [] });
           expect(await reviewAiQueue(text!.id, actor, '', 'confirmed')).toEqual([]);
           expect(await attention('ai_suggested')).toMatchObject({ total: 0, occurrences: [] });
-          await expect(saveHindiContextChoice(confirmed!.id,[entries[0]!.id],confirmed!.contextVersion!,{...user!,role:'admin'},
+          await expect(saveContextChoice(confirmed!.id,[entries[0]!.id],confirmed!.contextVersion!,{...user!,role:'admin'},
             {model:'test',reason:'test',outcome:'selected'})).rejects.toMatchObject({status:409});
-          await expect(saveHindiContextChoice(selectedToken!.id,[entries[0]!.id],selectedToken!.contextVersion!,user!))
+          await expect(saveContextChoice(selectedToken!.id,[entries[0]!.id],selectedToken!.contextVersion!,user!))
             .rejects.toMatchObject({status:409});
-          await saveHindiContextChoice(confirmed!.id,[],confirmed!.contextVersion!,user!);
+          await saveContextChoice(confirmed!.id,[],confirmed!.contextVersion!,user!);
           const [cleared] = (await loadChapterTokens(chapter!.id,user!.id))!;
           expect(cleared!.selectedBy).toBeUndefined();
           expect(await attention()).toMatchObject({ total: 0, occurrences: [] });
@@ -379,12 +379,12 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             total: 1, attentionCounts: { unconfirmed: 1 },
             occurrences: [{ surface: 'खाना', status: 'unconfirmed' }],
           });
-          await saveHindiContextChoice(cleared!.id,[entries[1]!.id],cleared!.contextVersion!,user!);
+          await saveContextChoice(cleared!.id,[entries[1]!.id],cleared!.contextVersion!,user!);
           const choicesAfterReview=await tx.select().from(schema.hindiContextChoices).where(eq(schema.hindiContextChoices.chapterId,chapter!.id));
           expect(choicesAfterReview[0]!.metadata.context_reviews).toHaveLength(3);
           await tx.update(schema.textChapters).set({ body: 'changed passage' }).where(eq(schema.textChapters.id, chapter!.id));
           expect(Array.from(await counts())).toEqual([{ lemma_id: null, occurrences: 2 }]);
-          expect((await loadHindiContextChoices(chapter!.id)).get(0)).toMatchObject({
+          expect((await loadContextChoices(chapter!.id)).get(0)).toMatchObject({
             selectedLemmaIds: [], status: 'needs_review',
           });
           expect(await attention()).toMatchObject({ total: 1, attentionCounts: { needs_review: 1 } });
@@ -451,7 +451,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             .from(schema.lemmas)
             .where(eq(schema.lemmas.id, entries[0]!.id));
           expect(edited!.glossDefault).toBe('revised meaning; another meaning');
-          expect((await loadHindiContextChoices(chapter!.id)).get(0)?.selectedLemmaIds).toEqual([entries[1]!.id]);
+          expect((await loadContextChoices(chapter!.id)).get(0)?.selectedLemmaIds).toEqual([entries[1]!.id]);
           // Catalog visibility never grants access to the full source text.
           const { canReadText, canReadChapter } = await import('./auth/can-read.js');
           const { getOfficialBook, getOfficialBookCards, importOfficialBook } = await import('./texts/official.js');
@@ -502,7 +502,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(await importOfficialBook(text!.id, user!.id)).toBe(copyId);
           const [copyChapter] = await tx.select().from(schema.textChapters).where(eq(schema.textChapters.textId, copyId));
           expect(copyChapter!.body).toBe(chapter!.body);
-          expect((await loadHindiContextChoices(copyChapter!.id)).get(0)?.selectedLemmaIds).toEqual([entries[1]!.id]);
+          expect((await loadContextChoices(copyChapter!.id)).get(0)?.selectedLemmaIds).toEqual([entries[1]!.id]);
           await tx.update(schema.users).set({ role: 'user' }).where(eq(schema.users.id, user!.id));
           expect(await canReadChapter(user!, copyChapter!.id)).toBe(false);
           expect((await listTextStats(user!.id, 'hi'))[0]!.analysisStale).toBe(false);
@@ -574,7 +574,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect([nativeId, loanId]).not.toContain(third);
           const basque = { ...emptyDraft('etxe' + suffix), meaning: 'house',
             alternatives: ['etche' + suffix], other: ['etxe zaharra', 'etxeetan'], excluded: ['etxeetan'] };
-          const revisionBefore = (await tx.select().from(schema.hindiDictionaryState))[0]!.revision;
+          const revisionBefore = (await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi')))[0]!.revision;
           const basqueId = await saveDraft(basque, user!.id, 'eu');
           const [basqueBook] = await tx.insert(schema.texts).values({
             ownerId: user!.id, language: 'eu', title: 'Workshop example', sourceType: 'paste',
@@ -603,7 +603,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect((await getWorkshopWord(basqueId, 'eu')).draft).toMatchObject({ meaning: 'home', other: ['etxeak'] });
           await expect(saveDraft(draft, user!.id, 'eu')).rejects.toMatchObject({ status: 409 });
           expect(await tx.select().from(schema.dictionaryPatternForms).where(eq(schema.dictionaryPatternForms.lemmaId, basqueId))).toEqual([]);
-          expect((await tx.select().from(schema.hindiDictionaryState))[0]!.revision).toBe(revisionBefore);
+          expect((await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi')))[0]!.revision).toBe(revisionBefore);
           const { mergeWorkshopWords, previewPhrase } = await import('./dictionary/workshop.js');
           const testVerb = 'egin' + randomUUID().slice(0, 8).replace(/[0-9]/g, 'a');
           const verb = { ...emptyDraft(testVerb, 'VERB'), other: ['egiten', 'eginda'], excluded: ['eginda'] };
@@ -626,7 +626,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(merged.draft.meaning).toContain('dwelling');
           expect(merged.draft.meaning).toContain('home');
           await expect(getWorkshopWord(basqueId, 'eu')).rejects.toMatchObject({ status: 404 });
-          expect((await tx.select().from(schema.hindiDictionaryState))[0]!.revision).toBe(revisionBefore);
+          expect((await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi')))[0]!.revision).toBe(revisionBefore);
           const stem = 'बोल' + [...randomUUID().slice(0, 8)].map((c) => 'कखगघचछजझटठडढतथदध'[parseInt(c, 16)]).join('');
           const infinitive = stem + 'ना';
           await saveDraft({ ...emptyDraft(infinitive, 'VERB'), other: [stem + 'ा', stem + 'कर'], excluded: [stem + 'कर'] }, user!.id, 'hi');

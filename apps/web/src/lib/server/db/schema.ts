@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { mediaTypes } from '../../library/media.js';
 import { genders, animacies, aspects, motions } from '../../dictionary/grammar.js';
 import { sql, type InferSelectModel } from 'drizzle-orm';
 
@@ -1057,9 +1058,20 @@ export const textVisibility = pgEnum('text_visibility', [
   'official',
 ]);
 
+export const mediaType = pgEnum('media_type', mediaTypes);
+
+function mediaColumns() {
+  return {
+    mediaType: mediaType('media_type').notNull().default('book'),
+    seriesTitle: text('series_title'),
+    seriesPosition: integer('series_position'),
+  };
+}
+
 export const texts = pgTable(
   'texts',
   {
+    ...mediaColumns(),
     id: uuid('id').primaryKey().defaultRandom(),
     // An official text can remain publicly readable after its owner's account is removed.
     ownerId: uuid('owner_id').references(() => users.id, {
@@ -1766,6 +1778,7 @@ export const collectionVisibility = pgEnum('collection_visibility', [
 export const collections = pgTable(
   'collections',
   {
+    ...mediaColumns(),
     id: uuid('id').primaryKey().defaultRandom(),
     ownerId: uuid('owner_id').references(() => users.id, {
       onDelete: 'cascade',
@@ -2157,6 +2170,7 @@ export const dictionaryPatternForms = pgTable('dictionary_pattern_forms', {
 }));
 
 export const hindiDictionaryState = pgTable('hindi_dictionary_state', {
+  language: text('language').notNull().default('hi').unique(),
   id: integer('id').primaryKey().default(1),
   revision: bigint('revision', { mode: 'number' }).notNull().default(1),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),

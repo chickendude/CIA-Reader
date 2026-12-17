@@ -11,6 +11,7 @@
  * client-side whitespace tokenizer in that case (still readable, just
  * no lemma colouring).
  */
+import { supportsContextReview } from '$lib/dictionary/context-review';
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 
@@ -25,7 +26,7 @@ import type { HindiStutter } from './hindi-stutters.js';
 import { joinReaderSpans } from '$lib/components/reader/joined-tokens.js';
 import { findHindiMerges } from './hindi-merges.js';
 import type { HindiMerge } from '$lib/dictionary/hindi-merge';
-import { loadHindiContextChoices, canVerifyHindiContext, contextVersion } from './hindi-context.js';
+import { loadContextChoices, canVerifyContextChoice, contextVersion } from './context-choices.js';
 
 /**
  * One candidate in the disambiguation list. Set on
@@ -201,8 +202,8 @@ export async function loadChapterTokens(
     language: schema.texts.language,
     dictionarySplits: schema.textChapters.dictionarySplits,
     stale: sql<boolean>`${schema.hindiChapterAnalyses.revision} IS DISTINCT FROM
-      (SELECT revision FROM hindi_dictionary_state WHERE id=1)`,
-    hasHindiAnalysis: sql<boolean>`${schema.hindiChapterAnalyses.chapterId} IS NOT NULL`,
+      (SELECT revision FROM hindi_dictionary_state WHERE language=${schema.texts.language}::text)`,
+    hasAnalysis: sql<boolean>`${schema.hindiChapterAnalyses.chapterId} IS NOT NULL`,
     merges: sql<HindiMerge[] | null>`${schema.hindiChapterAnalyses.stats}->'syllable_merges'`,
     stutters: sql<HindiStutter[] | null>`${schema.hindiChapterAnalyses.stats}->'stutters'`,
   })
@@ -214,7 +215,7 @@ export async function loadChapterTokens(
   // A dictionary save can supply a headword or an attested form for words the
   // stored analysis missed. Resolve them before the normal viewer-specific joins.
   const liveMatches = new Set<string>();
-  if (analysis && (analysis.stale || analysis.language !== 'hi')) {
+  if (analysis && (analysis.stale || !analysis.hasAnalysis)) {
     const language = analysis.language;
     const missing = tokens.filter((t) =>
       t.isWord && t.isOov && !t.lemmaId && !correctionsByTokenId.has(t.id),
@@ -347,7 +348,7 @@ export async function loadChapterTokens(
         ...lemmaGrammar(r),
         englishLoan: r.englishLoan,
       });
-      if (!r.glossDefault && r.language !== 'hi') {
+      if (!r.glossDefault && !supportsContextReview(r.language)) {
         lemmaHeadwords.push({
           id: r.id,
           language: r.language,
@@ -431,10 +432,10 @@ export async function loadChapterTokens(
     }
   }
 
-  const choices = [...lemmaMetaById.values()].some((entry) => entry.language === 'hi')
-    ? await loadHindiContextChoices(chapterId, sourceStartsById && [...sourceStartsById.values()]) : new Map();
-  const canVerifyContext = analysis?.language === 'hi'
-    ? await canVerifyHindiContext(chapterId, viewerId) : false;
+  const choices = analysis?.hasAnalysis
+    ? await loadContextChoices(chapterId, sourceStartsById && [...sourceStartsById.values()]) : new Map();
+  const canVerifyContext = analysis?.hasAnalysis && !analysis.stale && supportsContextReview(analysis.language)
+    ? await canVerifyContextChoice(chapterId, viewerId) : false;
   const bookFrequencies = textId ? await lemmaBookFrequencies(textId, lemmaIds, viewerId ?? undefined) : undefined;
   let sourceOffset = 0;
   const rendered = tokens.map<RenderedToken>((t) => {
@@ -579,7 +580,7 @@ export async function loadChapterTokens(
     ...(analysis?.stutters ?? []).filter(s => s.status === 'auto' || s.status === 'confirmed')
       .map(s => ({ first: s.first, last: s.word, anchor: s.word, surface: s.surface })),
   ]);
-  if (analysis?.hasHindiAnalysis && grouped.some(t => t.features.Compound === 'Yes' ||
+  if (analysis?.hasAnalysis && grouped.some(t => t.features.Compound === 'Yes' ||
     t.candidates.some(c => c.features.Compound === 'Yes'))) {
     const compounds = await db.execute<{ start_idx: number; end_idx: number; source_start: number; source_end: number; lemma_id: string }>(sql`
       SELECT start_idx, max(end_idx)::int end_idx, min(source_start)::int source_start, max(source_end)::int source_end, lemma_id FROM hindi_occurrences
@@ -595,7 +596,7 @@ export async function loadChapterTokens(
       if (split) anchor.dictionaryGroup = { last: match.end_idx - 1, surface: split.surface, separated: true };
     }
   }
-  if (canVerifyContext && analysis?.hasHindiAnalysis) {
+  if (canVerifyContext && analysis?.language === 'hi') {
     const saved = new Map(analysis.merges?.map(m => [m.first, m]));
     for (const token of grouped) {
       const merge = saved.get(token.idx);

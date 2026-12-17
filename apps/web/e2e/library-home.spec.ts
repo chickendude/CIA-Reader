@@ -84,6 +84,21 @@ test.describe('signed-in mobile navigation', () => {
 test.describe('public Library on mobile', () => {
   test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 } });
 
+  for (const route of ['/official?language=hi', '/library?tab=official']) {
+    test(`switches from Movies to Books and back to All on ${route}`, async ({ page }) => {
+      await page.goto(route + '&media=movie');
+      const filters = page.getByRole('navigation', { name: 'Media type' });
+      const books = filters.getByRole('link', { name: 'Books', exact: true });
+      const all = filters.getByRole('link', { name: 'All', exact: true });
+      await books.click();
+      await expect(books).toHaveAttribute('aria-current', 'page');
+      await expect(page).toHaveURL(route + '&media=book');
+      await all.click();
+      await expect(all).toHaveAttribute('aria-current', 'page');
+      await expect(page).toHaveURL(route);
+    });
+  }
+
   test('keeps the title beside the hamburger throughout a mobile refresh', async ({ page }) => {
     await page.goto('/dictionary/hi');
     const bar = page.getByRole('banner');

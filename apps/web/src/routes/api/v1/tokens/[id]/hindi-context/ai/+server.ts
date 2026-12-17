@@ -1,8 +1,8 @@
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireUser } from '$lib/server/auth/require-user.js';
-import { reviewTokenWithAi } from '$lib/server/texts/hindi-review.js';
-import { ContextChoiceError } from '$lib/server/texts/hindi-context.js';
+import { reviewTokenWithAi } from '$lib/server/texts/book-review.js';
+import { ContextChoiceError } from '$lib/server/texts/context-choices.js';
 import { OpenAiNotConfiguredError } from '$lib/server/openai-client.js';
 import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async (event) => {

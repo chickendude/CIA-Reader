@@ -4,12 +4,24 @@ import BookMetrics from './BookMetrics.svelte';
 
 afterEach(cleanup);
 
+const stats = {
+  words: 20, uniqueWords: 5, unresolved: 0, unparsedWords: 0,
+  knownWords: 12, learningWords: 4, knownHeadwords: 2, learningHeadwords: 1,
+  knownPct: 60, learningPct: 80, uniquePct: 40,
+};
+
+it('shows word counts without personal coverage when signed out', () => {
+  render(BookMetrics, { signedIn: false, stats, showUniqueCoverage: true });
+  expect(screen.queryByText('Coverage')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Vocabulary coverage breakdown' })).toBeNull();
+  expect(screen.queryByText('40% known')).toBeNull();
+  expect(screen.getByText('20')).toBeTruthy();
+  expect(screen.getByText('5')).toBeTruthy();
+  expect(screen.getByText('Unparsed words')).toBeTruthy();
+});
+
 it('shows combined coverage with separate Known and Learning counts in the breakdown', async () => {
-  render(BookMetrics, { signedIn: true, stats: {
-    words: 20, uniqueWords: 5, unresolved: 0, unparsedWords: 0,
-    knownWords: 12, learningWords: 4, knownHeadwords: 2, learningHeadwords: 1,
-    knownPct: 60, learningPct: 80, uniquePct: 40,
-  } });
+  render(BookMetrics, { signedIn: true, stats });
   expect(screen.getByText('80%')).toBeTruthy();
   const button = screen.getByRole('button', { name: 'Vocabulary coverage breakdown' });
   const hover = Object.assign(new Event('pointerenter'), { pointerType: 'mouse' });

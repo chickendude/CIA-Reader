@@ -57,7 +57,7 @@ export function liveTokenMatches(textIds: SQL, chapterIds?: SQL) {
       JOIN text_tokens t ON t.chapter_id=ch.id
       WHERE b.id IN (${textIds}) ${chapterIds ? sql`AND ch.id IN (${chapterIds})` : sql``}
         AND t.is_word AND t.is_oov AND t.lemma_id IS NULL
-        AND (b.language<>'hi' OR a.revision IS DISTINCT FROM (SELECT revision FROM hindi_dictionary_state WHERE id=1))
+        AND (a.chapter_id IS NULL OR a.revision IS DISTINCT FROM (SELECT revision FROM hindi_dictionary_state WHERE language=b.language::text))
     )
     SELECT t.id AS token_id,m.id AS lemma_id FROM missing t
     JOIN (${liveDictionaryMatches(sql`SELECT language,surface FROM missing`)}) m USING (language,surface)

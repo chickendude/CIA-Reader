@@ -1,4 +1,4 @@
-<p>Some word matches use an older version of the Hindi dictionary. Reanalyze to update coverage.</p>
+<p>Some word matches use an older version of the dictionary. Reanalyze to update coverage.</p>
 
 <style>
   p {

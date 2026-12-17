@@ -1,15 +1,18 @@
+import { analysisStale } from './analysis-stale';
+import { supportsContextReview, type ReviewLanguage } from '$lib/dictionary/context-review';
+import { lemmaGrammar } from '$lib/dictionary/grammar';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
-import { bookAttention } from './hindi-attention.js';
+import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { and, eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { User } from '../db/schema.js';
 import { canReadText } from '../auth/can-read.js';
 import { isCuratorOrAdmin } from '../dictionary/permissions.js';
-import { ContextChoiceError, currentHindiChoiceStatus, saveHindiContextChoice } from './hindi-context.js';
+import { ContextChoiceError, currentChoiceStatus, saveContextChoice } from './context-choices.js';
 import { loadChapterTokens, type RenderedToken } from './tokens.js';
-import { hindiContextPassage, suggestHindiContext } from '../hindi-ai.js';
+import { contextPassage, suggestContext } from '../context-ai.js';
 
 type Actor = Pick<User, 'id' | 'role'>;
 export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
@@ -29,14 +32,14 @@ export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
     .orderBy(schema.texts.title);
 }
 
-async function reviewBook(textId: string, actor: Actor) {
+async function reviewBook(textId: string, actor: Actor, language?: ReviewLanguage) {
   if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
   const [text] = await db
     .select()
     .from(schema.texts)
-    .where(and(eq(schema.texts.id, textId), eq(schema.texts.language, 'hi')))
+    .where(and(eq(schema.texts.id, textId), language && eq(schema.texts.language, language)))
     .limit(1);
-  if (!text || !(await canReadText(actor, text)))
+  if (!text || !supportsContextReview(text.language) || !(await canReadText(actor, text)))
     throw new ContextChoiceError('Book not found', 404);
   return text;
 }
@@ -54,12 +57,12 @@ function aiCheck(token: RenderedToken, status: ReviewStatus, ids: string[]): AiC
 
 // Take a snapshot before any checks change the filtered list or its pagination.
 export async function reviewAiQueue(textId: string, actor: Actor, query: string, filter: ReviewFilter) {
-  await reviewBook(textId, actor);
+  const text = await reviewBook(textId, actor);
   const { rows } = await bookAttention(textId, actor.id, query, 'ai', filter);
   if (!rows.length) return [];
   const current = await db.execute<{ id: string }>(sql`
     SELECT ch.id FROM text_chapters ch JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
-    JOIN hindi_dictionary_state d ON d.id=1 AND d.revision=a.revision WHERE ch.text_id=${textId}`);
+    JOIN hindi_dictionary_state d ON d.language=${text.language} AND d.revision=a.revision WHERE ch.text_id=${textId}`);
   const currentChapters = new Set(current.map(ch => ch.id));
   const byChapter = Map.groupBy(rows.filter(row => currentChapters.has(row.chapter_id)), row => row.chapter_id);
   const checks = new Map<string, AiCheck>();
@@ -87,8 +90,11 @@ export async function reviewPage(
   offset = 0,
   query = '',
   filter: ReviewFilter = 'attention',
+  language: ReviewLanguage = 'hi',
 ) {
-  const text = await reviewBook(textId, actor);
+  const text = await reviewBook(textId, actor, language);
+  const [state] = await db.execute<{ stale: boolean }>(sql`
+    SELECT ${analysisStale(sql`${textId}`)} AS stale`);
   const { rows, counts, total, offset: pageOffset, hasAiAlternatives } = await bookAttention(textId, actor.id, query, offset, filter);
   const chapters = new Map<string, Map<string, number>>();
   for (const row of rows) {
@@ -119,7 +125,7 @@ export async function reviewPage(
       FROM jsonb_array_elements(c.metadata->'context_reviews') WITH ORDINALITY item(review,ord)
       WHERE nullif(review->>'reason','') IS NOT NULL ORDER BY ord DESC LIMIT 1
     ) history ON true
-    WHERE ${currentHindiChoiceStatus(sql`coalesce(r.ids,'[]')`, sql`md5(ch.body)`)}=r.status
+    WHERE ${currentChoiceStatus(sql`coalesce(r.ids,'[]')`, sql`md5(ch.body)`)}=r.status
     ORDER BY r.id,r.stop,reason NULLS LAST,c.source_occurrence_id`) : [];
   const reasonBySpan = new Map(reasons.map(r => [r.id + ':' + r.stop, r.reason]));
   const occurrences = rows.flatMap(row => {
@@ -131,7 +137,7 @@ export async function reviewPage(
       context.after = context.after.slice(row.surface.length - context.match.length);
       context.match = row.surface;
     }
-    return [{ token, context, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
+    return [{ token, context, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
       reason: reasonBySpan.get(token.id + ':' + row.stop), chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
   });
   const next = new Map<string, AiCheck>();
@@ -140,7 +146,11 @@ export async function reviewPage(
     if (check) next.set(check.id, check);
     if (next.size === 5) break;
   }
-  return { book: { id: text.id, title: text.title }, nextAiChecks: [...next.values()], hasAiAlternatives, attentionCounts: counts, total, offset: pageOffset, occurrences };
+  return {
+    book: { id: text.id, title: text.title }, stale: state?.stale,
+    nextAiChecks: [...next.values()], hasAiAlternatives,
+    attentionCounts: counts, total, offset: pageOffset, occurrences,
+  };
 }
 
 export async function reviewTokenWithAi(tokenId: string, actor: Actor, expectedVersion?: string) {
@@ -152,11 +162,12 @@ export async function reviewTokenWithAi(tokenId: string, actor: Actor, expectedV
     .innerJoin(schema.texts, eq(schema.texts.id, schema.textChapters.textId))
     .where(eq(schema.textTokens.id, tokenId))
     .limit(1);
-  if (!row || row.text.language !== 'hi' || !(await canReadText(actor, row.text)))
+  if (!row || !supportsContextReview(row.text.language) || !(await canReadText(actor, row.text)))
     throw new ContextChoiceError('Word not found', 404);
+  const language = row.text.language;
   const [analysis] =
     await db.execute(sql`SELECT a.revision=d.revision AS current FROM hindi_chapter_analyses a
-    JOIN hindi_dictionary_state d ON d.id=1 WHERE a.chapter_id=${row.token.chapterId}`);
+    JOIN hindi_dictionary_state d ON d.language=${language} WHERE a.chapter_id=${row.token.chapterId}`);
   if (!analysis?.current)
     throw new ContextChoiceError('Reprocess this chapter before verifying its entries', 409);
   const tokens = await loadChapterTokens(row.token.chapterId, actor.id);
@@ -172,18 +183,20 @@ export async function reviewTokenWithAi(tokenId: string, actor: Actor, expectedV
       lemma: token.headword ?? token.surface,
       pos: token.pos ?? '',
       definition: token.glossDefault ?? '',
+      ...(language === 'ru' && lemmaGrammar(token)),
     },
     ...token.candidates.map((c) => ({
       id: c.lemmaId,
       lemma: c.headword,
       pos: c.pos,
       definition: c.glossDefault ?? '',
+      ...(language === 'ru' && lemmaGrammar(c)),
     })),
   ];
   if (candidates.length < 2) throw new ContextChoiceError('This occurrence is not ambiguous', 400);
-  const context = hindiContextPassage(tokens!, token.idx);
-  const suggestion = await suggestHindiContext({ surface: token.surface, context, candidates });
-  await saveHindiContextChoice(
+  const context = contextPassage(tokens!, token.idx);
+  const suggestion = await suggestContext(language, { surface: token.surface, context, candidates });
+  await saveContextChoice(
     tokenId,
     suggestion.entryIds,
     token.contextVersion,

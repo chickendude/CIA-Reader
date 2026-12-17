@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { supportsContextReview } from '$lib/dictionary/context-review';
   import { grammarLabel } from '$lib/dictionary/grammar';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
   import Sheet from '../overlay/Sheet.svelte';
+  import { confirmContext } from './context-choice';
+  import { getToastStore } from '$lib/components/toast/toast-store.js';
   import type { ServerToken } from './types.js';
 
+  const { pushToast } = getToastStore();
   let { token, language, onPick }: {
     token: ServerToken;
     language?: string;
@@ -19,15 +23,9 @@
     saving = true;
     error = '';
     try {
-      if (language === 'hi') {
-        const response = await fetch(`/api/v1/tokens/${token.id}/hindi-context`, {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ selectedLemmaIds: [id], expectedVersion: token.contextVersion }),
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.message ?? 'Could not save this definition.');
-        window.dispatchEvent(new CustomEvent('hindi-context-choice-changed', { detail: result.token }));
+      if (supportsContextReview(language)) {
+        await confirmContext(token, [id]);
+        pushToast({ kind: 'success', message: 'Definition confirmed.' });
       } else if (!await onPick(id)) {
         throw new Error('Could not save this definition.');
       }

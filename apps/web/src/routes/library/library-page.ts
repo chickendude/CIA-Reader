@@ -1,9 +1,11 @@
+import { mediaFilter } from '$lib/library/media.js';
 import { redirect } from '@sveltejs/kit';
 
 import {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
   listOfficialBooks,
+  listSeries,
   catalogSort,
   listPersonalLibrary,
   listSharedTexts,
@@ -52,7 +54,10 @@ export async function loadLibrary(
     params.delete('tab');
     redirect(303, `/library/all?${params}`);
   }
-  const query = allBooks ? (url.searchParams.get('q') ?? '').trim() : '';
+  const canBrowse = allBooks || tab === 'official';
+  const filters = tab === 'official' ? mediaFilter(url) : {};
+  const query = allBooks ? (url.searchParams.get('q') ?? '').trim() : filters.query ?? '';
+  const grouped = tab === 'official' && !filters.series && url.searchParams.get('view') === 'series';
   const defaultLimit = tab === 'your' ? 10 : DEFAULT_PAGE_SIZE;
   const limit = Math.min(Math.max(readInt(url, 'limit', defaultLimit), 1), MAX_PAGE_SIZE);
   const offset = Math.max(readInt(url, 'offset', 0), 0);
@@ -83,18 +88,17 @@ export async function loadLibrary(
   };
   let stats: Record<string, BookWordStats | null> = {};
 
-  if (tab === 'your') {
+  const seriesPage = grouped ? await listSeries({
+    ...filters, language: language ?? undefined,
+    limit, offset,
+  }) : null;
+  if (seriesPage) {
+    page.totalCount = seriesPage.totalCount;
+  } else if (tab === 'your') {
     page = await listPersonalLibrary(
       { id: locals.user!.id },
       { limit, offset, language: language ?? undefined, query },
     );
-    if (allBooks && offset > 0 && offset >= page.totalCount) {
-      const params = new URLSearchParams(url.search);
-      const last = Math.max(0, Math.floor((page.totalCount - 1) / limit) * limit);
-      if (last) params.set('offset', String(last));
-      else params.delete('offset');
-      redirect(303, params.size ? `/library/all?${params}` : '/library/all');
-    }
   } else if (tab === 'shared') {
     page = await listSharedTexts({ id: locals.user!.id }, { limit, offset, language: language ?? undefined });
   } else if (tab === 'collections') {
@@ -132,10 +136,18 @@ export async function loadLibrary(
     }));
   } else {
     const catalog = await listOfficialBooks({
-      limit, offset, language: language ?? undefined, userId: locals.user?.id, sort,
+      limit, offset, language: language ?? undefined, userId: locals.user?.id, sort, ...filters,
     });
     page = catalog;
     stats = Object.fromEntries(catalog.cards.map(card => [card.id, card.stats]));
+  }
+
+  if (canBrowse && offset > 0 && offset >= page.totalCount) {
+    const params = new URLSearchParams(url.search);
+    const last = Math.max(0, Math.floor((page.totalCount - 1) / limit) * limit);
+    if (last) params.set('offset', String(last));
+    else params.delete('offset');
+    redirect(303, params.size ? `${url.pathname}?${params}` : url.pathname);
   }
 
   const textCards = page.cards.filter(card => card.chapterCount == null);
@@ -155,6 +167,8 @@ export async function loadLibrary(
 
   return {
     allBooks,
+    filters,
+    seriesPage,
     query,
     tab,
     page,

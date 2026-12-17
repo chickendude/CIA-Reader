@@ -54,7 +54,14 @@ export async function setTextVisibility(
 
   const [updated] = await db
     .update(schema.texts)
-    .set({ visibility: input.next, ...(input.next === 'official' ? { staffOnly: true } : {}), updatedAt: new Date() })
+    .set({
+      visibility: input.next,
+      ...(input.next === 'official' ? { staffOnly: true } : {}),
+      // When withdrawing a direct catalog import, give it a private owner.
+      ...(text.visibility === 'official' && !text.ownerId ? { ownerId: input.actor.id } : {}),
+      ...(text.visibility === 'official' ? { seriesTitle: null, seriesPosition: null } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(schema.texts.id, input.textId))
     .returning();
   if (!updated) throw new TextVisibilityError('update returned no row', 404);

@@ -1,9 +1,10 @@
+import { supportsContextReview } from '$lib/dictionary/context-review';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { sql, type SQL } from 'drizzle-orm';
 import { readerFrequencies } from './reader-frequencies.js';
 
 export function studyFrequencies(books: SQL, language: LanguageCode, userId?: string) {
-  if (language !== 'hi') return sql`
+  if (!supportsContextReview(language)) return sql`
     SELECT f.text_id, f.lemma_id, f.occurrences, f.occurrences AS matches
     FROM (${books}) b JOIN ${readerFrequencies('book', userId)} f ON f.text_id = b.id
   `;

@@ -1,10 +1,10 @@
-import type { HindiAnalysis, NlpToken } from '../nlp-client';
+import type { DictionaryAnalysis, NlpToken } from '../nlp-client';
 import type { HindiMerge } from '$lib/dictionary/hindi-merge';
 import type { TextToken } from '../db/schema';
 import type { HindiStutter } from './hindi-stutters';
 
 type Word = Pick<NlpToken, 'idx' | 'surface' | 'is_word' | 'is_oov'>;
-type Occurrence = HindiAnalysis['occurrences'][number];
+type Occurrence = DictionaryAnalysis['occurrences'][number];
 
 export type FragmentReading = Pick<
   TextToken,
@@ -78,7 +78,7 @@ export function sameMerge(a: MergeSelection, b: MergeSelection) {
 export function projectHindiMerges<T extends Word>(
   tokens: T[],
   occurrences: Occurrence[],
-  stats: HindiAnalysis['stats'],
+  stats: DictionaryAnalysis['stats'],
   merges: HindiMerge[],
   reading: (token: T) => FragmentReading,
 ) {

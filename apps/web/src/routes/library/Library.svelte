@@ -1,7 +1,7 @@
 <script lang="ts">
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
-  import CoverageOrder from '$lib/components/library/CoverageOrder.svelte';
+  import OfficialCatalog from '$lib/components/library/OfficialCatalog.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
   import Button from '$lib/components/input/Button.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
@@ -67,7 +67,6 @@
     const path = data.allBooks ? '/library/all' : '/library';
     const params = new URLSearchParams();
     if (!data.allBooks) params.set('tab', data.tab);
-    if (data.tab === 'official' && data.isAuthenticated) params.set('sort', data.sort);
     if (data.query) params.set('q', data.query);
     if (offset > 0) params.set('offset', String(offset));
     if (activePage.limit !== (data.allBooks ? 10 : 20))
@@ -117,7 +116,7 @@
   {/if}
 
   {#snippet bookMetrics(id: string)}
-    <BookMetrics stats={data.stats[id]} signedIn={data.isAuthenticated} showUniqueCoverage={data.tab === 'official' && data.sort === 'unique'} />
+    <BookMetrics stats={data.stats[id]} signedIn={data.isAuthenticated} />
   {/snippet}
 
   {#snippet readingProgress(id: string)}
@@ -183,11 +182,12 @@
     />
   {/snippet}
 
-  {#if data.tab === 'official' && data.isAuthenticated}
-    <CoverageOrder value={data.sort} />
-  {/if}
-
-  {#if data.allBooks}
+  {#if data.tab === 'official'}
+    <OfficialCatalog cards={data.page.cards} series={data.seriesPage?.cards}
+      total={data.page.totalCount} limit={data.page.limit} offset={data.page.offset}
+      filters={data.filters} sort={data.sort} language={data.language} stats={data.stats}
+      admin={data.user?.role === 'admin'} signedIn={data.isAuthenticated} progress={data.progress} />
+  {:else if data.allBooks}
     {#if data.page.cards.length}
       <div class="entry-table-wrap book-table">
         <table class="entry-table" aria-label="Books">
@@ -256,7 +256,7 @@
             <div class="card lib-card">
               {#snippet actions()}{@render personalActions(card)}{/snippet}
               {@render cover(card.id, card.title, card.chapterCount != null ? `/collections/${card.id}`
-                : data.tab === 'official' ? `/library/${card.id}` : `/reader/${card.id}`, card.visibility, actions,
+                : `/reader/${card.id}`, card.visibility, actions,
                 card.chapterCount == null && card.status !== 'ready' ? card.status : undefined)}
               <div class="body">
                 {@render bookMetrics(card.id)}
@@ -277,21 +277,19 @@
     </div>
   {/if}
 
-  {#if data.tab !== 'collections' && data.page.cards.length === 0}
+  {#if data.tab !== 'official' && data.tab !== 'collections' && data.page.cards.length === 0}
     <p class="empty">
       {#if data.allBooks}
         {data.query ? 'No books match this search.' : 'No books yet.'}
       {:else if data.tab === 'your'}
         No books yet.
-      {:else if data.tab === 'shared'}
-        No shared texts yet.
       {:else}
-        No official texts yet.
+        No shared texts yet.
       {/if}
     </p>
   {/if}
 
-  {#if data.allBooks || data.tab !== 'your'}
+  {#if data.tab !== 'official' && (data.allBooks || data.tab !== 'your')}
     <Pagination offset={activePage.offset} limit={activePage.limit} total={activePage.totalCount} hrefFor={pageHref} />
   {/if}
 </section>

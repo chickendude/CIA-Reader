@@ -73,7 +73,7 @@ export interface ProposedPhrase {
 }
 
 export interface ProcessResponse {
-  hindi_analysis?: HindiAnalysis | null;
+  hindi_analysis?: DictionaryAnalysis | null;
   language: string;
   pipeline_id: string;
   tokens: NlpToken[];
@@ -98,7 +98,7 @@ export interface OcrToken extends NlpToken {
 }
 
 export interface OcrResponse {
-  hindi_analysis?: HindiAnalysis | null;
+  hindi_analysis?: DictionaryAnalysis | null;
   language: string;
   pipeline_id: string;
   /** Page image pixel dimensions (echoed from the upload). */
@@ -162,7 +162,7 @@ export interface HealthResponse {
   languages: string[];
 }
 
-export interface HindiAnalysis {
+export interface DictionaryAnalysis {
   revision: number;
   parser_version: string;
   stats: { source_words: number; unresolved_occurrences: number; [key: string]: unknown };

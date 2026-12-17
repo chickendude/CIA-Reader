@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { hindiReviewHref } from '$lib/dictionary/hindi-review-link';
+  import { reviewHref } from '$lib/dictionary/context-review';
   import Button from '$lib/components/input/Button.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
@@ -47,7 +47,11 @@
         {@render tool('/dictionary', 'Open dictionary')}
         {#if canReviewHindi}
           {@render tool('/dictionary/hi?view=review', 'Hindi dictionary workshop')}
-          {@render tool(hindiReviewHref(page.url), 'Hindi unparsed words and context review')}
+          {@render tool(reviewHref('hi', page.url), 'Hindi unparsed words and context review')}
+        {/if}
+        {#if data.moderator.grantedLanguages.includes('ru')}
+          {@render tool('/dictionary/ru?view=review', 'Russian dictionary workshop')}
+          {@render tool(reviewHref('ru', page.url), 'Russian unparsed words and context review')}
         {/if}
         {@render tool('/moderation/transcribe', 'Transcribe dictionary scans')}
         {#if isAdmin}

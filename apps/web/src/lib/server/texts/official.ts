@@ -1,3 +1,4 @@
+import { analysisStale } from './analysis-stale';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
@@ -15,6 +16,7 @@ export class OfficialBookError extends Error {
 /** Public metadata only. Source bodies and occurrence contexts never leave this service. */
 export async function getOfficialBookMetadata(textId: string) {
   const [text] = await db.select({ id: schema.texts.id, title: schema.texts.title, ownerId: schema.texts.ownerId,
+    mediaType: schema.texts.mediaType, seriesTitle: schema.texts.seriesTitle, seriesPosition: schema.texts.seriesPosition,
     language: schema.texts.language, staffOnly: schema.texts.staffOnly, status: schema.texts.status })
     .from(schema.texts).where(and(eq(schema.texts.id, textId), eq(schema.texts.visibility, 'official'))).limit(1);
   return text ?? null;
@@ -28,8 +30,7 @@ export async function getOfficialBook(textId: string, userId?: string) {
     SELECT count(*)::int AS chapters FROM text_chapters WHERE text_id=${textId}
   `);
   const [stale] = await db.execute(sql`
-    SELECT EXISTS(SELECT 1 FROM hindi_chapter_analyses a JOIN text_chapters c ON c.id=a.chapter_id
-      JOIN hindi_dictionary_state d ON d.id=1 WHERE c.text_id=${textId} AND a.revision<>d.revision) AS stale
+    SELECT ${analysisStale(sql`${textId}`)} AS stale
   `);
   const [copy] = userId ? await db.select({ textId: schema.officialTextCopies.textId }).from(schema.officialTextCopies)
     .where(and(eq(schema.officialTextCopies.sourceTextId, textId), eq(schema.officialTextCopies.userId, userId))).limit(1) : [];

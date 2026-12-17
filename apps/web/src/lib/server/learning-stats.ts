@@ -1,3 +1,4 @@
+import { analysisStale } from './texts/analysis-stale';
 import { readerFrequencies } from './texts/reader-frequencies';
 /**
  * Calculate learning statistics separately for each language. Library cards use the per-text
@@ -277,8 +278,7 @@ export async function listTextStats(
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status = 'learning'),0)::int AS learning_words,
         COUNT(DISTINCT tt.lemma_id) FILTER (WHERE ukl.status = 'known')::int AS unique_known,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE tt.lemma_id IS NULL),0)::int AS unresolved_words,
-        EXISTS(SELECT 1 FROM hindi_chapter_analyses a JOIN text_chapters ac ON ac.id=a.chapter_id
-          JOIN hindi_dictionary_state ds ON ds.id=1 WHERE ac.text_id=tx.id AND a.revision<>ds.revision) AS analysis_stale,
+        ${analysisStale(sql`tx.id`)} AS analysis_stale,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known_words,
         (
           SELECT COALESCE(SUM(ual.listened_ms), 0)::bigint
@@ -500,9 +500,7 @@ export async function listCollectionStats(
         COUNT(DISTINCT tt.lemma_id)::int AS unique_lemmas,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='learning'),0)::int AS learning_words,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE tt.lemma_id IS NULL),0)::int AS unresolved_words,
-        EXISTS(SELECT 1 FROM hindi_chapter_analyses a JOIN text_chapters ac ON ac.id=a.chapter_id
-          JOIN collection_items ai ON ai.text_id=ac.text_id JOIN hindi_dictionary_state ds ON ds.id=1
-          WHERE ai.collection_id=c.id AND a.revision<>ds.revision) AS analysis_stale,
+        ${analysisStale(sql`SELECT text_id FROM collection_items WHERE collection_id=c.id`)} AS analysis_stale,
         COALESCE(SUM(tt.occurrences),0)::int AS total_words,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known_words,
         (

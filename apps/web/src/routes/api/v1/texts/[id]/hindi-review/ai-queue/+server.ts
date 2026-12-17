@@ -2,8 +2,8 @@ import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { readReviewFilter } from '$lib/dictionary/review-status';
 import { requireUser } from '$lib/server/auth/require-user.js';
-import { ContextChoiceError } from '$lib/server/texts/hindi-context.js';
-import { reviewAiQueue } from '$lib/server/texts/hindi-review.js';
+import { ContextChoiceError } from '$lib/server/texts/context-choices.js';
+import { reviewAiQueue } from '$lib/server/texts/book-review.js';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async event => {

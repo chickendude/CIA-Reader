@@ -2,6 +2,7 @@
  * Keep a reader's personal translations together and give curator-reviewed definitions priority
  * over raw dictionary imports.
  */
+import { supportsContextReview } from '$lib/dictionary/context-review';
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq, ne, sql } from 'drizzle-orm';
 
@@ -350,7 +351,7 @@ export async function getLemmaTranslations(
   let rows: Translation[] = personalRows.length
     ? primaryTyped.filter((r) => !personalRows.includes(r))
     : primaryTyped;
-  if (rows.length === 0 && lemma.language !== 'hi') {
+  if (rows.length === 0 && !supportsContextReview(lemma.language)) {
     const joined = await db
       .select({ translation: schema.translations })
       .from(schema.translations)
@@ -371,7 +372,7 @@ export async function getLemmaTranslations(
       );
     rows = joined.map((r) => r.translation as Translation);
   }
-  if (rows.length === 0 && lemma.language !== 'hi') {
+  if (rows.length === 0 && !supportsContextReview(lemma.language)) {
     // Either spelling can be the one with the nukta, so compare the search keys on both sides.
     const stripped = stripNukta(lemma.headword);
     const joinedStripped = await db

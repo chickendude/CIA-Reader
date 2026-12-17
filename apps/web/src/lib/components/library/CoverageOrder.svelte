@@ -6,9 +6,9 @@
 
   let { value }: { value: CoverageSort } = $props();
   const options = [
-    { value: 'reading', label: 'Reading coverage' },
-    { value: 'unique', label: 'Unique words' },
-    { value: 'recent', label: 'Newest' },
+    { value: 'reading', label: 'coverage' },
+    { value: 'unique', label: 'unique' },
+    { value: 'recent', label: 'date added' },
   ] as const;
 
   function change(sort: CoverageSort) {

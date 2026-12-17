@@ -11,7 +11,7 @@
   const toastStore = getToastStore();
   const { pushToast } = toastStore;
 
-  let { id, title, collection = false, canRename = false, reparseSource, catalogAction, onDelete }: {
+  let { id, title, collection = false, canRename = false, reparseSource, catalogAction, onDelete, onMedia }: {
     id: string;
     title: string;
     collection?: boolean;
@@ -19,6 +19,7 @@
     reparseSource?: string;
     catalogAction?: 'publish' | 'remove';
     onDelete?: () => void;
+    onMedia?: () => void;
   } = $props();
 
   let open = $state(false);
@@ -138,7 +139,7 @@
   }
 </script>
 
-{#if canRename || reparseSource || catalogAction || onDelete}
+{#if canRename || reparseSource || catalogAction || onDelete || onMedia}
   <div class="book-actions" class:open bind:this={container}>
     <button type="button" class="trigger" bind:this={trigger} aria-label={`Actions for ${title}`}
       aria-expanded={open} disabled={busy} onclick={() => open = !open}>
@@ -152,6 +153,9 @@
       <div class="choices">
         {#if canRename}
           <button type="button" onclick={openRename}>Rename</button>
+        {/if}
+        {#if onMedia}
+          <button type="button" onclick={() => { close(); onMedia?.(); }}>Media and series</button>
         {/if}
         {#if reparseSource}
           <button type="button" onclick={reparse}>Reparse book</button>

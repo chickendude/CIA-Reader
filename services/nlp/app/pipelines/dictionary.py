@@ -54,7 +54,15 @@ def saved_matches(language: str, spellings: list[str]):
     headword = sql.SQL("l.headword")
     surface = sql.SQL("f.surface")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        return conn.execute(
+        revision = None
+        if russian:
+            # A concurrent edit after this read will fail the revision check at save time.
+            revision = conn.execute(
+                "SELECT revision FROM hindi_dictionary_state WHERE language=%s", (language,)
+            ).fetchone()[0]
+        if not spellings:
+            return [], revision
+        rows = conn.execute(
             sql.SQL("""
             WITH matches AS (
                 SELECT {headword} AS spelling, l.id, l.headword, l.pos,
@@ -116,6 +124,7 @@ def saved_matches(language: str, spellings: list[str]):
                 "keys": [word.replace("ё", "е") for word in spellings] if russian else [],
             },
         ).fetchall()
+        return rows, revision
 
 
 @dataclass(slots=True)
@@ -193,6 +202,13 @@ class DictionaryPipeline(Pipeline):
                     language=self.language,
                 )
             token.romanization = passage.readings.get(key)
+        if self.language == "ru" and passage.analysis is not None:
+            # Count physical words after marking every word covered by a phrase.
+            passage.analysis["stats"] = {
+                "source_words": sum(t.is_word for t in tokens),
+                "unresolved_occurrences": sum(t.is_word and t.is_oov for t in tokens),
+            }
+        # Keep the original response field for existing Hindi clients.
         return PipelineResult(self.pipeline_id, tokens, hindi_analysis=passage.analysis)
 
     def match_passage(self, text: str) -> DictionaryPassage:
@@ -220,9 +236,11 @@ class DictionaryPipeline(Pipeline):
         matches = defaultdict(dict)
         readings = {}
         overrides = {}
-        for key, uid, root, pos, features, reading, priority in (
-            saved_matches(self.language, list(dict.fromkeys(keys.values()))) if keys else []
-        ):
+        rows, revision = (
+            saved_matches(self.language, list(dict.fromkeys(keys.values())))
+            if keys or self.language == "ru" else ([], None)
+        )
+        for key, uid, root, pos, features, reading, priority in rows:
             if priority == 0:
                 overrides.setdefault(key, uid)
             if key in overrides and overrides[key] != uid:
@@ -285,4 +303,8 @@ class DictionaryPipeline(Pipeline):
                             start, end + 1, candidate, offsets[start][0], offsets[end][1]
                         )
 
-        return DictionaryPassage(tokens, keys.keys(), matched_spans(), readings)
+        analysis = (
+            {"revision": revision, "parser_version": self.pipeline_id}
+            if revision is not None else None
+        )
+        return DictionaryPassage(tokens, keys.keys(), matched_spans(), readings, analysis)

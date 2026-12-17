@@ -36,7 +36,9 @@ def test_dictionary(monkeypatch):
     monkeypatch.setitem(
         pipelines._PIPELINE_FACTORIES, "hindidb-hi", lambda: HindiDBPipeline(SeedProvider())
     )
-    monkeypatch.setattr(dictionary, "saved_matches", lambda language, spellings: [])
+    monkeypatch.setattr(
+        dictionary, "saved_matches", lambda lang, words: ([], 1 if lang == "ru" else None)
+    )
     pipelines.reset_pipeline_cache()
     yield
     pipelines.reset_pipeline_cache()

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { supportsContextReview } from '$lib/dictionary/context-review';
   import { lemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import DefinitionMeanings from './DefinitionMeanings.svelte';
@@ -27,7 +28,7 @@
   }
 
   let { token, anchorRect, language, onClose }: Props = $props();
-  const hindiCandidates = $derived.by(() => {
+  const contextCandidates = $derived.by(() => {
     const primary = {
       lemmaId: token.lemmaId, headword: token.headword ?? token.surface, pos: token.pos ?? '',
       ...lemmaGrammar(token),
@@ -61,7 +62,7 @@
     !token.numberForms && looksLikeNumberToken(token.surface),
   );
 
-  const entry = $derived(language === 'hi' && token.lemmaId ? hindiCandidates[0] : token);
+  const entry = $derived(supportsContextReview(language) && token.lemmaId ? contextCandidates[0] : token);
   const dictionaryWord = $derived(entry?.headword);
   let headwordReading = $state<string | null>(null);
   $effect(() => {
@@ -164,8 +165,7 @@
         {:else}
           <span class="tip-w" lang={language}>{shownWord}</span>
         {/if}
-        {#if language === 'ru' && token.pos}<PosPill pos={token.pos} grammar={token} />{/if}
-        {#if language !== 'hi' && token.englishLoan}<EnglishLoanFlag />{/if}
+        {#if !supportsContextReview(language) && token.englishLoan}<EnglishLoanFlag />{/if}
         {#if shownReading && !token.numberForms && !isLegacyNumber}
           <span class="tip-roman">{shownReading}</span>
         {/if}
@@ -187,8 +187,8 @@
       </div>
     {:else if token.numberForms || isLegacyNumber}
       <div class="tip-def empty" data-testid="legacy-number">Number</div>
-    {:else if language === 'hi' && token.lemmaId}
-      {#each hindiCandidates as candidate (candidate.lemmaId)}
+    {:else if supportsContextReview(language) && token.lemmaId}
+      {#each contextCandidates as candidate (candidate.lemmaId)}
         <section class="tip-candidate" data-lemma-id={candidate.lemmaId}>
           <div class="tip-head">{#if candidate.headword !== dictionaryWord}<span class="tip-w">{candidate.headword}</span>{/if}{#if candidate.pos}<PosPill pos={candidate.pos} grammar={candidate} />{/if}{#if candidate.englishLoan}<EnglishLoanFlag />{/if}</div>
           {#if candidate.personalGloss || candidate.glossDefault}

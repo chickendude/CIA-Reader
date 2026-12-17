@@ -1,4 +1,4 @@
-import type { HindiAnalysis, NlpToken } from '../nlp-client.js';
+import type { DictionaryAnalysis, NlpToken } from '../nlp-client.js';
 
 export interface HindiStutter {
   start: number;
@@ -129,7 +129,7 @@ export function projectStutters<T extends Occurrence>(
 
 export function applyHindiStutters<T extends NlpToken>(
   tokens: T[],
-  analysis: HindiAnalysis,
+  analysis: DictionaryAnalysis,
   previous: HindiStutter[],
   hash: string,
 ) {

@@ -92,6 +92,15 @@ describe('setTextVisibility', () => {
     expect(chain.set).toHaveBeenCalledWith(expect.objectContaining({ staffOnly: true }));
   });
 
+  it('keeps withdrawn catalog imports accessible to the admin and frees the series position', async () => {
+    chain.limit.mockReturnValueOnce([{ id: 'tx-1', ownerId: null, visibility: 'official' }]);
+    chain.returning.mockReturnValueOnce([{ id: 'tx-1', ownerId: ADMIN.id, visibility: 'private' }]);
+    await setTextVisibility({ textId: 'tx-1', actor: ADMIN, next: 'private' });
+    expect(chain.set).toHaveBeenCalledWith(expect.objectContaining({
+      visibility: 'private', ownerId: ADMIN.id, seriesTitle: null, seriesPosition: null,
+    }));
+  });
+
   it('forbids the owner from demoting an official text', async () => {
     chain.limit.mockReturnValueOnce([
       { id: 'tx-1', ownerId: OWNER.id, visibility: 'official' },

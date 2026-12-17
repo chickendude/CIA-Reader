@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { hindiReviewHref } from '$lib/dictionary/hindi-review-link';
+  import { reviewHref, supportsContextReview } from '$lib/dictionary/context-review';
   import { page } from '$app/state';
   import Button from '$lib/components/input/Button.svelte';
   import { goto, invalidateAll } from '$app/navigation';
@@ -582,8 +582,8 @@
   onFlagUndefinedChange={setFlagUndefined}
 >
   {#snippet processingTools()}
-    {#if data.canReviewHindi}
-      <Button href={hindiReviewHref(reviewReaderUrl, data.text.id)}>Review dictionary matches</Button>
+    {#if data.canReview && supportsContextReview(data.text.language)}
+      <Button href={reviewHref(data.text.language, reviewReaderUrl, data.text.id)}>Review dictionary matches</Button>
     {/if}
     {#if data.isAdmin || (data.isOwner && liveStatus === 'failed')}
       <section class="mobile-processing">

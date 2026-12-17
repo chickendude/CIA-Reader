@@ -2,34 +2,29 @@
   import CoverageBar from './CoverageBar.svelte';
   import type { BookWordStats } from '$lib/server/texts/book-stats.js';
 
-  let { stats, signedIn, loginHref, showUniqueCoverage = false }: {
+  let { stats, signedIn, showUniqueCoverage = false }: {
     stats?: BookWordStats | null;
     signedIn: boolean;
-    loginHref?: string;
     showUniqueCoverage?: boolean;
   } = $props();
   const number = new Intl.NumberFormat('en');
 </script>
 
 <dl class="metrics">
-  <div class="coverage">
-    <dt>Coverage</dt>
-    <dd>
+  {#if signedIn}
+    <div class="coverage">
+      <dt>Coverage</dt>
       {#if stats?.learningPct != null}
-        <strong>{stats.learningPct}%</strong>
-      {:else if !signedIn && loginHref}
-        <a href={loginHref}>Sign in</a>
+        <dd><strong>{stats.learningPct}%</strong></dd>
+        <dd class="scale"><CoverageBar {stats} /></dd>
       {:else}
-        {signedIn ? 'Unavailable' : 'Sign-in required'}
+        <dd>Unavailable</dd>
       {/if}
-    </dd>
-    {#if stats?.learningPct != null}
-      <dd class="scale"><CoverageBar {stats} /></dd>
-    {/if}
-  </div>
+    </div>
+  {/if}
   <div><dt>Word count</dt><dd>{stats ? number.format(stats.words) : 'Unavailable'}</dd></div>
   <div><dt>Unique words</dt><dd>{stats ? number.format(stats.uniqueWords) : 'Unavailable'}
-    {#if showUniqueCoverage && stats?.uniquePct != null}<small>{stats.uniquePct}% known</small>{/if}
+    {#if signedIn && showUniqueCoverage && stats?.uniquePct != null}<small>{stats.uniquePct}% known</small>{/if}
   </dd></div>
   <div><dt>Unparsed words</dt><dd>{stats ? number.format(stats.unparsedWords) : 'Unavailable'}</dd></div>
 </dl>

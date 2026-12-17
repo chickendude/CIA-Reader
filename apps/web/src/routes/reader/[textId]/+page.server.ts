@@ -244,7 +244,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // Persist the popover's per-language state for any signed-in
     // reader; anonymous viewers (anon reads of an official text) get
     // a session-only live preview.
-    canReviewHindi: result.text.language === 'hi' && isCuratorOrAdmin(locals.user)
+    canReview: isCuratorOrAdmin(locals.user)
       && (result.text.visibility === 'official' || result.text.ownerId === locals.user?.id),
     savePosition: url.searchParams.get('sp') !== '0',
     canPersistSettings: locals.user != null,

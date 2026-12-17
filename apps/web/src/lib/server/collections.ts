@@ -296,6 +296,11 @@ export async function updateCollection(
   if (input.patch.kind !== undefined) set.kind = input.patch.kind;
   if (input.patch.visibility !== undefined)
     set.visibility = input.patch.visibility;
+  if ((input.patch.kind && input.patch.kind !== 'chapter_book') ||
+      (input.patch.visibility && input.patch.visibility !== 'official')) {
+    set.seriesTitle = null;
+    set.seriesPosition = null;
+  }
 
   const [updated] = await db
     .update(schema.collections)

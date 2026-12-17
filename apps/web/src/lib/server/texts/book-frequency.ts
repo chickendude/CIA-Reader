@@ -4,9 +4,10 @@
  * "How many times does this word appear in the book" — where a *book* is the
  * `collection` the text belongs to (its sibling texts), falling back to the
  * single text when it isn't in a collection. Lets a reader prioritise the
- * words that recur most. Counts are over `text_tokens.lemma_id`, scoped to the
- * book's chapter ids (token → chapter → text → collection_items chain).
+ * words that recur most. Analyzed chapters count resolved entries separately,
+ * including entries that share a headword.
  */
+import { supportsContextReview } from '$lib/dictionary/context-review';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { LanguageCode } from '@ciareader/shared-types';
 
@@ -73,7 +74,7 @@ type HeadwordKey = { id?: string; headword: string; language: LanguageCode };
 
 // A phrase can be visible in the reader even when its first word has a separate
 // reading in the vocabulary totals. Count the dictionary spans for phrase entries.
-async function hindiPopupFrequencies(
+async function occurrenceFrequencies(
   chapterIds: string[],
   entries: { id: string; headword: string }[],
   userId?: string,
@@ -127,8 +128,8 @@ async function countHeadwordInChapters(
   userId?: string,
 ): Promise<number> {
   if (chapterIds.length === 0) return 0;
-  if (lemma.language === 'hi' && lemma.id) {
-    const counts = await hindiPopupFrequencies(chapterIds, [{ id: lemma.id, headword: lemma.headword }], userId);
+  if (supportsContextReview(lemma.language) && lemma.id) {
+    const counts = await occurrenceFrequencies(chapterIds, [{ id: lemma.id, headword: lemma.headword }], userId);
     return counts.get(lemma.id) ?? 0;
   }
   const [row] = await db
@@ -197,7 +198,7 @@ export async function lemmaBookFrequencies(
     .where(inArray(schema.lemmas.id, lemmaIds));
   if (requested.length === 0) return counts;
 
-  const byWord = requested.filter((lemma) => lemma.language !== 'hi');
+  const byWord = requested.filter((lemma) => !supportsContextReview(lemma.language));
   if (byWord.length) {
     const headwords = [...new Set(byWord.map((r) => r.headword))];
     const rows = await db
@@ -223,10 +224,10 @@ export async function lemmaBookFrequencies(
       counts.set(r.id, byHeadword.get(`${r.language}\0${r.headword}`) ?? 0);
     }
   }
-  const hindi = requested.filter(entry => entry.language === 'hi');
-  if (hindi.length) {
-    const frequencies = await hindiPopupFrequencies(bookChapterIds, hindi, userId);
-    for (const entry of hindi) counts.set(entry.id, frequencies.get(entry.id) ?? 0);
+  const analyzed = requested.filter(entry => supportsContextReview(entry.language));
+  if (analyzed.length) {
+    const frequencies = await occurrenceFrequencies(bookChapterIds, analyzed, userId);
+    for (const entry of analyzed) counts.set(entry.id, frequencies.get(entry.id) ?? 0);
   }
   return counts;
 }

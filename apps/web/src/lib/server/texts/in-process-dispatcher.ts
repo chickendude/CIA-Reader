@@ -1,10 +1,11 @@
+import { supportsContextReview } from '$lib/dictionary/context-review';
 import type { ReprocessProgress } from '$lib/text/reprocess.js';
 import { eq } from 'drizzle-orm';
 
 import type { LanguageCode } from '@ciareader/shared-types';
 
 import { db, schema } from '../db/index.js';
-import { nlpClient, type NlpToken } from '../nlp-client.js';
+import { nlpClient, type DictionaryAnalysis, type NlpToken } from '../nlp-client.js';
 import type {
   Text,
   TextChapter,
@@ -17,8 +18,7 @@ import {
   type JobDispatcher,
 } from './jobs.js';
 import { rebuildChapterSpans } from './phrase-spans.js';
-import { persistHindiTokens } from './hindidb.js';
-import type { HindiAnalysis } from '../nlp-client.js';
+import { persistDictionaryTokens } from './hindidb.js';
 
 export async function persistTokens(args: {
   chapterId: string;
@@ -26,12 +26,15 @@ export async function persistTokens(args: {
   tokens: Array<
     NlpToken & { bbox?: { x: number; y: number; w: number; h: number } | null }
   >;
-  hindiAnalysis?: HindiAnalysis | null;
+  analysis?: DictionaryAnalysis | null;
 }): Promise<number> {
   const { chapterId, language, tokens } = args;
-  if (language === 'hi' && args.hindiAnalysis) {
-    return persistHindiTokens(chapterId, tokens, args.hindiAnalysis);
+  if (supportsContextReview(language) && args.analysis) {
+    const count = await persistDictionaryTokens(chapterId, tokens, args.analysis, language);
+    if (language === 'ru') await rebuildChapterSpans({ chapterId, language });
+    return count;
   }
+  if (language === 'ru') throw new Error('Russian chapter analysis is missing. Update the NLP service.');
   const rows = tokens.map((t) => {
     const matches = t.candidates.flatMap((c) => c.dictionary_id
       ? [{ lemmaId: c.dictionary_id, features: c.features, score: c.score }]
@@ -98,7 +101,7 @@ export async function processTextNow(textId: string, onProgress?: ReprocessProgr
             chapterId: chapter.id,
             language: text.language,
             tokens: parsed.tokens,
-            hindiAnalysis: parsed.hindi_analysis,
+            analysis: parsed.hindi_analysis,
           })
         : Promise.resolve(0);
 

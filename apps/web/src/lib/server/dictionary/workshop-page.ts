@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { canEditDictionary } from '$lib/server/dictionary/permissions';
-import { reviewBooks } from '$lib/server/texts/hindi-review';
+import { reviewBooks } from '$lib/server/texts/book-review';
 import { getWorkshopWord } from './workshop';
 import { z } from 'zod';
 import type { User } from '$lib/server/db/schema';

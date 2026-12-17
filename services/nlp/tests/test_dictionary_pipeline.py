@@ -26,7 +26,7 @@ def test_saved_form_and_unknown_word(monkeypatch, language, form, root):
 
     def lookup(lang, words):
         calls.append((lang, words))
-        return [(key, "root-id", root, "noun", {"Case": "Loc"}, "reading", 1)]
+        return [(key, "root-id", root, "noun", {"Case": "Loc"}, "reading", 1)], None
 
     monkeypatch.setattr(dictionary, "saved_matches", lookup)
     passage = f"{form} {form} {form}{form}!\n12"
@@ -48,7 +48,7 @@ def test_generated_reading_cache_respects_dictionary_edits(monkeypatch):
     pipeline = get_pipeline("mr")
     form = "घर"
     rows = []
-    monkeypatch.setattr(dictionary, "saved_matches", lambda language, words: rows)
+    monkeypatch.setattr(dictionary, "saved_matches", lambda language, words: (rows, None))
     reading = pipeline.process(form).tokens[0].romanization
     assert reading
     rows.append((form, "id", form, "noun", {}, "edited reading", 1))
@@ -149,7 +149,7 @@ def test_russian_occurrences_and_unlisted_forms(monkeypatch):
             ("стали", "steel", "сталь", "NOUN", {}, None, 1),
             ("стали", "become", "стать", "VERB", {}, None, 1),
             ("идти", "go", "идти", "VERB", {}, None, 2),
-        ]
+        ], 42
 
     monkeypatch.setattr(dictionary, "saved_matches", lookup)
     text = "🙂 Шла  стали!\nШли идти Latin"
@@ -160,7 +160,12 @@ def test_russian_occurrences_and_unlisted_forms(monkeypatch):
     ]
     result = pipeline.process(text)
     assert result.pipeline_id == "dictionary-ru"
-    assert result.hindi_analysis is None
+    assert result.hindi_analysis == {
+        "revision": 42,
+        "parser_version": "dictionary-ru",
+        "stats": {"source_words": 4, "unresolved_occurrences": 1},
+        "occurrences": [match.as_record() for match in matches],
+    }
     assert "".join(t.surface for t in result.tokens) == text
     assert all(t.romanization is None for t in result.tokens)
     walked, ambiguous, missing, infinitive = [t for t in result.tokens if t.is_word]
@@ -237,3 +242,24 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
         root("тест-в", "ADP")
         choices = pipeline.process("тест-в").tokens[0].candidates
         assert [c.pos for c in choices] == ["ADP", "NOUN"]
+
+
+def test_russian_overlapping_spans_and_empty_chapter(monkeypatch):
+    rows = [
+        ("электронная почта", "mail", "электронная почта", "NOUN", {}, None, 2),
+        ("электронная", "adjective", "электронный", "ADJ", {}, None, 1),
+        ("почта", "post", "почта", "NOUN", {}, None, 2),
+    ]
+    monkeypatch.setattr(dictionary, "saved_matches", lambda lang, words: (rows if words else [], 8))
+    pipeline = get_pipeline("ru")
+    passage = "📮 Электро́нная почта"
+    analysis = pipeline.process(passage).hindi_analysis
+    assert analysis["stats"] == {"source_words": 2, "unresolved_occurrences": 0}
+    assert {
+        (o["lemma_id"], passage[o["source_start"] : o["source_end"]])
+        for o in analysis["occurrences"]
+    } == {("adjective", "Электро́нная"), ("mail", "Электро́нная почта"), ("post", "почта")}
+    empty = pipeline.process("").hindi_analysis
+    assert empty["revision"] == 8
+    assert empty["occurrences"] == []
+    assert empty["stats"] == {"source_words": 0, "unresolved_occurrences": 0}

@@ -1,11 +1,19 @@
 <script lang="ts">
+  import { confirmContext } from './context-choice';
+  import { getToastStore } from '$lib/components/toast/toast-store.js';
   import type { ServerToken } from './types.js';
+  const { pushToast } = getToastStore();
   let {
     token,
     lemmaId,
     label,
     selectedBy,
-  }: { token: ServerToken; lemmaId: string; label: string; selectedBy?: 'ai' | 'human' } = $props();
+    sourceEnd,
+    spanEntries,
+  }: {
+    token: ServerToken; lemmaId: string; label: string; selectedBy?: 'ai' | 'human';
+    sourceEnd: number; spanEntries: string[];
+  } = $props();
   let saving = $state(false),
     error = $state('');
   async function toggle() {
@@ -13,7 +21,7 @@
     const confirmed = [
       ...(token.selectedBy === 'human' && token.lemmaId ? [token.lemmaId] : []),
       ...token.candidates.filter((c) => c.selectedBy === 'human').map((c) => c.lemmaId),
-    ];
+    ].filter(id => spanEntries.includes(id));
     const selected = confirmed.length
       ? confirmed.includes(lemmaId)
         ? confirmed.filter((id) => id !== lemmaId)
@@ -22,14 +30,8 @@
     saving = true;
     error = '';
     try {
-      const res = await fetch(`/api/v1/tokens/${token.id}/hindi-context`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ selectedLemmaIds: selected, expectedVersion: token.contextVersion }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? 'Could not save this selection');
-      window.dispatchEvent(new CustomEvent('hindi-context-choice-changed', { detail: data.token }));
+      await confirmContext(token, selected, sourceEnd);
+      pushToast({ kind: 'success', message: confirmed.includes(lemmaId) ? 'Confirmation cleared.' : 'Entry confirmed.' });
     } catch (e) {
       error = (e as Error).message;
     } finally {

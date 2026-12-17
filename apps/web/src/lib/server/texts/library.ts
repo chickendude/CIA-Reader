@@ -1,3 +1,4 @@
+import type { Media, MediaFilter, MediaType } from '../../library/media.js';
 import { officialCatalog, catalogEntries, NOT_A_CHAPTER_BOOK_MEMBER } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
 import { scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
@@ -94,7 +95,49 @@ function clampPage(opts: { limit?: number; offset?: number }): {
 
 export type LibraryGridCard = Pick<LibraryCard,
   'id' | 'title' | 'language' | 'sourceType' | 'status' | 'visibility'
-> & { chapterCount?: number | null; progressPct?: number; isOwner?: boolean };
+> & Partial<Media> & { chapterCount?: number | null; progressPct?: number; isOwner?: boolean };
+
+
+function mediaConditions(opts: MediaFilter) {
+  return sql`WHERE true
+    ${opts.mediaType ? sql`AND "mediaType" = ${opts.mediaType}` : sql``}
+    ${opts.series ? sql`AND lower("seriesTitle") = lower(${opts.series})` : sql``}
+    ${opts.query ? sql`AND (strpos(lower(title), lower(${opts.query})) > 0
+      OR strpos(lower("seriesTitle"), lower(${opts.query})) > 0)` : sql``}`;
+}
+
+export type SeriesCard = {
+  seriesTitle: string;
+  language: LanguageCode;
+  mediaType: MediaType;
+  count: number;
+  titles: string[];
+};
+
+// Group only the titles the viewer can already see. Filtering groups after
+// aggregation keeps the full series count when a single volume matches.
+export async function listSeries(opts: MediaFilter & {
+  language?: LanguageCode; limit: number; offset: number;
+}) {
+  const { limit, offset } = clampPage(opts);
+  const items = officialCatalog(opts.language);
+  const [result] = await db.execute<{ total: number; cards: SeriesCard[] }>(sql`
+    WITH items AS (${items}), grouped AS (
+      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType", count(*)::int AS count,
+        (array_agg(title ORDER BY "seriesPosition", title, id))[1:3] AS titles
+      FROM items WHERE "seriesTitle" IS NOT NULL
+        ${opts.mediaType ? sql`AND "mediaType" = ${opts.mediaType}` : sql``}
+      GROUP BY language, "mediaType", lower("seriesTitle")
+      ${opts.query ? sql`HAVING bool_or(strpos(lower(title),lower(${opts.query})) > 0
+        OR strpos(lower("seriesTitle"),lower(${opts.query})) > 0)` : sql``}
+    ), page AS (
+      SELECT * FROM grouped ORDER BY "seriesTitle", language, "mediaType" LIMIT ${limit} OFFSET ${offset}
+    )
+    SELECT (SELECT count(*)::int FROM grouped) AS total,
+      coalesce(jsonb_agg(page ORDER BY "seriesTitle",language,"mediaType"),'[]'::jsonb) AS cards FROM page
+  `);
+  return { cards: result?.cards ?? [], totalCount: result?.total ?? 0, limit, offset };
+}
 
 /** Rank books and standalone texts together before taking a page. */
 export async function listPersonalLibrary(
@@ -290,18 +333,21 @@ export function catalogSort(value: string | null, userId?: string): CoverageSort
   return value === 'unique' ? 'unique' : 'reading';
 }
 
-export async function listOfficialBooks(opts: {
+export async function listOfficialBooks(opts: MediaFilter & {
   language?: LanguageCode; userId?: string; sort: CoverageSort; limit: number; offset: number;
 }) {
   type Card = LibraryGridCard & { stats: BookWordStats | null };
   const { limit, offset } = clampPage(opts);
-  const order = opts.sort === 'recent' ? sql`created_at DESC, id`
+  const pageBeforeScoring = Boolean(opts.series) || opts.sort === 'recent';
+  const order = opts.series ? sql`"seriesPosition", title, id` : opts.sort === 'recent' ? sql`created_at DESC, id`
     : sql`${opts.sort === 'unique' ? sql`unique_ratio` : sql`learning_ratio`} DESC NULLS LAST, title, id`;
   const hasIgnores = opts.userId ? await ensureReaderCoverage(opts.userId) : false;
   const rows = await db.execute<{ cards: Card[]; total: number }>(sql`
-    WITH catalog AS (${officialCatalog(opts.language, opts.userId)}), candidates AS (
+    WITH catalog AS (
+      SELECT * FROM (${officialCatalog(opts.language, opts.userId)}) visible ${mediaConditions(opts)}
+    ), candidates AS (
       SELECT * FROM catalog
-      ${opts.sort === 'recent' ? sql`ORDER BY created_at DESC, id LIMIT ${limit} OFFSET ${offset}` : sql``}
+      ${pageBeforeScoring ? sql`ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}` : sql``}
     ), scores AS (
       ${opts.userId ? cachedBookScores(opts.userId, hasIgnores) : sql`
         WITH entries AS (${catalogEntries()}) ${scoreBookEntries()}
@@ -315,7 +361,7 @@ export async function listOfficialBooks(opts: {
           'knownPct', round(100*s.reading_ratio,1), 'learningPct', round(100*s.learning_ratio,1),
           'uniquePct', round(100*s.unique_ratio,1)) END AS base_stats
       FROM candidates c LEFT JOIN scores s USING(id)
-      ORDER BY ${order} LIMIT ${limit} OFFSET ${opts.sort === 'recent' ? 0 : offset}
+      ORDER BY ${order} LIMIT ${limit} OFFSET ${pageBeforeScoring ? 0 : offset}
     ), members AS (
       SELECT id, id AS text_id FROM selected WHERE "chapterCount" IS NULL AND base_stats IS NOT NULL
       UNION ALL
