@@ -8,6 +8,24 @@ afterEach(() => {
 });
 
 describe('PosPill', () => {
+  it.each([
+    ['perfective', 'perf'],
+    ['imperfective', 'imp'],
+  ] as const)('abbreviates %s and keeps the full tooltip', (aspect, abbr) => {
+    const { container } = render(PosPill, { pos: 'VERB', grammar: { aspect } });
+    expect(container.querySelector('.pos-abbr')?.textContent).toBe('v ' + abbr);
+    expect(container.querySelector('[role="tooltip"]')?.textContent).toBe('verb, ' + aspect);
+  });
+
+  it('keeps motion compact and explains the full grammar on focus', () => {
+    const { container } = render(PosPill, {
+      pos: 'VERB', grammar: { aspect: 'imperfective', motion: 'multidirectional' },
+    });
+    expect(container.querySelector('.pos-abbr')?.textContent).toBe('v imp multi');
+    expect(container.querySelector('.pos-pill')?.getAttribute('aria-label'))
+      .toBe('verb, imperfective, multidirectional motion');
+  });
+
   it('renders the abbreviated form for a known UD tag', () => {
     const { container } = render(PosPill, { pos: 'NOUN' });
     const pill = container.querySelector('[data-testid="pos-pill"]');

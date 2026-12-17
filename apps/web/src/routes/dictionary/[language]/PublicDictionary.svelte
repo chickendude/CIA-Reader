@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RelatedWords from '$lib/components/dictionary/RelatedWords.svelte';
   import { grammarLabel } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
@@ -92,14 +93,15 @@
       {#if entry.meanings.length}
         <ol aria-label="Meanings">
           {#each entry.meanings as meaning}
-            <li lang={meaning.targetLanguage} dir="auto">{meaning.text}
-              {#if meaning.sourceAttribution}<small class="source">{meaning.sourceAttribution}</small>{/if}
-            </li>
+            <li lang={meaning.targetLanguage} dir="auto">{meaning.text}</li>
           {/each}
         </ol>
       {:else}
         <p>No definition available.</p>
       {/if}
+      {#key entry.id}
+        <RelatedWords {language} links={entry.relations} href={(id) => resultUrl(id, data.offset)} />
+      {/key}
       {#if entry.forms.length}
         {#key entry.id}
           <details>
@@ -135,9 +137,7 @@
   h2 { margin: 0; font-size: 1.65rem; }
   summary { cursor: pointer; font-weight: 600; }
   article { overflow-wrap: anywhere; }
-  .part-of-speech, .source { color: var(--ink-2); }
-  .part-of-speech { margin-top: 0.25rem; }
-  .source { display: block; }
+  .part-of-speech { color: var(--ink-2); margin-top: 0.25rem; }
   ol { padding-inline-start: 1.6em; list-style: decimal; }
   li + li { margin-top: 0.3em; }
 </style>

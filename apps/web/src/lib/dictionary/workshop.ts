@@ -1,4 +1,5 @@
 import type { LemmaGrammar } from './grammar.js';
+import type { Relation, RelationReview, RelatedWord } from './relations.js';
 export const partsOfSpeech = {
   NOUN: 'noun',
   PROPN: 'proper noun',
@@ -60,6 +61,8 @@ export function formatAlternativeHeadwords(words: string[], hidden: string[] = [
 export type Draft = LemmaGrammar & {
   id: string | null;
   version: string;
+  relations?: (Relation & { target?: Match })[];
+  reviewed?: RelationReview[];
   lemma: string;
   pos: string;
   meaning: string;
@@ -77,6 +80,7 @@ export function emptyDraft(lemma = '', pos = 'NOUN'): Draft {
   return {
     id: null,
     version: '',
+    relations: [],
     lemma,
     pos,
     meaning: '',
@@ -91,6 +95,8 @@ export function emptyDraft(lemma = '', pos = 'NOUN'): Draft {
 }
 export type Match = LemmaGrammar & { id: string; englishLoan?: boolean; lemma: string; alternativeHeadwords?: string[]; pos: string; meaning: string };
 export type WorkshopWord = {
+  related?: RelatedWord[];
+  reviews?: RelationReview[];
   draft: Draft;
   external: string;
   evidence: Excerpt[];

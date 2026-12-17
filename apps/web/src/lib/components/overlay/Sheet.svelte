@@ -23,6 +23,7 @@
     title?: string;
     /** Sheet width on >=960px. Bottom-sheet on <960px ignores this. */
     width?: number;
+    sideShadow?: string;
     /** Sheet maximum height as a CSS length on <960px (bottom mode). */
     maxHeight?: string;
     /** When `false`, the backdrop captures clicks (so clicking outside
@@ -40,6 +41,7 @@
     onClose,
     title = '',
     width = 380,
+    sideShadow,
     maxHeight = '85dvh',
     dimmed = true,
     header,
@@ -110,6 +112,7 @@
       aria-modal="true"
       aria-labelledby={title ? 'sheet-title' : undefined}
       style:--sheet-width="{width}px"
+      style:--sheet-side-shadow={sideShadow}
       style:--sheet-max-height={maxHeight}
       style:--sheet-kb-inset="{kbInsetPx}px"
     >
@@ -190,7 +193,7 @@
       right: 0;
       bottom: 0;
       width: var(--sheet-width);
-      box-shadow: -8px 0 32px rgba(0, 0, 0, 0.18);
+      box-shadow: var(--sheet-side-shadow, -8px 0 32px rgba(0, 0, 0, 0.18));
       border-radius: 0;
     }
     /* Slide-in only animates for modal-style (dimmed) sheets. The

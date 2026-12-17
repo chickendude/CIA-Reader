@@ -85,9 +85,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
       { id: locals.user.id, role: locals.user.role },
       params.id,
     );
-    // Attach the same provenance discriminator the public translation
-    // endpoint exposes so the editor renders the same badge as
-    // the reader pop-up will.
+    // Moderators can distinguish personal notes from community submissions.
     const editorViewer = { id: locals.user.id };
     // Pull the forms list + paradigm catalog in parallel; both are
     // small reads and the section needs them on first render.

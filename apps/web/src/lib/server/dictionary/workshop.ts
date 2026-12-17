@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+import { relationTypes } from '$lib/dictionary/relations';
+import { relatedWords, pendingReviews, saveRelations, moveRelations } from './relations';
 import { genders, animacies, aspects, motions, lemmaGrammar, type LemmaGrammar } from '$lib/dictionary/grammar';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
@@ -27,8 +30,14 @@ export function draftInputFor(language: LanguageCode) {
     })
     .passthrough();
   return z.object({
-    id: z.string().uuid().nullable(),
+    id: z.string().uuid().toLowerCase().nullable(),
     version: z.string(),
+    relations: z.array(z.object({
+      targetId: z.string().uuid().toLowerCase(),
+      type: z.enum(relationTypes),
+      note: z.string().trim().max(240).nullish().transform((s) => s || null),
+    })).optional(),
+    reviewed: z.array(z.object({ type: z.enum(relationTypes), spelling: word })).optional(),
     lemma: word,
     pos: z
       .string()
@@ -115,9 +124,13 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
   const { entry, forms } = row;
   const inventory = entry.form_inventory ?? null;
   const included = new Set(inventory?.slots.filter((s) => s.include).flatMap((s) => s.forms));
+  const related = await relatedWords(conn, id);
+  const reviews = await pendingReviews(conn, id);
+  const relations = related.map(({ type, targetId, note }) => ({ type, targetId, note }));
   const draft: Draft = {
     id,
-    version: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
+    relations,
+    version: createHash('sha256').update(JSON.stringify([row, relations, reviews])).digest('hex'),
     lemma: row.lemma,
     pos: row.pos,
     ...lemmaGrammar(row),
@@ -132,10 +145,10 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
     inventory,
     excerpts: entry.workshop_excerpts ?? [],
   };
-  return { draft, entry, external: row.external };
+  return { draft, related, reviews, entry, external: row.external };
 }
 export async function getWorkshopWord(id: string, language: LanguageCode) {
-  const { draft, entry, external } = await readEntry(language, id);
+  const { draft, related, reviews, entry, external } = await readEntry(language, id);
   const uses =
     await db.execute<Match>(sql`SELECT id,headword lemma,pos,gender,animacy,aspect,motion,coalesce(gloss_default,'') meaning
     FROM lemmas WHERE language=${language} AND headword=${draft.lemma} ORDER BY pos`);
@@ -155,6 +168,8 @@ export async function getWorkshopWord(id: string, language: LanguageCode) {
   );
   return {
     draft,
+    related,
+    reviews,
     external,
     uses: [...uses],
     group,
@@ -337,16 +352,42 @@ export async function previewPhrase(
   return { forms };
 }
 
+function lexicalFields(d: Draft) {
+  const copy = { ...d };
+  delete copy.relations;
+  delete copy.reviewed;
+  // The editor sends null for unselected properties that the stored draft omits.
+  for (const key of ['gender', 'animacy', 'aspect', 'motion'] as const) {
+    if (copy[key] == null) delete copy[key];
+  }
+  return copy;
+}
+
 export async function saveDraft(d: Draft, actor: string, language: LanguageCode) {
   return db.transaction(async (tx) => {
     const id = d.id ?? randomUUID();
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtext(${'workshop:' + language}),hashtext(${d.lemma}))`,
     );
-    if (d.id) await tx.execute(sql`SELECT id FROM lemmas WHERE id=${id} FOR UPDATE`);
+    // Acquire locks in the same order when both ends are being edited.
+    const ids = [id, ...(d.relations ?? []).map((link) => link.targetId)];
+    await tx.execute(sql`SELECT id FROM lemmas WHERE language=${language}
+      AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+      ORDER BY id FOR UPDATE`);
     const current = d.id ? await readEntry(language, id, tx) : null;
     if (current && current.draft.version !== d.version)
       error(409, 'This entry changed since you opened it. Reopen it before saving.');
+    const saveLinks = () => saveRelations(tx, language, id, d, current?.draft.relations ?? []);
+    const linksChanged = d.reviewed?.length ||
+      (d.relations && !isDeepStrictEqual(d.relations, current?.draft.relations));
+    if (current && linksChanged && isDeepStrictEqual(lexicalFields(current.draft), lexicalFields(d))) {
+      await saveLinks();
+      await tx.insert(schema.lemmaEditHistory).values({
+        lemmaId: id, editorId: actor, changeType: 'lemma_update', reason: 'Related words',
+        change: { before: current.draft, after: d },
+      });
+      return id;
+    }
     if (
       !current || current.draft.lemma !== d.lemma ||
       current.draft.pos !== d.pos || current.draft.meaning !== d.meaning
@@ -379,6 +420,7 @@ export async function saveDraft(d: Draft, actor: string, language: LanguageCode)
         source: 'curator',
         curatorLocked: true,
       });
+    await saveLinks();
     const formList = JSON.stringify(entry.forms);
     await tx.execute(
       sql`DELETE FROM lemma_forms WHERE lemma_id=${id} AND quarantined_at IS NULL AND NOT (${formList}::text::jsonb ? surface)`,
@@ -599,5 +641,6 @@ export async function mergeWorkshopWords(
     },
     reason: 'Dictionary workshop',
   });
+  await moveRelations(tx, id, target);
   await tx.execute(sql`DELETE FROM lemmas WHERE id=${id}`);
 }

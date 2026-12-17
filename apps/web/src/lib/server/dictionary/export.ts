@@ -8,12 +8,13 @@
  * translations are viewer-private and intentionally excluded — the extension can
  * fetch those live if ever needed.
  *
- * Two flat queries + an in-memory join keep this cheap and easy to unit-test
+ * Flat queries + an in-memory join keep this cheap and easy to unit-test
  * against a mocked `db`. The shape is deliberately compact (short keys) because
  * the payload ships over the wire and into IndexedDB.
  */
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
-import { and, eq } from 'drizzle-orm';
+import type { Relation } from '../../dictionary/relations.js';
+import { and, eq, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -33,6 +34,7 @@ export type ExportedLemma = LemmaGrammar & {
   gloss: string | null;
   /** Global frequency rank (1 = most frequent); null when unranked. */
   freq: number | null;
+  relations?: Relation[];
   translations: ExportedTranslation[];
 };
 
@@ -91,6 +93,18 @@ export async function buildDictionaryExport(
     byLemma.set(t.targetId, list);
   }
 
+  const links = await db.execute<Pick<Relation, 'type' | 'note'> & { a: string; b: string }>(sql`
+    SELECT a,b,type,note FROM lemma_relations r JOIN lemmas l ON l.id=r.a
+    WHERE l.language=${language} AND NOT removed ORDER BY a,b,type`);
+  const relations = new Map<string, Relation[]>();
+  for (const { a,b,type,note } of links) {
+    for (const [id,targetId] of [[a,b],[b,a]] as const) {
+      const list = relations.get(id) ?? [];
+      list.push({ type, targetId, note });
+      relations.set(id,list);
+    }
+  }
+
   const lemmas: ExportedLemma[] = lemmaRows.map((l) => ({
     id: l.id,
     headword: l.headword,
@@ -98,6 +112,7 @@ export async function buildDictionaryExport(
     ...lemmaGrammar(l),
     gloss: l.gloss,
     freq: l.freq,
+    ...(relations.has(l.id) && { relations: relations.get(l.id) }),
     translations: byLemma.get(l.id) ?? [],
   }));
 

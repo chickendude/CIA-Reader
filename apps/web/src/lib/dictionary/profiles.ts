@@ -3,6 +3,7 @@ import { genders, animacies, aspects, motions, type GrammarChoices } from './gra
 import { hindiReviewHref } from './hindi-review-link';
 import { hindiPatterns, normalizeHindiForm } from './hindi-patterns';
 import { partsOfSpeech, type Inventory } from './workshop';
+import { relatedWord, russianCounterparts, type RelationRule } from './relations';
 
 export interface DictionaryPattern {
   id: string;
@@ -13,6 +14,7 @@ export interface DictionaryPattern {
 }
 
 interface DictionaryProfile {
+  relations: RelationRule[];
   patterns: (lemma: string, pos: string, current: string) => { id: string; label: string }[];
   normalize: (word: string) => string;
   partsOfSpeech: Record<string, string>;
@@ -33,6 +35,7 @@ interface DictionaryProfile {
 
 export function savedFormProfile(rules: DictionaryPattern[] = []): DictionaryProfile {
   return {
+    relations: [relatedWord],
     grammar: {},
     spellingKey: (word) => word.toLowerCase(),
     strictPartsOfSpeech: false,
@@ -79,6 +82,7 @@ const russianVerb = { aspect: aspects, motion: motions };
 const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
   ru: {
     ...savedForms,
+    relations: [...russianCounterparts, relatedWord],
     grammar: { NOUN: russianNoun, PROPN: russianNoun, VERB: russianVerb, AUX: russianVerb },
     spellingKey: (word) => word.toLowerCase().replace(/\u0301/gu, ''),
   },

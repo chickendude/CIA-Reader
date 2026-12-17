@@ -38,6 +38,10 @@ function listSources(): void {
 
 async function main(): Promise<void> {
   const arg = process.argv[2];
+  if (arg === '--relations-only') {
+    console.log('[import] Russian references', await repo.resolveRussianRelations());
+    return;
+  }
   if (arg === '--list' || arg === '-l') {
     listSources();
     return;

@@ -610,6 +610,13 @@
       "when": 1797522106000,
       "tag": "0086_language_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797522107000,
+      "tag": "0087_lemma_relations",
+      "breakpoints": true
     }
   ]
 }

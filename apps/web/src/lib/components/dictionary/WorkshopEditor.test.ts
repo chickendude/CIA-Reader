@@ -126,3 +126,33 @@ it('keeps Hindi gender optional with only masculine and feminine available', () 
   expect(screen.queryByRole('combobox', { name: 'Animacy' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Verb of motion' })).toBeNull();
 });
+
+it('keeps a reviewed counterpart in the draft with its usage note until save', async () => {
+  const draft = emptyDraft('прочита́ть', 'VERB');
+  const review = { spelling: 'читать', type: 'aspect' as const };
+  const target = { id: 'target', lemma: 'чита́ть', pos: 'VERB', aspect: 'imperfective', meaning: 'to read' };
+  const word = { draft, external: '', uses: [], group: [], evidence: [], reviews: [review] };
+  vi.mocked(workshop).mockClear().mockImplementation(async action => {
+    if (action === 'search') return [target, { ...target, id: 'noun', pos: 'NOUN' }];
+    return action === 'patterns' ? [] : { forms: {}, draft };
+  });
+  render(WorkshopEditor, {
+    language: 'ru', word, draft, working: false, observed: '', review: false,
+    onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Review читать' }));
+  const choice = await screen.findByRole('button', { name: /чита́ть verb imperfective to read/ });
+  expect(screen.queryByRole('button', { name: /чита́ть noun/ })).toBeNull();
+  await fireEvent.click(choice);
+  const note = screen.getByRole('textbox', { name: 'Usage note for чита́ть' });
+  expect(note.closest('details')?.open).toBe(true);
+  await fireEvent.input(note, { target: { value: 'Reading a book' } });
+  expect(vi.mocked(workshop).mock.calls.some(([action]) => action === 'save')).toBe(false);
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({
+      relations: [expect.objectContaining({ type: 'aspect', targetId: 'target', note: 'Reading a book' })],
+      reviewed: [review],
+    }),
+  }, undefined, 'ru');
+});

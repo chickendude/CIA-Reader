@@ -1,3 +1,4 @@
+import { relatedWords } from './relations.js';
 import { error } from '@sveltejs/kit';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { sql } from 'drizzle-orm';
@@ -24,18 +25,17 @@ export async function publicDictionaryEntry(language: LanguageCode, id: string) 
       ORDER BY surface
     ) AS forms FROM lemmas l LEFT JOIN dictionary_entries e ON e.lemma_id=l.id WHERE l.id=${id}`);
   const definitions = [...result.translations.official, ...result.translations.community]
-    .map(({ body, targetLanguage, sourceAttribution }) => ({ body, targetLanguage, sourceAttribution }));
+    .map(({ body, targetLanguage }) => ({ body, targetLanguage }));
   const gloss = result.lemma.glossDefault;
   if (gloss && !definitions.some((d) => d.body === gloss) &&
     result.translations.official.filter((d) => d.targetLanguage === 'en').map((d) => d.body).join('; ') !== gloss) {
-    definitions.unshift({ body: gloss, targetLanguage: 'en', sourceAttribution: null });
+    definitions.unshift({ body: gloss, targetLanguage: 'en' });
   }
   return {
+    relations: await relatedWords(db, id),
     ...result.lemma, forms: details?.forms ?? [], paradigm: details?.paradigm ?? null,
-    meanings: definitions.flatMap(({ body, targetLanguage, sourceAttribution }) =>
-      splitMeanings(body).map((text, index, senses) => ({
-        text, targetLanguage, sourceAttribution: index === senses.length - 1 ? sourceAttribution : null,
-      })),
+    meanings: definitions.flatMap(({ body, targetLanguage }) =>
+      splitMeanings(body).map((text) => ({ text, targetLanguage })),
     ),
   };
 }

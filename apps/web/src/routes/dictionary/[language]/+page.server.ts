@@ -3,7 +3,7 @@ import { error } from '@sveltejs/kit';
 import { z } from 'zod';
 import { canEditDictionary } from '$lib/server/dictionary/permissions.js';
 import { loadWorkshop, workshopLanguage } from '$lib/server/dictionary/workshop-page';
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, listDictionaryLemmas, publicLemma } from '$lib/server/dictionary/browse.js';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, dictionarySearchResult, listDictionaryLemmas } from '$lib/server/dictionary/browse.js';
 import { publicDictionaryEntry } from '$lib/server/dictionary/public-entry';
 import type { PageServerLoad } from './$types';
 
@@ -32,7 +32,7 @@ export const load: PageServerLoad = async ({ params, url, locals }) => {
   return {
     language, canEdit, staff: null,
     entry: selected ? await publicDictionaryEntry(code, selected) : null,
-    lemmas: result.lemmas.map(publicLemma),
+    lemmas: result.lemmas.map(dictionarySearchResult),
     totalCount: result.totalCount, limit: result.limit, offset: result.offset,
     usedRomanizationTransliteration: result.usedRomanizationTransliteration,
     usedNuktaFallback: result.usedNuktaFallback, effectiveQuery: result.effectiveQuery,

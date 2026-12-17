@@ -578,7 +578,7 @@
         {#each data.translations as t, i (t.id)}
           <li>
             <div class="meta">
-              {#if !data.hindi}<ProvenanceBadge provenance={t.provenance} />{/if}
+              {#if !data.hindi && t.source === 'user'}<ProvenanceBadge provenance={t.provenance} />{/if}
               <span class="muted">{t.targetLanguage}</span>
               {#if t.hidden}<span class="tag warn">hidden</span>{/if}
               {#if data.translations.length > 1}

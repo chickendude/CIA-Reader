@@ -396,6 +396,26 @@ export const lemmas = pgTable(
   }),
 );
 
+export const lemmaRelations = pgTable('lemma_relations', {
+  a: uuid('a').notNull().references(() => lemmas.id, { onDelete: 'cascade' }),
+  b: uuid('b').notNull().references(() => lemmas.id, { onDelete: 'cascade' }),
+  type: text('type').notNull(),
+  note: text('note'),
+  source: text('source').notNull(),
+  removed: boolean('removed').notNull().default(false),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.a, t.b, t.type] }),
+  reverse: index('lemma_relations_b_idx').on(t.b),
+}));
+
+export const lemmaRelationReviews = pgTable('lemma_relation_reviews', {
+  lemmaId: uuid('lemma_id').notNull().references(() => lemmas.id, { onDelete: 'cascade' }),
+  type: text('type').notNull(),
+  spelling: text('spelling').notNull(),
+  source: text('source').notNull(),
+  reviewed: boolean('reviewed').notNull().default(false),
+}, (t) => ({ pk: primaryKey({ columns: [t.lemmaId, t.type, t.spelling] }) }));
+
 /**
  * Recorded word forms connect an inflected spelling to its dictionary entry and help find other
  * occurrences of a correction.

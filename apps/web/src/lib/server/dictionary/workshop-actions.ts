@@ -13,6 +13,7 @@ import {
   groupUses,
   mergeWorkshopWords,
 } from './workshop';
+import { reviewQueue } from './relations';
 import { workshopQueue } from '$lib/server/dictionary/workshop-queue';
 import { generateForms, listParadigmsForLemma, loadParadigm } from './paradigms';
 import { deleteLemma } from '$lib/server/dictionary/curator';
@@ -44,6 +45,7 @@ const workshopInput = (language: LanguageCode) =>
       limit,
       offset: z.number().int().nonnegative().default(0),
     }),
+    z.object({ action: z.literal('relationQueue'), query, limit, offset: z.number().int().nonnegative() }),
     z.object({ action: z.literal('word'), id }),
     z.object({ action: z.literal('save'), draft: draftInputFor(language) }),
     z.object({
@@ -91,6 +93,8 @@ export async function workshopAction(language: LanguageCode, { request, locals }
   const adapter = workshopAdapter(language);
   try {
     switch (p.action) {
+      case 'relationQueue':
+        return json(await reviewQueue(db, language, p.query, p.limit, p.offset));
       case 'patterns': {
         const patterns = await listParadigmsForLemma(language, p.pos);
         return json(patterns.map(({ id, name }) => ({ id, label: name })));

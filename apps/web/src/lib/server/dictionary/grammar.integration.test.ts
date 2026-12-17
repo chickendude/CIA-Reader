@@ -12,6 +12,7 @@ import { listDictionaryLemmas } from './browse';
 import { buildDictionaryExport } from './export';
 import { liveDictionaryMatches } from './live-matches';
 import { getLemmaTranslations } from './lookups';
+import { publicDictionaryEntry } from './public-entry';
 
 const state = vi.hoisted(() => ({ db: undefined as unknown as DB }));
 vi.mock('../db/index.js', async () => ({
@@ -68,6 +69,14 @@ it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader an
       expect(matches.map(row => row.id)).toEqual([exact, id]);
 
       const verb = await save({ ...emptyDraft('тест-идти́', 'VERB'), aspect: 'imperfective' });
+      await tx.insert(schema.translations).values({
+        targetId: verb, targetType: 'lemma', source: 'official_dictionary',
+        body: 'to go; to walk', targetLanguage: 'en', sourceAttribution: 'Wiktionary',
+      });
+      expect((await publicDictionaryEntry('ru', verb)).meanings).toEqual([
+        { text: 'to go', targetLanguage: 'en' },
+        { text: 'to walk', targetLanguage: 'en' },
+      ]);
       const { draft } = await getWorkshopWord(verb, 'ru');
       await save({ ...draft, motion: 'unidirectional' });
       const properties = { aspect: 'imperfective', motion: 'unidirectional' };

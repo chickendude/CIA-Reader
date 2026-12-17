@@ -87,6 +87,7 @@ const deleteFn = vi.fn(() => makeDeleteChain());
 
 vi.mock('../db/index.js', () => ({
   db: {
+    transaction: (run: (tx: unknown) => unknown) => run({ execute: vi.fn(), delete: deleteFn }),
     select: () => selectFn(),
     update: () => updateFn(),
     insert: () => insertFn(),

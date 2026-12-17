@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RelationEditor from './RelationEditor.svelte';
   import { genderLabels, grammarLabel } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords, visibleAlternatives } from '$lib/dictionary/headwords';
@@ -92,8 +93,9 @@
     otherFormsText = text;
     draft.other = split(text, /[,\n]/u);
   }
+  const previewInput = $derived(JSON.stringify({ ...draft, relations: undefined, reviewed: undefined }));
   $effect(() => {
-    const d: Draft = JSON.parse(JSON.stringify(draft));
+    const d: Draft = JSON.parse(previewInput);
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
       if (!d.lemma.trim()) {
@@ -388,6 +390,7 @@
       oncancel={sheet ? () => { draft.meaning = word.draft.meaning; } : undefined}
       onsave={saveMeaning} />
   </div>
+  <RelationEditor {language} {word} bind:draft {onopen} />
   <fieldset id="inflection">
     <legend>Inflection pattern</legend>
     <nav>

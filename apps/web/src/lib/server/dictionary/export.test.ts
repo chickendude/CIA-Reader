@@ -5,7 +5,7 @@ let queue: unknown[][] = [];
 
 vi.mock('../db/index.js', () => {
   const chain: Record<string, unknown> = {};
-  for (const m of ['select', 'from', 'where', 'innerJoin']) {
+  for (const m of ['execute', 'select', 'from', 'where', 'innerJoin']) {
     chain[m] = () => chain;
   }
   (chain as { then: unknown }).then = (resolve: (v: unknown) => void) =>

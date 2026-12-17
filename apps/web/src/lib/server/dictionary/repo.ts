@@ -106,5 +106,6 @@ export interface DictionaryRepo {
 
   insertMissingForms(lemmaId: string, forms: FormUpsertPayload[]): Promise<number>;
 
+  resolveRussianRelations?(): Promise<{ links: number; reviews: number }>;
   recordImportRun(audit: ImportRunAudit): Promise<void>;
 }

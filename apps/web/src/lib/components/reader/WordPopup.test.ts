@@ -74,6 +74,49 @@ function makeToken(overrides: Partial<ServerToken> = {}): ServerToken {
   };
 }
 
+it('opens a counterpart and returns without changing the selected token', async () => {
+  const token = makeToken({ lemmaId: 'a', surface: 'иду', status: 'known' });
+  const onClose = vi.fn();
+  const request = vi.fn(async (url: string) => {
+    const first = url.includes('/a/');
+    return Response.json({
+      lemma: { id: first ? 'a' : 'b', headword: first ? 'идти́' : 'ходи́ть', pos: 'VERB' },
+      studyStatus: first ? 'known' : 'learning',
+      translations: { official: [], personal: [], community: [] },
+      relations: first ? [{
+        type: 'motion', targetId: 'b', note: 'On foot',
+        target: { id: 'b', lemma: 'ходи́ть', pos: 'VERB', meaning: 'walk', aspect: 'imperfective', motion: 'multidirectional' },
+      }, {
+        type: 'aspect', targetId: 'c', note: null,
+        target: { id: 'c', lemma: 'пойти́', pos: 'VERB', meaning: 'go', aspect: 'perfective' },
+      }, {
+        type: 'related', targetId: 'd', note: null,
+        target: { id: 'd', lemma: 'ход', pos: 'NOUN', meaning: 'movement' },
+      }] : [],
+    });
+  });
+  vi.stubGlobal('fetch', request);
+  try {
+    render(WordPopup, { token, language: 'ru', isOwner: false, onClose });
+    const group = await screen.findByRole('region', { name: 'Counterparts' });
+    expect(group.querySelectorAll('h3')).toHaveLength(1);
+    expect([...group.querySelectorAll('.pos-abbr')].map(el => el.textContent))
+      .toEqual(['v perf', 'v imp multi']);
+    expect(group.textContent).toContain('On foot');
+    const summary = screen.getByText('Related words');
+    expect(summary.closest('details')?.open).toBe(false);
+    await fireEvent.click(await screen.findByRole('button', { name: 'ходи́ть' }));
+    await waitFor(() => expect((screen.getByTestId('headword-input') as HTMLInputElement).value).toBe('ходи́ть'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Back to идти́' }));
+    expect(await screen.findByText('Counterparts')).toBeTruthy();
+    expect((screen.getByTestId('headword-input') as HTMLInputElement).value).toBe('идти́');
+    expect(token).toMatchObject({ lemmaId: 'a', status: 'known' });
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('copies the source sentence for the current selection, including punctuation', async () => {
   const chapterTokens = ['पहले', '।', ' ', 'एक', ' ', 'बात', '!', ' ', 'फिर', '।'].map(
     (surface, idx) => makeToken({ id: String(idx), idx, surface, isWord: /\p{L}/u.test(surface) }),
@@ -628,6 +671,7 @@ describe('WordPopup — definition-language filter (Basque dictionary)', () => {
     expect(list.textContent).toContain('house');
     expect(list.textContent).toContain('casa');
     expect(list.textContent).toContain('eraikin bat');
+    expect(list.textContent).not.toContain('Wiktionary');
     // Each row is badged with its definition language.
     expect(list.textContent).toContain('Spanish');
     expect(list.textContent).toContain('Euskara');
@@ -1146,41 +1190,41 @@ describe('WordPopup — sentence translation', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('translates the sentence on demand and shows the result', async () => {
+  it('translates from the icon beside Copy without a separate translations heading', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: unknown) => {
+      vi.fn(async (input: unknown, init?: RequestInit) => {
         const url = String(input);
         if (url.includes('/translate-sentence')) {
+          if (JSON.parse(String(init?.body)).cachedOnly) return jres({ translation: null });
           return jres({ sentence: 'Portuetxe kalea.', translation: 'Portuetxe street.' });
         }
         if (url.includes('/frequency')) return jres({ book: 0, text: 0 });
         return jres(LEMMA);
       }),
     );
+    const token = makeToken({
+      surface: 'etxe',
+      lemmaId: 'lem-1',
+      chapterId: '22222222-2222-2222-2222-222222222222',
+    });
     render(WordPopup, {
-      token: makeToken({
-        surface: 'etxe',
-        lemmaId: 'lem-1',
-        chapterId: '22222222-2222-2222-2222-222222222222',
-      }),
+      token,
+      chapterTokens: [token],
       language: 'eu',
       isOwner: false,
       onClose: vi.fn(),
     });
-    await waitFor(() => {
-      expect(
-        document.body.querySelector('[data-testid="translate-sentence-btn"]'),
-      ).not.toBeNull();
-    });
-    document.body
-      .querySelector<HTMLButtonElement>('[data-testid="translate-sentence-btn"]')!
-      .click();
-    await waitFor(() => {
-      expect(
-        document.body.querySelector('[data-testid="sentence-translate"]')!.textContent,
-      ).toContain('Portuetxe street.');
-    });
+    await screen.findByRole('list', { name: 'Translations' });
+    expect(screen.queryByRole('heading', { name: /Translations/ })).toBeNull();
+    const translate = screen.getByRole('button', { name: 'Translate sentence' });
+    expect(translate.nextElementSibling).toBe(screen.getByRole('button', { name: 'Copy sentence' }));
+    expect(translate.querySelector('svg')).not.toBeNull();
+    expect(translate.textContent?.trim()).toBe('');
+    expect(screen.queryByTestId('sentence-translate')).toBeNull();
+    await fireEvent.click(translate);
+    expect(await screen.findByText('Portuetxe street.')).toBeTruthy();
+    expect(screen.queryByTestId('translate-sentence-btn')).toBeNull();
   });
 
   it('hides the button for client tokens without a chapter id', async () => {
@@ -2354,7 +2398,9 @@ it('shows common gender and animacy beside the Russian part of speech', async ()
       token: makeToken({ surface: 'сироту', lemmaId: lemma.id, features: { Case: 'Acc' } }),
       language: 'ru', isOwner: false, onClose: vi.fn(),
     });
-    expect((await screen.findByTestId('pos-pill')).textContent).toContain('n m/f, animate');
+    const pill = await screen.findByTestId('pos-pill');
+    expect(pill.querySelector('.pos-abbr')?.textContent).toBe('n m/f anim');
+    expect(pill.getAttribute('aria-label')).toBe('noun, common, animate');
     const headword = screen.getByTestId('headword-input') as HTMLInputElement;
     expect(headword.closest('[lang]')?.getAttribute('lang')).toBe('ru');
     expect(headword.value).toBe('сирота́');

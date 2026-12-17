@@ -3,7 +3,7 @@
 -->
 <script lang="ts">
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
-  import { grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
+  import { genderLabels, grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import { posAbbr, posFullName } from './pos-labels.js';
 
   interface Props {
@@ -14,8 +14,16 @@
 
   let { pos, grammar, class: extraClass = '' }: Props = $props();
 
-  const abbr = $derived(posAbbr(pos));
-  const label = $derived(grammar && grammarLabel(grammar));
+  const aspectLabels = { perfective: 'perf', imperfective: 'imp', biaspectual: 'biasp' };
+  const motionLabels = { unidirectional: 'uni', multidirectional: 'multi', unspecified: 'mot' };
+  const animacyLabels = { animate: 'anim', inanimate: 'inan' };
+  const label = $derived([
+    posAbbr(pos),
+    grammar?.gender && genderLabels[grammar.gender],
+    grammar?.animacy && animacyLabels[grammar.animacy],
+    grammar?.aspect && aspectLabels[grammar.aspect],
+    grammar?.motion && motionLabels[grammar.motion],
+  ].filter(Boolean).join(' '));
   const fullName = $derived([posFullName(pos), grammar && grammarLabel(grammar, true)].filter(Boolean).join(', '));
 </script>
 
@@ -25,7 +33,7 @@
   label={fullName}
   data-pos={pos}
 >
-  <span class="pos-abbr">{label ? abbr + ' ' + label : abbr}</span>
+  <span class="pos-abbr">{label}</span>
 </Tooltip>
 
 <style>

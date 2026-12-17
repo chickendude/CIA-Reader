@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RelatedWords from '$lib/components/dictionary/RelatedWords.svelte';
+  import type { RelatedWord } from '$lib/dictionary/relations';
   import { grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
@@ -61,6 +63,7 @@
   };
 
   type LemmaPayload = {
+    relations?: RelatedWord[];
     studyStatus?: ServerToken['status'];
     canEdit?: boolean;
     lemma: LemmaGrammar & {
@@ -461,6 +464,7 @@
     adminRefLoading = false;
     adminRefSearch = '';
     adminRefSuggestions = [];
+    relationHistory = [];
     headwordEdited = false;
     internalResults = [];
     sentenceTranslation = null;
@@ -568,6 +572,7 @@
   // reference lookup — a recovery path when the NLP parsed the wrong lemma.
   type InternalHit = LemmaGrammar & { id: string; headword: string; alternativeHeadwords?: string[]; pos: string; glossDefault: string | null };
   let headwordInput = $state('');
+  let relationHistory = $state<InternalHit[]>([]);
   let headwordEdited = $state(false);
   let internalResults = $state<InternalHit[]>([]);
   let internalSearchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -763,6 +768,11 @@
   // Clicking an internal result (or pressing Enter on the top one) loads that
   // lemma and closes the suggestion list.
   async function selectInternalLemma(hit: InternalHit): Promise<void> {
+    relationHistory = [];
+    await showEntry(hit);
+  }
+
+  async function showEntry(hit: InternalHit) {
     headwordInput = hit.headword;
     headwordEdited = true;
     internalResults = [];
@@ -805,15 +815,6 @@
       void markStatus('ignored');
     }
   }
-
-  const allTranslations = $derived(() => {
-    if (!payload) return [];
-    return [
-      ...payload.translations.personal,
-      ...payload.translations.official,
-      ...payload.translations.community,
-    ];
-  });
 
   // ---- Definition-language filter (Basque dictionary) -------------
   // Each translation is glossed in some language (`targetLanguage`).
@@ -1426,7 +1427,7 @@
     // Capture the mined sentence when we have reading context (server tokens
     // carry chapterId; the API reconstructs the sentence around this token).
     const context =
-      token.chapterId != null ? { chapterId: token.chapterId, tokenIdx: token.idx } : {};
+      token.chapterId != null && lemmaId === token.lemmaId ? { chapterId: token.chapterId, tokenIdx: token.idx } : {};
     try {
       const res = await fetch(`/api/v1/me/known-lemmas/${lemmaId}`, {
         method: 'PATCH',
@@ -1484,6 +1485,18 @@
      while a word is locked in the panel.
      The panel is always open on desktop (static right column) and
      conditional on mobile (slides up only when a word is picked). -->
+{#snippet relatedEntries()}
+    {#if payload?.relations?.length}
+      {#key payload.lemma.id}
+        <RelatedWords {language} links={payload.relations} disabled={loadingLookup} onopen={(target) => {
+          if (!payload) return;
+          relationHistory.push(payload.lemma);
+          void showEntry({ ...target, headword: target.lemma, glossDefault: target.meaning });
+        }} />
+      {/key}
+    {/if}
+{/snippet}
+
 {#snippet personalEditor(entry: LemmaPayload)}
   <section class="sp-primary" data-testid="primary-translation">
     {#if !entry.canEdit}
@@ -1562,23 +1575,40 @@
         {#if bookFrequency !== null}
           <BookFrequency count={bookFrequency} />
         {/if}
+        {#if token.chapterId && token.isWord && !isNumberToken && !sentenceTranslation}
+          {@const label = translating ? 'Translating sentence…' : 'Translate sentence'}
+          <Button
+            variant="text"
+            class="sp-header-button"
+            aria-label={label}
+            title={label}
+            aria-busy={translating}
+            data-testid="translate-sentence-btn"
+            onclick={translateSentence}
+            disabled={translating}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 5h12M8 2v3M12 5c-1 5-4 9-9 12M5 8c1.5 3 3.5 5 6 6.5M12 22l5-12 5 12M14 18h6" />
+            </svg>
+          </Button>
+        {/if}
         {#if sentenceContext}
-          <button type="button" class="sp-header-button" aria-label="Copy sentence" title="Copy sentence" onclick={copySentence}>
+          <Button variant="text" class="sp-header-button" aria-label="Copy sentence" title="Copy sentence" onclick={copySentence}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <rect x="8" y="8" width="12" height="13" rx="2" />
               <path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" />
             </svg>
-          </button>
+          </Button>
         {/if}
-        <button
-          type="button"
+        <Button
+          variant="text"
           class="sp-header-button"
           aria-label="Close"
           title="Close"
           onclick={onClose}
         >
           ×
-        </button>
+        </Button>
       </div>
       {#if wordCropStyle}
         <!-- PDF reader: crop of the word from the page image, so a
@@ -1591,6 +1621,12 @@
           role="img"
           aria-label="Word as it appears on the page"
         ></div>
+      {/if}
+      {#if relationHistory.length}
+        <Button variant="text" disabled={loadingLookup} onclick={() => {
+          const previous = relationHistory.pop();
+          if (previous) void showEntry(previous);
+        }}>Back to {relationHistory.at(-1)?.headword}</Button>
       {/if}
       {#if token.numberForms}
         <h2 class="sp-word num-title">
@@ -1636,13 +1672,15 @@
             {#if payload && headwordInput === payload.lemma.headword && payload.lemma.alternativeHeadwords?.length}
               <span class="sp-alternative-headwords" lang={language} dir="auto">/ {payload.lemma.alternativeHeadwords.join(' / ')}</span>
             {/if}
+            {#if payload}
+              <PosPill pos={payload.lemma.pos} grammar={payload.lemma} class="sp-pos-pill" />
+            {/if}
             {#if payload?.lemma.romanization && headwordInput === payload.lemma.headword}
               <span class="sp-roman">{payload.lemma.romanization}</span>
             {/if}
           </span>
           {#if payload}
             {#if payload.lemma.englishLoan && headwordInput === payload.lemma.headword}<EnglishLoanFlag />{/if}
-            <PosPill pos={payload.lemma.pos} grammar={payload.lemma} class="sp-pos-pill" />
             {#if token.selectionStatus === 'needs_review'}<small>Selection needs review</small>{/if}
           {/if}
           {#if internalResults.length > 0}
@@ -1671,7 +1709,8 @@
   {/if}
 {/snippet}
 
-<Sheet open={sheetOpen} onClose={onClose} header={token && !isDesktop ? wordHeader : undefined} dimmed={false}>
+<Sheet open={sheetOpen} onClose={onClose} header={token && !isDesktop ? wordHeader : undefined}
+  dimmed={false} sideShadow="0 0 2px rgba(0, 0, 0, 0.18)">
   {#snippet footer()}
     {@const phraseStatus = phrase && isOwner && !token?.lemmaId}
     {@const wordStatus = token?.lemmaId && !isNumberToken && (isOwner || isAdmin)}
@@ -1844,7 +1883,7 @@
           </div>
         {/if}
         {#if payload}
-          {@const featurePills = getFeaturePills(payload.lemma.pos, token?.features ?? {})}
+          {@const featurePills = getFeaturePills(payload.lemma.pos, displayedLemmaId === token.lemmaId ? token.features ?? {} : {})}
           {#if featurePills.length > 0}
             <p class="sp-row sp-feats-row" data-testid="feature-pills">
               <span class="k">Form</span>
@@ -1869,30 +1908,20 @@
       {/if}
     </div>
 
+    {#if !isDesktop}{@render relatedEntries()}{/if}
     {#if token.chapterId && token.mergeOptions?.length && !pendingSelection}
       {#key token.id}
         <HindiMergeButtons chapterId={token.chapterId} options={token.mergeOptions} onSaved={mergeSaved} />
       {/key}
     {/if}
     {#if !isNumberToken}
-    {#if token.chapterId && token.isWord && !isNumberToken}
-      <!-- OpenAI sentence-level translation for the sentence this word sits
-           in. Lazy: only fetched when the reader asks. -->
-      <div class="sp-translate" data-testid="sentence-translate">
+    {#if sentenceTranslation || translateError}
+      <div class="sp-translate" data-testid="sentence-translate" role="status">
         {#if sentenceTranslation}
           {#if translatedSentence}
             <p class="sp-translate-src">{translatedSentence}</p>
           {/if}
           <p class="sp-translate-out">{sentenceTranslation}</p>
-        {:else}
-          <Button
-            title="Translate sentence"
-            data-testid="translate-sentence-btn"
-            onclick={translateSentence}
-            disabled={translating}
-          >
-            {translating ? 'Translating…' : 'Translate'}
-          </Button>
         {/if}
         {#if translateError}
           <p class="err small" data-testid="translate-error">{translateError}</p>
@@ -1909,11 +1938,6 @@
     {/if}
 
     {#if isDesktop && payload}
-      <h3 class="sp-section-h">
-        Translations
-        <span class="muted">{allTranslations().length}</span>
-      </h3>
-
       {#if showDefLangFilter}
         <div
           class="def-lang-filter"
@@ -1974,7 +1998,7 @@
         </svg>
       {/snippet}
 
-      <ul class="translations">
+      <ul class="translations" aria-label="Translations">
         {#each payload.translations.personal
           .slice(1)
           .filter((t) => isDefLangVisible(t.targetLanguage)) as t (t.id)}
@@ -2157,7 +2181,7 @@
             </li>
           {/if}
         {/if}
-        {#if allTranslations().length === 0}
+        {#if !payload.translations.personal.length && totalListCount() === 0}
           {#if compactFallback}
             <li><DefinitionMeanings text={compactFallback} /></li>
           {:else}
@@ -2183,6 +2207,7 @@
 
     {/if}
 
+    {#if isDesktop}{@render relatedEntries()}{/if}
     {#if isOwner && isAdmin && pendingSelection && !token.lemmaId}
       {#if showAddForm}
         <form
@@ -2573,25 +2598,24 @@
     align-items: center;
     gap: 0.3rem;
   }
+  @media (max-width: 340px) {
+    .sp-head > .sp-title-actions { gap: 0; }
+  }
   .sp-head > .sp-word,
   .sp-head > .sp-word-crop {
     grid-column: 1;
   }
-  .sp-header-button {
+  .sp-title-actions :global(.sp-header-button) {
     width: 28px;
     height: 28px;
-    display: grid;
-    place-items: center;
-    border: 0;
+    min-height: 28px;
+    padding: 0;
     border-radius: 6px;
-    background: transparent;
     color: var(--ink-3, var(--color-fg-muted));
     font-size: 1.4rem;
     line-height: 1;
-    cursor: pointer;
   }
-  .sp-header-button:hover {
-    background: color-mix(in oklch, var(--ink, var(--color-fg)) 8%, transparent);
+  .sp-title-actions :global(.sp-header-button:hover:not(:disabled)) {
     color: var(--ink, var(--color-fg));
   }
   .sp-word {
@@ -2613,6 +2637,7 @@
     gap: 0.15rem 0.45rem;
     max-width: 100%;
     min-width: 0;
+    font-size: clamp(1.375rem, 12vw - 1rem, 1.85rem);
   }
   .sp-headword-field {
     display: inline-grid;
@@ -2743,6 +2768,7 @@
   }
   :global(.sp-pos-pill) {
     max-width: 100%;
+    white-space: nowrap;
   }
   .sp-feats {
     display: inline-flex;
@@ -2853,18 +2879,6 @@
     margin: 0;
     font-size: 0.92rem;
     color: var(--ink, var(--color-fg));
-  }
-
-  .sp-section-h {
-    font-size: 0.66rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-3, var(--color-fg-muted));
-    margin: 1rem 0 0.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-weight: 500;
   }
 
   .translations {

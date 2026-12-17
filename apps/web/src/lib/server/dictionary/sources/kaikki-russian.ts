@@ -191,7 +191,10 @@ export async function extractRussian(
     const conflicts: string[] = [];
     const props = grammar(raw, pos, senses, conflicts);
     if (conflicts.length) review({ issue: 'conflicting properties', sourceId, line, conflicts });
-    const related: unknown[] = (raw.related ?? []).filter((r) => r.word && russianWord(r.word));
+    // Grammar on a related term describes that term. Only headword forms declare counterparts.
+    const related: unknown[] = (raw.related ?? [])
+      .filter((r) => r.word && russianWord(r.word))
+      .map((r) => ({ ...r, kind: 'related' }));
     const forms = tableForms(raw, headword, related);
     if (seed) {
       const known = new Set([...forms].map(bare));

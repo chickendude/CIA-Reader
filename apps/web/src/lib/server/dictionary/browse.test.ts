@@ -56,6 +56,7 @@ const {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
   listDictionaryLemmas,
+  dictionarySearchResult,
   publicLemma,
 } = await import('./browse.js');
 
@@ -355,6 +356,12 @@ describe('listDictionaryLemmas', () => {
     expect(result.usedRomanizationTransliteration).toBe(false);
     expect(result.effectiveQuery).toBe('123');
   });
+});
+
+it('omits source fields from dictionary search results', () => {
+  const row = dictionarySearchResult(lemmaRow() as never);
+  expect(row).not.toHaveProperty('sourceAttribution');
+  expect(row).not.toHaveProperty('provenanceSource');
 });
 
 describe('publicLemma', () => {

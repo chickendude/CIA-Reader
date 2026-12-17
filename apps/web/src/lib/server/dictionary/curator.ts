@@ -2,6 +2,7 @@
  * Check the editor's language permissions before changing an entry, then record what changed and
  * the editor's reason in the audit log.
  */
+import { moveRelations } from './relations.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -645,7 +646,10 @@ export async function mergeLemmas(
     reason,
   });
 
-  await db.delete(schema.lemmas).where(eq(schema.lemmas.id, loser.id));
+  await db.transaction(async (tx) => {
+    await moveRelations(tx, loser.id, winner.id);
+    await tx.delete(schema.lemmas).where(eq(schema.lemmas.id, loser.id));
+  });
 
   await recordLemmaEdit({
     lemmaId: winner.id,

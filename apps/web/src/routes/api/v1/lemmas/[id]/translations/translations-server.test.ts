@@ -6,6 +6,8 @@ import { jsonContract } from '$lib/test/json-contract.js';
 const getLemmaTranslations = vi.fn();
 const resolveUser = vi.fn();
 
+vi.mock('$lib/server/dictionary/relations.js', () => ({ relatedWords: async () => [] }));
+
 vi.mock('$lib/server/dictionary/lemma-forms.js', () => ({
   getHeadwordRomanization: vi.fn().mockResolvedValue('pānī'),
 }));

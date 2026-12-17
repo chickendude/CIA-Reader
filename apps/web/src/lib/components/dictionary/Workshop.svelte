@@ -44,6 +44,7 @@
   let query = $state(untrack(() => data.query)),
     offset = $state(untrack(() => data.offset)),
     refresh = $state(0);
+  let reviewLinks = $state(untrack(() => page.url.searchParams.has('relations')));
   const limit = 40;
   const bookPreference = $derived(`parhiba.${profile.preferenceKey ?? language}.reviewBook.${page.data.user?.id}`);
   const kindPreference = $derived(`parhiba.${profile.preferenceKey ?? language}.reviewKind.${page.data.user?.id}`);
@@ -79,6 +80,8 @@
     const url = new URL(page.url);
     if (tab === 'review') url.searchParams.set('view', 'review');
     else url.searchParams.delete('view');
+    if (reviewLinks) url.searchParams.set('relations', '1');
+    else url.searchParams.delete('relations');
     if (query) url.searchParams.set('q', query);
     else url.searchParams.delete('q');
     if (offset) url.searchParams.set('offset', String(offset));
@@ -92,6 +95,7 @@
   afterNavigate(({ type, from }) => {
     if (!visible || (type !== 'link' && type !== 'popstate') || from?.url.searchParams.get('mode') === 'public') return;
     tab = data.initial || data.browse ? 'dictionary' : 'review';
+    reviewLinks = page.url.searchParams.has('relations');
     query = data.query;
     offset = data.offset;
     if (data.initial && data.initial.draft.id !== word.draft.id) {
@@ -301,6 +305,7 @@
   }
   $effect(() => {
     if (!visible) return;
+    const showReviews = reviewLinks;
     const view = tab,
       q = query,
       b = book,
@@ -313,7 +318,7 @@
     const timer = setTimeout(async () => {
       try {
         if (view === 'dictionary') {
-          const matches = await workshop<Match[]>('search', { query: q, limit: limit + 1, offset: start }, ctrl.signal);
+          const matches = await workshop<Match[]>(showReviews ? 'relationQueue' : 'search', { query: q, limit: limit + 1, offset: start }, ctrl.signal);
           if (ctrl.signal.aborted) return;
           rows = matches;
           if (!rows.length && start > 0) offset = Math.max(0, start - limit);
@@ -357,6 +362,7 @@
         {#each ['dictionary', 'review'] as const as name}<button
             class:current={tab === name}
             onclick={() => {
+              reviewLinks = false;
               tab = name;
               query = '';
               offset = 0;
@@ -384,6 +390,14 @@
             <option value={type.value}>{type.label}</option>
           {/each}
         </select>
+      {/if}
+      {#if tab === 'dictionary' && language === 'ru'}
+        <Button variant="text" aria-pressed={reviewLinks} onclick={() => {
+          reviewLinks = !reviewLinks;
+          offset = 0;
+          query = '';
+          updateListUrl();
+        }}>Review related words</Button>
       {/if}
       <input
         type="search"

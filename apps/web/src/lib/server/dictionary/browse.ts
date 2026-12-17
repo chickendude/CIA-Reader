@@ -219,22 +219,25 @@ export async function listDictionaryLemmas(
   };
 }
 
-/**
- * Public shape for the JSON endpoint / SSR loader. We drop the columns
- * that only matter to internal tooling (`source_id`) and rename
- * `source` to `provenanceSource` to match the reader pop-up badge vocab.
- */
-export function publicLemma(row: Lemma & StoredHeadwords & { englishLoan?: boolean }) {
+type DictionaryRow = Lemma & StoredHeadwords & { englishLoan?: boolean };
+
+export function dictionarySearchResult(row: DictionaryRow) {
   return {
     id: row.id,
-    language: row.language,
     headword: row.headword,
     englishLoan: row.englishLoan,
     alternativeHeadwords: visibleAlternatives(row.headword, row),
     pos: row.pos,
     ...lemmaGrammar(row),
-    script: row.script,
     glossDefault: row.glossDefault,
+  };
+}
+
+export function publicLemma(row: DictionaryRow) {
+  return {
+    ...dictionarySearchResult(row),
+    language: row.language,
+    script: row.script,
     frequencyRank: row.frequencyRank,
     provenanceSource: row.source,
     sourceAttribution: row.sourceAttribution,
