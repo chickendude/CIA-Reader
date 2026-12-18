@@ -10,9 +10,32 @@ type ReprocessText = Pick<Text, 'id' | 'sourceType'>;
 const pending = new Map<string, ReprocessText>();
 const running = new Set<string>();
 
-// One book can write thousands of tokens per chapter. Leave database connections available
-// for readers while a batch overlaps NLP for one book with database work for another.
-const MAX_RUNNING_BOOKS = 2;
+// Allow two imports to overlap when idle. While people use the site, finish
+// existing writes but start only one import at a time so the queue still advances.
+let activeRequests = 0;
+let resume: ReturnType<typeof setTimeout> | undefined;
+const QUIET_MS = 2000;
+
+export async function withRequestPriority<T>(handle: () => T | Promise<T>): Promise<T> {
+  activeRequests++;
+  if (resume) {
+    clearTimeout(resume);
+    resume = undefined;
+  }
+  try {
+    return await handle();
+  } finally {
+    activeRequests--;
+    if (!activeRequests && pending.size) {
+      // A navigation can issue several requests. Wait for the burst to finish
+      // before using the second slot, even if no import finishes in the meantime.
+      resume = setTimeout(() => {
+        resume = undefined;
+        startQueuedTexts();
+      }, QUIET_MS);
+    }
+  }
+}
 
 async function runQueuedText(text: ReprocessText) {
   try {
@@ -27,8 +50,9 @@ async function runQueuedText(text: ReprocessText) {
 }
 
 function startQueuedTexts() {
+  const limit = activeRequests || resume ? 1 : 2;
   for (const [id, text] of pending) {
-    if (running.size >= MAX_RUNNING_BOOKS) break;
+    if (running.size >= limit) break;
     pending.delete(id);
     running.add(id);
     void runQueuedText(text);

@@ -1336,6 +1336,8 @@ export const textTokens = pgTable(
   (t) => ({
     chapterIdx: unique('text_tokens_chapter_idx_uq').on(t.chapterId, t.idx),
     chapterScan: index('text_tokens_chapter_scan_idx').on(t.chapterId, t.idx),
+    oovChapter: index('text_tokens_oov_chapter_idx').on(t.chapterId)
+      .where(sql`${t.isWord} AND ${t.isOov} AND ${t.lemmaId} IS NULL`),
     lemmaIdx: index('text_tokens_lemma_idx').on(t.lemmaId),
   }),
 );

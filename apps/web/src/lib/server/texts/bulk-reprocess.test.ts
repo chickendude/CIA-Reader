@@ -39,7 +39,7 @@ vi.mock('./in-process-dispatcher.js', () => ({
   processTextNow: (...a: unknown[]) => processTextNow(...a),
 }));
 
-const { bulkReprocessTexts, queueReprocessTexts } = await import('./bulk-reprocess.js');
+const { bulkReprocessTexts, queueReprocessTexts, withRequestPriority } = await import('./bulk-reprocess.js');
 
 beforeEach(() => {
   rows.length = 0;
@@ -72,6 +72,61 @@ describe('bulkReprocessTexts', () => {
     expect(processTextNow.mock.calls).toEqual([['a'], ['b'], ['c']]);
     second.resolve(0);
     await second.promise;
+  });
+
+  it('lets running jobs finish and keeps one slot working during overlapping requests', async () => {
+    const first = Promise.withResolvers<number>();
+    const second = Promise.withResolvers<number>();
+    const third = Promise.withResolvers<number>();
+    for (const job of [first, second, third]) processTextNow.mockReturnValueOnce(job.promise);
+    const page = Promise.withResolvers<void>();
+    vi.useFakeTimers();
+    try {
+      queueReprocessTexts(['a', 'b', 'c', 'd'].map(id => ({ id, sourceType: 'txt' })));
+      const request = withRequestPriority(() => page.promise);
+      await withRequestPriority(() => Promise.resolve());
+      first.resolve(0);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(processTextNow.mock.calls).toEqual([['a'], ['b']]);
+      second.resolve(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(processTextNow.mock.calls).toEqual([['a'], ['b'], ['c']]);
+
+      page.resolve();
+      await request;
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(processTextNow).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(processTextNow).toHaveBeenLastCalledWith('d');
+    } finally {
+      page.resolve();
+      for (const job of [first, second, third]) job.resolve(0);
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts one job during upload and resets the idle delay even if a request fails', async () => {
+    const job = Promise.withResolvers<number>();
+    processTextNow.mockReturnValueOnce(job.promise);
+    vi.useFakeTimers();
+    try {
+      await withRequestPriority(() => queueReprocessTexts([
+        { id: 'a', sourceType: 'txt' },
+        { id: 'b', sourceType: 'txt' },
+      ]));
+      expect(processTextNow.mock.calls).toEqual([['a']]);
+      await vi.advanceTimersByTimeAsync(1500);
+      await expect(withRequestPriority(() => Promise.reject(new Error('failed')))).rejects.toThrow('failed');
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(processTextNow).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(processTextNow).toHaveBeenLastCalledWith('b');
+    } finally {
+      job.resolve(0);
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+    }
   });
 
   it('returns 0 when no texts match', async () => {

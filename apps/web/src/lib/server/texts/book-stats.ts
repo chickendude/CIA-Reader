@@ -27,8 +27,15 @@ export function unparsedWordCounts(userId?: string) {
       LEFT JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
       WHERE ch.text_id IN (SELECT text_id FROM members)
     ), omitted AS (
-      SELECT t.id FROM hindi_review_ignored i JOIN chapters ch ON ch.text_id=i.text_id
-      JOIN text_tokens t ON t.chapter_id=ch.id AND t.surface=i.surface WHERE t.is_word
+      -- Look up tokens only after finding a chapter with ignored spellings.
+      -- Without this boundary the planner can scan every token in the library.
+      SELECT t.id FROM (
+        SELECT ch.id, array_agg(i.surface) AS surfaces
+        FROM hindi_review_ignored i JOIN chapters ch ON ch.text_id=i.text_id GROUP BY ch.id
+      ) ignored CROSS JOIN LATERAL (
+        SELECT id FROM text_tokens WHERE chapter_id=ignored.id AND is_word
+          AND surface=ANY(ignored.surfaces) OFFSET 0
+      ) t
       UNION SELECT token_id FROM (${liveTokenMatches(sql`SELECT text_id FROM members`)}) live
       ${userId ? sql`UNION SELECT token_id FROM reader_ignored_tokens WHERE user_id=${userId}` : sql``}
     ), omitted_words AS MATERIALIZED (
@@ -44,9 +51,12 @@ export function unparsedWordCounts(userId?: string) {
       ) END
       GROUP BY ch.id
     )
-    SELECT m.id, greatest(0, sum(coalesce(ch.unresolved_words, f.occurrences, 0) - coalesce(d.n, 0)))::int AS n
+    -- Chapters with a saved analysis already have a count. Only older
+    -- chapters need a lookup in the frequency table.
+    SELECT m.id, greatest(0, sum(coalesce(ch.unresolved_words, (
+      SELECT occurrences FROM chapter_word_frequencies WHERE chapter_id=ch.id AND lemma_id IS NULL
+    ), 0) - coalesce(d.n, 0)))::int AS n
     FROM members m JOIN chapters ch ON ch.text_id=m.text_id
-    LEFT JOIN chapter_word_frequencies f ON f.chapter_id=ch.id AND f.lemma_id IS NULL
     LEFT JOIN deductions d ON d.id=ch.id GROUP BY m.id
   `;
 }

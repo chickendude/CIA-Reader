@@ -10,6 +10,7 @@ import {
   type ResolvedTheme,
   type ThemePreference,
 } from '$lib/theme/index.js';
+import { withRequestPriority } from '$lib/server/texts/bulk-reprocess.js';
 import { setJobDispatcher } from '$lib/server/texts/jobs.js';
 import { inProcessDispatcher } from '$lib/server/texts/in-process-dispatcher.js';
 
@@ -78,7 +79,12 @@ export function init() {
   import.meta.hot?.dispose(() => clearInterval(timer));
 }
 
-export const handle: Handle = async ({ event, resolve }) => {
+export const handle: Handle = (input) => {
+  if (building || input.event.url.pathname === '/healthz') return handleRequest(input);
+  return withRequestPriority(() => handleRequest(input));
+};
+
+const handleRequest: Handle = async ({ event, resolve }) => {
   const network = building ? null : networkKey(event.getClientAddress);
   if (network && await isNetworkBlocked(network)) {
     return new Response('Access blocked for this IP address.', {
