@@ -1,6 +1,8 @@
 <script lang="ts">
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { invalidateAll } from '$app/navigation';
+  import CollectionTitles from './CollectionTitles.svelte';
   import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
   import {
     mediaGroups,
@@ -26,13 +28,17 @@
   }: {
     personal?: boolean;
     initial: {
-      language: LanguageCode;
+      language: LanguageCode | null;
       mediaType: MediaType;
       seriesTitle?: string;
-      edit?: CatalogChoice;
+      edit?: Pick<CatalogChoice, 'id' | 'title' | 'collection'> & {
+        englishTitle?: string | null;
+        romanizedTitle?: string | null;
+        seriesPosition?: number | null;
+      };
     };
     onClose: () => void;
-    onSave: (language: LanguageCode, type: MediaType, series: string | null) => Promise<void>;
+    onSave?: (language: LanguageCode, type: MediaType, series: string | null) => Promise<void>;
   } = $props();
 
   const { pushToast } = getToastStore();
@@ -50,11 +56,14 @@
   let manualStart = $state<number | undefined>(seed.edit?.seriesPosition ?? undefined);
   let mode = $state<(typeof modes)[number]['value']>(seed.edit ? 'catalog' : 'files');
   let available = $state<CatalogChoice[]>([]);
-  let selected = $state<CatalogChoice[]>(seed.edit ? [seed.edit] : []);
+  let selected = $state<CatalogChoice[]>([]);
   let files = $state<MediaFile[]>([]);
   let reading = $state(false);
   let activePdf = $state<MediaFile>();
-  let title = $state('');
+  let title = $state(seed.edit?.title ?? '');
+  let englishTitle = $state(seed.edit?.englishTitle ?? '');
+  let romanizedTitle = $state(seed.edit?.romanizedTitle ?? '');
+  let titleInput = $state<HTMLInputElement>();
   let body = $state('');
   let search = $state('');
   let saving = $state(false);
@@ -79,8 +88,16 @@
       1,
     ),
   );
-  const count = $derived(mode === 'files' ? files.length : mode === 'paste' ? 1 : selected.length);
+  const count = $derived(seed.edit || mode === 'paste' ? 1 : mode === 'files' ? files.length : selected.length);
   const start = $derived(manualStart ?? next);
+  const mediaChanged = $derived(
+    mediaType !== seed.mediaType || grouped !== !!seed.seriesTitle ||
+    (grouped && (series.trim() !== seed.seriesTitle || start !== seed.edit?.seriesPosition)),
+  );
+  const disabled = $derived(
+    saving || reading || !count || (grouped && !series.trim()) ||
+    (loading && (!seed.edit || mediaChanged)) || (!!seed.edit && !title.trim()),
+  );
   const choices = $derived(
     available.filter(
       (t) =>
@@ -89,7 +106,12 @@
     ),
   );
 
+  onMount(() => {
+    if (seed.edit) void tick().then(() => titleInput?.select());
+  });
+
   $effect(() => {
+    if (!language) return;
     const controller = new AbortController();
     loading = true;
     available = [];
@@ -122,7 +144,7 @@
     }
   }
 
-  async function fileItems(data: FormData) {
+  async function fileItems(data: FormData, language: LanguageCode) {
     const items = [];
     for (const [i, row] of files.entries()) {
       if (row.kind === 'pdf') {
@@ -163,35 +185,64 @@
     (preferred && !preferred.disabled ? preferred : fallback)?.focus();
   }
 
+  async function submit() {
+    const edit = seed.edit;
+    const titles = {
+      ...(title.trim() !== edit?.title && { title: title.trim() }),
+      ...(edit?.collection && englishTitle !== (edit.englishTitle ?? '') && { englishTitle }),
+      ...(edit?.collection && romanizedTitle !== (edit.romanizedTitle ?? '') && { romanizedTitle }),
+    };
+
+    // Title-only edits use the existing permissions and leave the current series untouched.
+    if (edit && (!language || !mediaChanged)) {
+      if (!Object.keys(titles).length) return;
+      return fetch(`/api/v1/${edit.collection ? 'collections' : 'texts'}/${edit.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(titles),
+      });
+    }
+    if (!language) throw new Error('Choose a language.');
+    const data = new FormData();
+    const items = edit
+      ? [{ kind: 'catalog', id: edit.id, collection: edit.collection, ...titles }]
+      : mode === 'files'
+        ? await fileItems(data, language)
+        : mode === 'catalog'
+          ? selected.map((t) => ({ kind: 'catalog', id: t.id, collection: t.collection }))
+          : [{ kind: 'paste', title }];
+    if (mode === 'paste') data.set('body', body);
+    data.set('batch', JSON.stringify({
+      language,
+      mediaType,
+      seriesTitle: grouped ? series : null,
+      start: grouped ? start : 1,
+      items,
+    }));
+    return fetch(endpoint, { method: 'POST', body: data });
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || reading || !count || loading) return;
+    if (disabled) return;
     saving = true;
     message = '';
     try {
-      const data = new FormData();
-      const items =
-        mode === 'files'
-          ? await fileItems(data)
-          : mode === 'catalog'
-            ? selected.map((t) => ({ kind: 'catalog', id: t.id, collection: t.collection }))
-            : [{ kind: 'paste', title }];
-      if (mode === 'paste') data.set('body', body);
-      data.set('batch', JSON.stringify({
-        language,
-        mediaType,
-        seriesTitle: grouped ? series : null,
-        start: grouped ? start : 1,
-        items,
-      }));
-      const response = await fetch(endpoint, { method: 'POST', body: data });
+      const response = await submit();
+      if (!response) return onClose();
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.message ?? 'Could not save these titles.');
-      pushToast({
-        kind: 'success',
-        message: `Saved ${count} ${count === 1 ? 'title' : 'titles'} to ${personal ? 'your library' : 'the official catalog'}.`,
-      });
-      await onSave(language, mediaType, result.seriesTitle);
+      if (seed.edit) {
+        pushToast({ kind: 'success', message: 'Changes saved.' });
+        onClose();
+        await invalidateAll();
+      } else if (language) {
+        pushToast({
+          kind: 'success',
+          message: `Saved ${count} ${count === 1 ? 'title' : 'titles'} to ${personal ? 'your library' : 'the official catalog'}.`,
+        });
+        await onSave?.(language, mediaType, result.seriesTitle);
+      }
     } catch (e) {
       message = e instanceof Error ? e.message : 'Could not save these titles.';
       if (mode === 'files' && files.some((row) => row.pdf)) {
@@ -206,7 +257,7 @@
 
 <Modal
   open
-  title={seed.edit ? 'Media and series' : seed.seriesTitle ? 'Add to series' : 'Add media'}
+  title={seed.edit ? 'Edit' : seed.seriesTitle ? 'Add to series' : 'Add media'}
   width={600}
   onClose={() => {
     if (!saving) onClose();
@@ -214,75 +265,85 @@
 >
   <form bind:this={formElement} id="catalog-editor" onsubmit={save}>
     <fieldset disabled={saving || reading}>
-      {#if seed.edit}<strong dir="auto">{seed.edit.title}</strong>{/if}
-      <div class="pair">
-        <label
-          >Language
-          <select
-            bind:value={language}
-            disabled={!!seed.edit || personal || files.some((row) => row.pdf)}
-            onchange={() => {
-              selected = [];
-              series = '';
-              manualStart = undefined;
-            }}
-          >
-            {#each Object.values(LANGUAGES) as lang}<option value={lang.code}
-                >{lang.displayName}</option
-              >{/each}
-          </select>
-        </label>
-        <label
-          >Media type
-          <select bind:value={mediaType} onchange={() => (manualStart = undefined)}>
-            {#each mediaGroups as group}
-              <optgroup label={group.label}>
-                {#each group.types as key}
-                  <option value={key}>{mediaLabels[key][0]}</option>
-                {/each}
-              </optgroup>
-            {/each}
-          </select>
-        </label>
+      <div class:pair={!!language} class:editing={!!seed.edit}>
+        {#if seed.edit}
+          <label>Title <TextField bind:element={titleInput} bind:value={title} required maxlength={200} dir="auto" /></label>
+        {:else}
+          <label
+            >Language
+            <select
+              bind:value={language}
+              disabled={personal || files.some((row) => row.pdf)}
+              onchange={() => {
+                selected = [];
+                series = '';
+                manualStart = undefined;
+              }}
+            >
+              {#each Object.values(LANGUAGES) as lang}<option value={lang.code}
+                  >{lang.displayName}</option
+                >{/each}
+            </select>
+          </label>
+        {/if}
+        {#if language}
+          <label
+            >Media type
+            <select bind:value={mediaType} onchange={() => (manualStart = undefined)}>
+              {#each mediaGroups as group}
+                <optgroup label={group.label}>
+                  {#each group.types as key}
+                    <option value={key}>{mediaLabels[key][0]}</option>
+                  {/each}
+                </optgroup>
+              {/each}
+            </select>
+          </label>
+        {/if}
       </div>
-      <SegmentedControl
-        label="Grouping"
-        options={[
-          { label: 'Standalone', value: false },
-          { label: 'Series', value: true },
-        ]}
-        value={grouped}
-        onChange={(v) => (grouped = v)}
-      />
-      {#if grouped}
-        <div class="pair numbered">
-          <label
-            >Series name
-            <TextField
-              list={listId}
-              bind:value={series}
-              maxlength={200}
-              required
-              placeholder="New or existing series"
-              oninput={() => (manualStart = undefined)}
-            />
-          </label>
-          <datalist id={listId}
-            >{#each names as name}<option value={name}></option>{/each}</datalist
-          >
-          <label
-            >{count > 1 ? 'Start at' : 'Position'}
-            <input
-              type="number"
-              min="1"
-              max={2147483647 - maxBatch}
-              step="1"
-              required
-              value={start}
-              oninput={(e) => (manualStart = e.currentTarget.valueAsNumber)}
-            />
-          </label>
-        </div>
+      {#if seed.edit?.collection}
+        <CollectionTitles bind:englishTitle bind:romanizedTitle disabled={saving} />
+      {/if}
+      {#if language}
+        <SegmentedControl
+          label="Grouping"
+          options={[
+            { label: 'Standalone', value: false },
+            { label: 'Series', value: true },
+          ]}
+          value={grouped}
+          onChange={(v) => (grouped = v)}
+        />
+        {#if grouped}
+          <div class="pair numbered">
+            <label
+              >Series name
+              <TextField
+                list={listId}
+                bind:value={series}
+                maxlength={200}
+                required
+                placeholder="New or existing series"
+                oninput={() => (manualStart = undefined)}
+              />
+            </label>
+            <datalist id={listId}
+              >{#each names as name}<option value={name}></option>{/each}</datalist
+            >
+            <label
+              >{count > 1 ? 'Start at' : 'Position'}
+              <input
+                type="number"
+                min="1"
+                max={2147483647 - maxBatch}
+                step="1"
+                required
+                value={start}
+                oninput={(e) => (manualStart = e.currentTarget.valueAsNumber)}
+              />
+            </label>
+          </div>
+        {/if}
       {/if}
       {#if !seed.edit}
         <SegmentedControl
@@ -369,7 +430,7 @@
       type="submit"
       form="catalog-editor"
       variant="primary"
-      disabled={saving || reading || loading || !count || (grouped && !series.trim())}
+      {disabled}
     >
       {saving
         ? 'Saving…'
@@ -399,6 +460,12 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem;
+  }
+  .pair label {
+    grid-template-rows: auto 1fr;
+  }
+  .pair.editing {
+    grid-template-columns: minmax(0, 1fr) max(6.5rem, 32%);
   }
   .numbered {
     grid-template-columns: minmax(0, 1fr) 6rem;
@@ -457,12 +524,14 @@
     overflow: auto;
     padding: 0.25rem;
   }
-  span,
-  strong {
+  span {
     overflow-wrap: anywhere;
   }
   [role='alert'] {
     color: var(--err);
+  }
+  @media (width < 540px) {
+    .pair :global(input), .pair select { min-height: var(--touch-target); }
   }
   @media (width < 460px) {
     .numbered {

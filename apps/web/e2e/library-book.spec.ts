@@ -43,9 +43,12 @@ test('a chapter book has one linked cover title and can be renamed with the keyb
     await expect(tip).toHaveText('Actions');
     await menu.press('Enter');
     await expect(tip).toHaveCount(0);
-    await card.getByRole('button', { name: 'Rename', exact: true }).press('Enter');
-    const input = page.getByRole('textbox', { name: 'Book title' });
+    await card.getByRole('button', { name: 'Edit', exact: true }).press('Enter');
+    const input = page.getByRole('textbox', { name: 'Title', exact: true });
     await expect(input).toBeFocused();
+    const edit = page.getByRole('dialog', { name: 'Edit' });
+    await expect(edit.getByLabel('Language')).toHaveCount(0);
+    await expect(edit.getByLabel('Media type')).toHaveValue('book');
     const newTitle = `नया नाम ${collection.id}`;
     await input.fill(newTitle);
     await input.press('Enter');
@@ -56,7 +59,7 @@ test('a chapter book has one linked cover title and can be renamed with the keyb
     await expect(page.locator('.cd-meta')).not.toContainText(/chapter[ _]book/i);
 
     await page.getByRole('button', { name: `Actions for ${newTitle}` }).click();
-    await page.getByRole('button', { name: 'Rename', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await input.fill('Discard this edit');
     await input.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -140,6 +143,43 @@ test('personal catalog filters independently of a single row of recent books', a
     await expect(dialog.getByLabel('Series name')).toHaveValue(series);
     await expect(dialog.getByLabel('Position')).toHaveValue('3');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await result.getByRole('button', { name: 'Actions for ' + series + ' 1' }).press('Enter');
+    await expect(result.getByRole('button', { name: /Rename|Media and series/ })).toHaveCount(0);
+    await result.getByRole('button', { name: 'Edit', exact: true }).press('Enter');
+    const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+    await expect(title).toHaveValue(series + ' 1');
+    await expect(dialog.getByLabel('Language')).toHaveCount(0);
+    const mediaType = dialog.getByLabel('Media type');
+    await expect(mediaType).toHaveValue('podcast');
+    const [titleBox, mediaBox] = await Promise.all([title.boundingBox(), mediaType.boundingBox()]);
+    expect(titleBox!.y).toBeCloseTo(mediaBox!.y, 0);
+    expect(titleBox!.x + titleBox!.width).toBeLessThan(mediaBox!.x);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(dialog.getByLabel('Series name')).toHaveValue(series);
+    await expect(dialog.getByLabel('Position')).toHaveValue('1');
+    const renamed = 'Changed ' + series;
+    await title.fill(renamed);
+    await dialog.getByLabel('Position').fill('2');
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    await save.press('Enter');
+    await expect(dialog.getByRole('alert')).toContainText('already in use');
+    await expect(title).toHaveValue(renamed);
+    await dialog.getByLabel('Media type').selectOption('show');
+    await dialog.getByLabel('Series name').fill(series + ' TV');
+    await dialog.getByLabel('Position').fill('4');
+    await save.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(row.getByRole('link', { name: renamed, exact: true })).toBeVisible();
+    await page.goto('/library/all?q=' + encodeURIComponent(renamed), { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Actions for ' + renamed }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(title).toHaveValue(renamed);
+    await expect(dialog.getByLabel('Media type')).toHaveValue('show');
+    await expect(dialog.getByLabel('Series name')).toHaveValue(series + ' TV');
+    await expect(dialog.getByLabel('Position')).toHaveValue('4');
+    await expect(dialog.getByLabel('Language')).toHaveCount(0);
+    await expect(dialog).toBeInViewport({ ratio: 1 });
   } finally {
     for (const id of ids) await expect(await request.delete('/api/v1/texts/' + id)).toBeOK();
   }

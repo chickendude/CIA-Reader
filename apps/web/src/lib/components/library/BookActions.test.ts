@@ -15,10 +15,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('hides Rename when the viewer only has catalog actions', async () => {
+it('hides Edit when the viewer only has catalog actions', async () => {
   render(BookActions, { id: 'book', title: 'Book', catalogAction: 'remove' });
   await fireEvent.click(screen.getByRole('button', { name: 'Actions for Book' }));
-  expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reparse book' })).toBeNull();
 });
 
@@ -28,10 +28,10 @@ it('retains the edited title after a failed save and retries a standalone text r
     .mockResolvedValueOnce(Response.json({ message: 'Save failed' }, { status: 500 }))
     .mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', patch);
-  render(BookActions, { id: 'text', title: 'Old title', canRename: true });
+  render(BookActions, { id: 'text', title: 'Old title', canEdit: true });
   await fireEvent.click(screen.getByRole('button', { name: 'Actions for Old title' }));
-  await fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
-  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Book title' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
   const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
   expect(input.value).toBe('Old title');
   await fireEvent.input(input, { target: { value: '  ' } });

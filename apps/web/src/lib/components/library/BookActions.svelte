@@ -1,12 +1,10 @@
 <script lang="ts">
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import { invalidateAll } from '$app/navigation';
-  import { tick } from 'svelte';
+  import { isSupportedLanguage } from '@ciareader/shared-types';
+  import type { Media } from '$lib/library/media.js';
+  import MediaEditor from './MediaEditor.svelte';
   import BookRemoval, { type RemovalTarget } from './BookRemoval.svelte';
-  import CollectionTitles from './CollectionTitles.svelte';
-  import Button from '$lib/components/input/Button.svelte';
-  import TextField from '$lib/components/input/TextField.svelte';
-  import Modal from '$lib/components/overlay/Modal.svelte';
   import { portal } from '$lib/components/overlay/portal.js';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import { reprocessWithToast } from '$lib/text/reprocess.js';
@@ -14,18 +12,18 @@
   const toastStore = getToastStore();
   const { pushToast } = toastStore;
 
-  let { id, title, englishTitle, romanizedTitle, collection = false, canRename = false, reparseSource, catalogAction, copyId, deleteTarget, onMedia }: {
+  let { id, title, englishTitle, romanizedTitle, collection = false, canEdit = false, reparseSource, catalogAction, copyId, deleteTarget, media }: {
     id: string;
     title: string;
     englishTitle?: string | null;
     romanizedTitle?: string | null;
     collection?: boolean;
-    canRename?: boolean;
+    canEdit?: boolean;
     reparseSource?: string;
     catalogAction?: 'publish' | 'remove';
     copyId?: string;
     deleteTarget?: RemovalTarget;
-    onMedia?: () => void;
+    media?: Partial<Media> & { language: string; visibility: string };
   } = $props();
 
   let pendingRemoval = $state<RemovalTarget>();
@@ -33,52 +31,7 @@
   let busy = $state(false);
   let container = $state<HTMLDivElement>();
   let trigger = $state<HTMLButtonElement>();
-  let renaming = $state(false);
-  let draft = $state('');
-  let englishDraft = $state('');
-  let romanizedDraft = $state('');
-  let renameError = $state('');
-  let form = $state<HTMLFormElement>();
-
-  async function openRename() {
-    close();
-    draft = title;
-    englishDraft = englishTitle ?? '';
-    romanizedDraft = romanizedTitle ?? '';
-    renameError = '';
-    renaming = true;
-    await tick();
-    form?.querySelector('input')?.select();
-  }
-
-  async function rename(event: SubmitEvent) {
-    event.preventDefault();
-    const name = draft.trim();
-    if (busy || !name) return;
-    busy = true;
-    renameError = '';
-    try {
-      const response = await fetch(`/api/v1/${collection ? 'collections' : 'texts'}/${id}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: name,
-          ...(collection && englishDraft !== (englishTitle ?? '') && { englishTitle: englishDraft }),
-          ...(collection && romanizedDraft !== (romanizedTitle ?? '') && { romanizedTitle: romanizedDraft }),
-        }),
-      });
-      if (!response.ok) {
-        const error = await response.json().catch(() => null);
-        throw new Error(error?.message || 'Could not rename the book.');
-      }
-      await invalidateAll();
-      renaming = false;
-    } catch (error) {
-      renameError = error instanceof Error ? error.message : 'Could not rename the book.';
-    } finally {
-      busy = false;
-    }
-  }
+  let editing = $state(false);
 
   function close() {
     open = false;
@@ -154,7 +107,7 @@
   }
 </script>
 
-{#if canRename || reparseSource || catalogAction || copyId || deleteTarget || onMedia}
+{#if canEdit || reparseSource || catalogAction || copyId || deleteTarget}
   <div class="book-actions" class:open bind:this={container}>
     <button type="button" class="trigger" bind:this={trigger} aria-label={`Actions for ${title}`}
       aria-expanded={open} disabled={busy} onclick={() => open = !open}>
@@ -167,11 +120,8 @@
     </button>
     {#if open}
       <div class="choices">
-        {#if canRename}
-          <button type="button" onclick={openRename}>Rename</button>
-        {/if}
-        {#if onMedia}
-          <button type="button" onclick={() => { close(); onMedia?.(); }}>Media and series</button>
+        {#if canEdit}
+          <button type="button" onclick={() => { close(); editing = true; }}>Edit</button>
         {/if}
         {#if reparseSource}
           <button type="button" onclick={reparse}>Reparse book</button>
@@ -197,27 +147,22 @@
   <BookRemoval target={pendingRemoval} onClose={() => pendingRemoval = undefined} />
 {/if}
 
-{#if renaming}
+{#if editing}
   <div use:portal>
-    <Modal open title="Rename book" width={420} onClose={() => { if (!busy) renaming = false; }}>
-      <form bind:this={form} onsubmit={rename}>
-        <label>Book title <TextField bind:value={draft} maxlength={200} required disabled={busy} /></label>
-        {#if collection}
-          <CollectionTitles bind:englishTitle={englishDraft} bind:romanizedTitle={romanizedDraft} disabled={busy} />
-        {/if}
-        {#if renameError}<p role="alert">{renameError}</p>{/if}
-        <div class="rename-actions">
-          <Button disabled={busy} onclick={() => renaming = false}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={busy || !draft.trim()}>Save</Button>
-        </div>
-      </form>
-    </Modal>
+    <MediaEditor
+      personal={media?.visibility !== 'official'}
+      initial={{
+        language: media && isSupportedLanguage(media.language) ? media.language : null,
+        mediaType: media?.mediaType ?? 'book',
+        seriesTitle: media?.seriesTitle ?? undefined,
+        edit: { id, title, englishTitle, romanizedTitle, collection, seriesPosition: media?.seriesPosition },
+      }}
+      onClose={() => editing = false}
+    />
   </div>
 {/if}
 
 <style>
-  form > label { display: grid; gap: var(--space-2); margin-bottom: var(--space-3); font-size: var(--font-size-sm); }
-  .rename-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
   .book-actions {
     position: absolute;
     top: .4rem;

@@ -47,7 +47,7 @@
     role?: User['role'];
     stats: Record<string, BookWordStats | null>;
     progress?: Record<string, number>;
-    personalActions?: Snippet<[LibraryGridCard, (() => void) | undefined]>;
+    personalActions?: Snippet<[LibraryGridCard]>;
   } = $props();
   type Editor = ComponentProps<typeof MediaEditor>['initial'];
   let editor = $state<Editor>();
@@ -117,24 +117,6 @@
       language: language ?? 'hi',
       mediaType: filters.mediaType ?? 'book',
       seriesTitle: filters.series,
-    };
-  }
-
-  function edit(card: LibraryGridCard) {
-    if (!isSupportedLanguage(card.language)) return;
-    const mediaType = card.mediaType ?? 'book';
-    editor = {
-      language: card.language,
-      mediaType,
-      seriesTitle: card.seriesTitle ?? undefined,
-      edit: {
-        id: card.id,
-        title: card.title,
-        collection: card.chapterCount != null,
-        mediaType,
-        seriesTitle: card.seriesTitle ?? null,
-        seriesPosition: card.seriesPosition ?? null,
-      },
     };
   }
 
@@ -347,7 +329,7 @@
             {/if}
           </div>
         {#if personalActions}
-          {@render personalActions(card, card.visibility === 'official' ? undefined : () => edit(card))}
+          {@render personalActions(card)}
         {:else if admin || card.isOwner || (staff && card.chapterCount == null)}
           <BookActions
             id={card.id}
@@ -357,9 +339,9 @@
             reparseSource={(admin || card.isOwner) && card.status !== 'processing' ? card.sourceType : undefined}
             copyId={card.personalTextId && card.personalTextId !== card.id ? card.personalTextId : undefined}
             deleteTarget={staff && card.chapterCount == null ? { kind: 'official', id: card.id, title: card.title } : undefined}
-            canRename={admin}
+            canEdit={admin}
             catalogAction={admin ? 'remove' : undefined}
-            onMedia={admin ? () => edit(card) : undefined}
+            media={admin ? card : undefined}
           />
         {/if}
         </div>

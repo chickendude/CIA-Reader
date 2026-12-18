@@ -169,7 +169,7 @@ test('finds a collection by all three titles after renaming it', async ({ page, 
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto(path, { waitUntil: 'networkidle' });
     await page.getByRole('button', { name: `Actions for ${title}` }).click();
-    await page.getByRole('button', { name: 'Rename', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('English title').fill('Winter tales');
     await page.getByLabel('Romanized title').fill('Sardī kī kahāniyā̃');
     await page.getByRole('button', { name: 'Save', exact: true }).press('Enter');

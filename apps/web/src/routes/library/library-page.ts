@@ -1,3 +1,4 @@
+import type { Media } from '$lib/library/media';
 import { redirect } from '@sveltejs/kit';
 
 import {
@@ -63,7 +64,7 @@ export async function loadLibrary(
     limit,
     offset,
   };
-  type CollectionCard = {
+  type CollectionCard = Media & {
     id: string;
     title: string;
     englishTitle: string | null;
@@ -129,6 +130,9 @@ export async function loadLibrary(
     collections = paged.map((row) => ({
       id: row.collection.id,
       title: row.collection.title,
+      mediaType: row.collection.mediaType,
+      seriesTitle: row.collection.seriesTitle,
+      seriesPosition: row.collection.seriesPosition,
       englishTitle: row.collection.englishTitle,
       romanizedTitle: row.collection.romanizedTitle,
       kind: row.collection.kind,

@@ -118,17 +118,17 @@
     </div>
   {/snippet}
 
-  {#snippet personalActions(card: PageData['page']['cards'][number], onMedia?: () => void)}
+  {#snippet personalActions(card: PageData['page']['cards'][number])}
     {@const official = card.visibility === 'official' ? card : card.officialSource}
     <BookActions
-      {onMedia}
+      media={data.tab === 'your' && (card.visibility !== 'official' || data.user?.role === 'admin') ? card : undefined}
       id={card.id}
       title={card.title}
       englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
       collection={card.chapterCount != null}
       reparseSource={(data.user?.role === 'admin' || data.tab === 'your' || card.isOwner) && card.status !== 'processing'
         ? card.sourceType : undefined}
-      canRename={data.user?.role === 'admin' || (data.tab === 'your' &&
+      canEdit={data.user?.role === 'admin' || (data.tab === 'your' &&
         (card.chapterCount == null || card.visibility !== 'official'))}
       catalogAction={data.user?.role !== 'admin'
         ? undefined
@@ -219,7 +219,8 @@
           <div class="lib-card-wrap">
             <div class="card lib-card">
               {#snippet actions()}
-                <BookActions id={col.id} title={col.title} collection canRename={col.canRename}
+                <BookActions id={col.id} title={col.title} collection canEdit={col.canRename}
+                  media={col.kind === 'chapter_book' ? col : undefined}
                   englishTitle={col.englishTitle} romanizedTitle={col.romanizedTitle}
                   reparseSource={col.kind === 'chapter_book' && col.canReprocess ? 'book' : undefined}
                   catalogAction={data.user?.role === 'admin' && col.visibility === 'official' ? 'remove' : undefined} />

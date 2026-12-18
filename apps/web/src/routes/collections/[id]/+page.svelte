@@ -259,7 +259,9 @@
     <div class="collection-heading">
       {@render heading()}
       {#if data.user?.role === 'admin' || (data.isOwner && data.collection.visibility !== 'official')}
-        <BookActions id={data.collection.id} title={data.collection.title} collection canRename
+        <BookActions id={data.collection.id} title={data.collection.title} collection canEdit
+          media={data.collection.kind === 'chapter_book' && (data.isOwner || data.collection.visibility === 'official')
+            ? data.collection : undefined}
           englishTitle={data.collection.englishTitle} romanizedTitle={data.collection.romanizedTitle} />
       {/if}
     </div>

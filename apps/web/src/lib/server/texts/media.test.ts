@@ -157,10 +157,23 @@ it.skipIf(!url)(
           expect(entry).toMatchObject({ visibility: 'official', staffOnly: true, ownerId: null });
           const movies = await listOfficialBooks({ ...filter, mediaType: 'movie', query: title });
           expect(movies.cards).toMatchObject([{ title: 'Single ' + title, seriesTitle: null }]);
+          const edit = { ...catalog(entry!.id), title: 'New ' + title };
+          await expect(save([edit], 'podcast', 1)).rejects.toMatchObject({ status: 409 });
+          expect(await catalogChoices(actor, 'ru')).toContainEqual(expect.objectContaining({
+            id: entry!.id, title: paste.title, seriesPosition: 2,
+          }));
           await save([catalog(entry!.id)], 'podcast', 1, null);
           expect(
             (await listSeries({ ...filter, query: series, mediaType: 'podcast' })).cards[0]?.count,
           ).toBe(1);
+          await save([{
+            ...catalog(book!.id, true), title: 'Changed ' + title, englishTitle: '', romanizedTitle: '  Romanized  ',
+          }], 'show', 3);
+          const [changed] = await tx.select().from(schema.collections).where(eq(schema.collections.id, book!.id));
+          expect(changed).toMatchObject({
+            title: 'Changed ' + title, englishTitle: null, romanizedTitle: 'Romanized',
+            mediaType: 'show', seriesTitle: series, seriesPosition: 3,
+          });
           const reader = { id: randomUUID(), role: 'user' as const };
           await tx.insert(schema.users).values({ ...reader, email: reader.id + '@example.invalid' });
           const personalBatch = (items: unknown[]) => {

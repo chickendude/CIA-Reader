@@ -238,13 +238,15 @@ export async function listPersonalLibrary(
       SELECT texts.id, texts.title, texts.language, texts.visibility::text, texts.source_type::text AS "sourceType",
              texts.status::text, NULL::int AS "chapterCount", coalesce(p.pct_read, 0) AS "progressPct", texts.created_at,
              coalesce(p.last_opened_at, p.updated_at) AS opened,
-             NULL::text AS "englishTitle", NULL::text AS "romanizedTitle"
+             NULL::text AS "englishTitle", NULL::text AS "romanizedTitle",
+             texts.media_type AS "mediaType", texts.series_title AS "seriesTitle", texts.series_position AS "seriesPosition"
       FROM texts LEFT JOIN user_text_progress p ON p.text_id = texts.id AND p.user_id = ${viewer.id}
       WHERE texts.owner_id = ${viewer.id} AND ${NOT_A_CHAPTER_BOOK_MEMBER}
         ${language ? sql`AND texts.language = ${language}` : sql``}
       UNION ALL
       SELECT c.id, c.title, c.language, c.visibility::text, 'book', '', count(ci.text_id)::int, NULL,
-             c.created_at, max(coalesce(p.last_opened_at, p.updated_at)), c.english_title, c.romanized_title
+             c.created_at, max(coalesce(p.last_opened_at, p.updated_at)), c.english_title, c.romanized_title,
+             c.media_type, c.series_title, c.series_position
       FROM collections c LEFT JOIN collection_items ci ON ci.collection_id = c.id
       LEFT JOIN user_text_progress p ON p.text_id = ci.text_id AND p.user_id = ${viewer.id}
       WHERE c.owner_id = ${viewer.id} AND c.kind = 'chapter_book'

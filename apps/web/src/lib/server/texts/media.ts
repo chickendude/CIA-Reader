@@ -21,8 +21,13 @@ import {
   TextValidationError,
 } from './upload.js';
 
+const alternateTitle = z.string().trim().max(200).refine((s) => !s.includes('\0')).optional();
 const row = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('catalog'), id: z.string().uuid(), collection: z.boolean() }),
+  z.object({
+    kind: z.literal('catalog'), id: z.string().uuid(), collection: z.boolean(),
+    title: z.string().trim().min(1).max(200).optional(),
+    englishTitle: alternateTitle, romanizedTitle: alternateTitle,
+  }),
   z.object({ kind: z.literal('pdf'), id: z.string().uuid(), title: z.string().trim().min(1).max(200) }),
   z.object({ kind: z.literal('file'), title: z.string().trim().min(1).max(200) }),
   z.object({ kind: z.literal('paste'), title: z.string().trim().min(1).max(200) }),
@@ -135,7 +140,7 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
   let bytes = 0;
   // Validate every title before creating any rows or dispatching work.
   for (const [index, item] of items.entries()) {
-    if ('title' in item && item.title.includes('\0')) error(400, 'Invalid title.');
+    if ('title' in item && item.title?.includes('\0')) error(400, 'Invalid title.');
     if (item.kind === 'catalog' || item.kind === 'pdf') {
       if (seen.has(item.id)) error(400, 'A title can only be selected once.');
       seen.add(item.id);
@@ -215,7 +220,13 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
         const table = item.collection ? schema.collections : schema.texts;
         const rows = await tx
           .update(table)
-          .set({ ...media, updatedAt: now })
+          .set({
+            ...media,
+            ...(item.title !== undefined && { title: item.title }),
+            ...(item.collection && item.englishTitle !== undefined && { englishTitle: item.englishTitle || null }),
+            ...(item.collection && item.romanizedTitle !== undefined && { romanizedTitle: item.romanizedTitle || null }),
+            updatedAt: now,
+          })
           .where(
             and(
               eq(table.id, item.id),
