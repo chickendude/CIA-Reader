@@ -196,6 +196,84 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
     }
   });
 
+  it('commits a workshop merge before refreshing counts and retries interrupted work', async () => {
+    if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+      throw new Error('Use a local test database');
+    const client = postgres(url, { max: 1 });
+    const rollback = new Error('rollback merge fixture');
+    try {
+      await expect(drizzle(client, { schema }).transaction(async (tx) => {
+        state.db = tx as unknown as DB;
+        const { getWorkshopWord } = await import('./dictionary/workshop.js');
+        const { queueMerge, mergeStatus, runNextMerge, refreshMergeCounts } = await import('./dictionary/merge-jobs.js');
+        const actor = randomUUID(), book = randomUUID(), chapter = randomUUID();
+        const id = randomUUID(), target = randomUUID(), headword = 'вот' + randomUUID();
+        await tx.insert(schema.users).values({ id: actor, email: actor + '@example.invalid', role: 'admin' });
+        await tx.insert(schema.texts).values({ id: book, ownerId: actor, language: 'ru', title: 'Test', sourceType: 'paste' });
+        await tx.insert(schema.textChapters).values({ id: chapter, textId: book, idx: 0, body: 'вот' });
+        const entries = [{ id, pos: 'PART' }, { id: target, pos: 'INTJ' }];
+        await tx.insert(schema.lemmas).values(entries.map(e => ({
+          ...e, headword, language: 'ru' as const, script: 'Cyrl', source: 'curator' as const,
+        })));
+        await tx.insert(schema.dictionaryEntries).values(entries.map(e => ({
+          lemmaId: e.id, externalId: e.id, entry: {},
+        })));
+        await tx.insert(schema.textTokens).values({
+          chapterId: chapter, idx: 0, surface: 'вот', lemmaId: id, isAmbiguous: true,
+          lemmaCandidates: entries.map(e => ({ lemmaId: e.id, features: {}, score: 1 })),
+        });
+        await tx.insert(schema.hindiChapterAnalyses).values({
+          chapterId: chapter, revision: 1, parserVersion: 'test', sourceWords: 1, unresolvedWords: 0, stats: {},
+        });
+        await tx.insert(schema.hindiOccurrences).values(entries.map(e => ({
+          chapterId: chapter, startIdx: 0, endIdx: 1, sourceStart: 0, sourceEnd: 3, lemmaId: e.id, rules: [],
+        })));
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        await tx.execute(sql`SET CONSTRAINTS ALL DEFERRED`);
+        const counts = async () => Array.from(await tx.execute(sql`
+          SELECT lemma_id,occurrences FROM book_word_frequencies WHERE text_id=${book}`));
+        const revision = async () => (await tx.execute(sql`
+          SELECT hindi_review_revision FROM text_chapters WHERE id=${chapter}`))[0]!.hindi_review_revision;
+        const before = await revision();
+        const stale = await queueMerge('ru', actor, { id, target, version: 'stale' });
+        await runNextMerge();
+        expect((await mergeStatus('ru', actor, stale.id)).failure).toContain('source entry changed');
+        const { version } = (await getWorkshopWord(id, 'ru')).draft;
+        const job = await queueMerge('ru', actor, { id, target, version });
+        await expect(queueMerge('ru', actor, { id, target, version })).rejects.toMatchObject({ status: 409 });
+        await expect(mergeStatus('ru', randomUUID(), job.id)).rejects.toMatchObject({ status: 404 });
+        await expect(tx.transaction(async nested => {
+          state.db = nested as unknown as DB;
+          expect(await runNextMerge()).toBe(true);
+          throw rollback;
+        })).rejects.toBe(rollback);
+        state.db = tx as unknown as DB;
+        expect((await mergeStatus('ru', actor, job.id)).finished).toBe(false);
+        expect(await runNextMerge()).toBe(true);
+        expect(await runNextMerge()).toBe(false);
+        expect(await mergeStatus('ru', actor, job.id)).toEqual({ finished: true, failure: null });
+        const [token] = await tx.select().from(schema.textTokens).where(eq(schema.textTokens.chapterId, chapter));
+        expect(token).toMatchObject({ lemmaId: target, isAmbiguous: false, lemmaCandidates: [{ lemmaId: target }] });
+        const after = await revision();
+        expect(after).not.toBe(before);
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        expect(await counts()).toEqual([{ lemma_id: null, occurrences: 1 }]);
+        await tx.execute(sql`SET CONSTRAINTS ALL DEFERRED`);
+        expect(await refreshMergeCounts()).toBe(true);
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        expect(await refreshMergeCounts()).toBe(false);
+        expect(await counts()).toEqual([{ lemma_id: target, occurrences: 1 }]);
+        expect(await revision()).toBe(after);
+        const study = await tx.execute(sql`
+          SELECT lemma_id,matches FROM hindi_book_study_frequencies WHERE text_id=${book}`);
+        expect(Array.from(study)).toEqual([{ lemma_id: target, matches: 1 }]);
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('counts each occurrence once and follows valid context choices and study state', async () => {
     if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
       throw new Error('Use a local database with the HindiDB migrations applied');

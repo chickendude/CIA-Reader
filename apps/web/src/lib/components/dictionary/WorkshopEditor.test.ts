@@ -156,3 +156,29 @@ it('keeps a reviewed counterpart in the draft with its usage note until save', a
     }),
   }, undefined, 'ru');
 });
+
+it('requests a background merge and blocks repeat edits to the source while it runs', async () => {
+  const draft = { ...emptyDraft('вот', 'PART'), id: 'source' };
+  const target = { id: 'target', lemma: 'вот', pos: 'INTJ', meaning: 'here' };
+  const onmerge = vi.fn(), onsaved = vi.fn();
+  const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  vi.mocked(workshop).mockClear().mockImplementation(async action =>
+    action === 'search' ? [target] : action === 'patterns' ? [] : { forms: {} });
+  try {
+    const props = {
+      language: 'ru' as const, word: { draft, external: '', uses: [], group: [], evidence: [] },
+      draft, observed: '', review: false, working: false, onsaved, onmerge, onopen: vi.fn(),
+    };
+    const { rerender } = render(WorkshopEditor, props);
+    await fireEvent.click(screen.getByRole('button', { name: 'Merge into…' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /вот INTJ/ }));
+    expect(onmerge).toHaveBeenCalledWith(target);
+    await rerender({ ...props, merging: true });
+    expect(screen.getByRole('status').textContent).toContain('Merging');
+    await fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    expect(onsaved).not.toHaveBeenCalled();
+    expect(vi.mocked(workshop).mock.calls.some(([action]) => action === 'save')).toBe(false);
+  } finally {
+    confirmation.mockRestore();
+  }
+});

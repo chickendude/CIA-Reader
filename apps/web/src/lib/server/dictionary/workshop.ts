@@ -617,10 +617,25 @@ export async function mergeWorkshopWords(
     sql`UPDATE token_corrections SET chosen_lemma_id=${target} WHERE chosen_lemma_id=${id}`,
   );
   await tx.execute(sql`UPDATE phrase_tokens SET lemma_id=${target} WHERE lemma_id=${id}`);
-  await tx.execute(sql`UPDATE text_tokens SET lemma_id=${target} WHERE lemma_id=${id}`);
-  await tx.execute(sql`UPDATE text_tokens t SET lemma_candidates=(SELECT jsonb_agg(CASE WHEN c->>'lemmaId'=${id} THEN
-    jsonb_set(c,'{lemmaId}',to_jsonb(${target}::text)) ELSE c END ORDER BY n) FROM jsonb_array_elements(t.lemma_candidates) WITH ORDINALITY v(c,n))
-    WHERE t.lemma_candidates @> jsonb_build_array(jsonb_build_object('lemmaId',${id}::text))`);
+  // The durable count queue is written in the same transaction as the merge.
+  await tx.execute(sql`SET LOCAL parhiba.dictionary_merge = 'on'`);
+  // A token may mention the source only as an alternative. Keep the first
+  // copy of each identical reading and preserve distinct scores and features.
+  await tx.execute(sql`UPDATE text_tokens t SET
+    lemma_id=CASE WHEN t.lemma_id=${id} THEN ${target} ELSE t.lemma_id END,
+    (lemma_candidates,is_ambiguous)=(
+      SELECT coalesce(jsonb_agg(reading ORDER BY first_seen),'[]'::jsonb),
+        t.is_ambiguous AND count(*)>1
+      FROM (
+        SELECT CASE WHEN candidate->>'lemmaId'=${id}::text
+          THEN jsonb_set(candidate,'{lemmaId}',to_jsonb(${target}::text)) ELSE candidate END AS reading,
+          min(n) AS first_seen
+        FROM jsonb_array_elements(t.lemma_candidates) WITH ORDINALITY v(candidate,n)
+        GROUP BY 1
+      ) unique_readings
+    )
+  WHERE t.lemma_id=${id} OR (t.lemma_candidates <> '[]'::jsonb
+    AND t.lemma_candidates @> jsonb_build_array(jsonb_build_object('lemmaId',${id}::text)))`);
   await tx.execute(sql`DELETE FROM hindi_occurrences a USING hindi_occurrences b WHERE a.lemma_id=${id} AND b.lemma_id=${target}
     AND a.chapter_id=b.chapter_id AND a.start_idx=b.start_idx AND a.end_idx=b.end_idx`);
   await tx.execute(sql`UPDATE hindi_occurrences SET lemma_id=${target} WHERE lemma_id=${id}`);
@@ -630,6 +645,7 @@ export async function mergeWorkshopWords(
         FROM jsonb_array_elements_text(${column}) WITH ORDINALITY a(v,n) GROUP BY 1) merged)
       WHERE ${column} ? ${id}`);
   }
+  await tx.execute(sql`SET LOCAL parhiba.dictionary_merge = 'off'`);
   await tx.insert(schema.lemmaEditHistory).values({
     lemmaId: target,
     editorId: actor,

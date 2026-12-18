@@ -11,6 +11,7 @@ import {
   type ThemePreference,
 } from '$lib/theme/index.js';
 import { withRequestPriority } from '$lib/server/texts/bulk-reprocess.js';
+import { processMergeJobs } from '$lib/server/dictionary/merge-jobs.js';
 import { setJobDispatcher } from '$lib/server/texts/jobs.js';
 import { inProcessDispatcher } from '$lib/server/texts/in-process-dispatcher.js';
 
@@ -73,6 +74,10 @@ function compressChapterData(response: Response, acceptEncoding: string) {
 export function init() {
   if (building) return;
   const purge = () => purgeExpiredAuthActivity().catch(() => console.error('Could not remove expired authentication records'));
+  void processMergeJobs();
+  const mergeTimer = setInterval(processMergeJobs, 15_000);
+  mergeTimer.unref();
+  import.meta.hot?.dispose(() => clearInterval(mergeTimer));
   void purge();
   const timer = setInterval(purge, 60 * 60 * 1000);
   timer.unref();

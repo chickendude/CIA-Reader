@@ -8,6 +8,7 @@
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { page } from '$app/state';
+  import { SvelteSet } from 'svelte/reactivity';
   import { onMount, untrack } from 'svelte';
   import {
     blankWorkshopWord,
@@ -142,7 +143,10 @@
   }
   const reviewBook = $derived(data.books.find((b) => b.id === (sample?.book ?? book)));
   let mounted = $state(false);
-  onMount(() => { mounted = true; });
+  onMount(() => {
+    mounted = true;
+    return () => { mounted = false; };
+  });
   let reprocessing = $state(false);
   async function reprocessBook() {
     if (!reviewBook?.canReprocess || reprocessing) return;
@@ -246,6 +250,37 @@
     else if (selectionSource === 'list') {
       remember();
       clearSelection();
+    }
+  }
+  const merging = new SvelteSet<string>();
+  async function merge(target: Match) {
+    const { id, version, lemma, pos } = word.draft;
+    if (!id || !target.id || merging.has(id)) return;
+    const name = lemma + ' (' + pos + ')';
+    const code = language;
+    merging.add(id);
+    try {
+      const job = await workshop<{ id: string }>('merge', { id, target: target.id, version });
+      toastStore.pushToast({ message: 'Merging ' + name + ' into ' + target.lemma + ' (' + target.pos + ')…' });
+      for (let delay = 400; ; delay = Math.min(delay * 2, 4000)) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!mounted || language !== code) return;
+        const status = await workshop<{ finished: boolean; failure: string | null }>('mergeStatus', job);
+        if (status.failure) throw new Error(status.failure);
+        if (status.finished) break;
+      }
+      toastStore.pushToast({ kind: 'success', message: 'Merged ' + name + ' into ' + target.lemma + ' (' + target.pos + ').' });
+      drafts.delete(id);
+      // A curator can switch entries or start another edit while the merge runs.
+      if (mounted && language === code && word.draft.id === id && !openingManually) {
+        updateListUrl(target.id);
+        await open(target.id, { row: active });
+      }
+      refresh++;
+    } catch (cause) {
+      toastStore.pushToast({ kind: 'error', message: name + '. ' + (cause as Error).message });
+    } finally {
+      merging.delete(id);
     }
   }
   async function saved(w: Word, advance = false) {
@@ -500,6 +535,8 @@
           observed={active?.word ?? data.observed}
           review={!!active}
           onsaved={saved}
+          onmerge={merge}
+          merging={!!word.draft.id && merging.has(word.draft.id)}
           onopen={(id, lemma, pos, attach) => open(id, { lemma, row: active, pos, attach })}
           ondeleted={() => {
             drafts.delete(key());

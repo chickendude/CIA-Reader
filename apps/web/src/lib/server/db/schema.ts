@@ -1338,6 +1338,9 @@ export const textTokens = pgTable(
     chapterScan: index('text_tokens_chapter_scan_idx').on(t.chapterId, t.idx),
     oovChapter: index('text_tokens_oov_chapter_idx').on(t.chapterId)
       .where(sql`${t.isWord} AND ${t.isOov} AND ${t.lemmaId} IS NULL`),
+    candidateLemma: index('text_tokens_candidate_lemma_idx')
+      .using('gin', t.lemmaCandidates.op('jsonb_path_ops'))
+      .where(sql`${t.lemmaCandidates} <> '[]'::jsonb`),
     lemmaIdx: index('text_tokens_lemma_idx').on(t.lemmaId),
   }),
 );
@@ -2272,6 +2275,27 @@ export const hindiBookStudyFrequencies = pgTable('hindi_book_study_frequencies',
   occurrences: numeric('occurrences').notNull(),
   matches: integer('matches').notNull(),
 }, t => ({ entry: unique().on(t.textId, t.lemmaId).nullsNotDistinct() }));
+
+export const dictionaryMerges = pgTable('dictionary_merges', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  language: language('language').notNull(),
+  actorId: uuid('actor_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sourceId: uuid('source_id').notNull(),
+  targetId: uuid('target_id').notNull(),
+  version: text('version').notNull(),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  failure: text('failure'),
+}, t => ({
+  pending: uniqueIndex('dictionary_merges_pending_idx').on(t.sourceId).where(sql`${t.finishedAt} IS NULL`),
+}));
+
+export const dictionaryFrequencyRefreshes = pgTable('dictionary_frequency_refreshes', {
+  chapterId: uuid('chapter_id').primaryKey().references(() => textChapters.id, { onDelete: 'cascade' }),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => ({
+  order: index('dictionary_frequency_refreshes_order_idx').on(t.requestedAt, t.chapterId),
+}));
 
 export const pendingFrequencyChapters = pgTable('pending_frequency_chapters', {
   chapterId: uuid('chapter_id').primaryKey(),

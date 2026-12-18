@@ -30,6 +30,8 @@
     onsaved,
     onopen,
     ondeleted,
+    onmerge,
+    merging = false,
   }: {
     language: LanguageCode;
     word: Word;
@@ -42,6 +44,8 @@
     onsaved: (w: Word, advance?: boolean) => void;
     onopen: (id: string | null, lemma: string, pos: string, attach?: string) => void;
     ondeleted?: () => void;
+    onmerge?: (target: Match) => void;
+    merging?: boolean;
   } = $props();
   const meaningId = $props.id();
   const profile = $derived(dictionaryProfile(language));
@@ -152,7 +156,7 @@
     return () => ctrl.abort();
   });
   async function act(fn: () => Promise<void>) {
-    if (working) return;
+    if (working || merging) return;
     working = true;
     message = '';
     try {
@@ -210,11 +214,7 @@
       )
     )
       return;
-    void act(async () =>
-      onsaved(
-        await workshop<Word>('merge', { id: draft.id, target: i.id, version: draft.version }),
-      ),
-    );
+    onmerge?.(i);
   }
   function order(i: number, step: number) {
     const a = [...group];
@@ -234,7 +234,7 @@
 </script>
 
 <svelte:window onkeydown={keyboard} />
-<fieldset class="editor" disabled={working}>
+<fieldset class="editor" disabled={working || merging}>
   <div class="heading">
     <h2 lang={language} dir="auto">{heading}</h2>
     {#if draft.loan}<EnglishLoanFlag />{/if}
@@ -443,11 +443,12 @@
     {#if review}<button disabled={!draft.lemma.trim()} onclick={() => save(true)}
         >Save and next</button
       >{/if}
-    {#if draft.id && ondeleted}<button
+    {#if draft.id && onmerge}<button
         disabled={dirty}
         title={dirty ? 'Save edits before merging' : ''}
         onclick={() => changePanel('merge')}>Merge into…</button>
-      <button
+    {/if}
+    {#if draft.id && ondeleted}<button
         onclick={() => {
           if (
             confirm(
@@ -460,7 +461,7 @@
             });
         }}>Delete entry</button
       >{/if}
-    {#if working}<span role="status">Working…</span>{:else if message}<span role="status"
+    {#if merging}<span role="status">Merging…</span>{:else if working}<span role="status">Working…</span>{:else if message}<span role="status"
         >{message}</span
       >{/if}
   </div>

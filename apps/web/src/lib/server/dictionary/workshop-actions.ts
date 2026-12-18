@@ -13,6 +13,7 @@ import {
   groupUses,
   mergeWorkshopWords,
 } from './workshop';
+import { mergeStatus, processMergeJobs, queueMerge } from './merge-jobs';
 import { reviewQueue } from './relations';
 import { workshopQueue } from '$lib/server/dictionary/workshop-queue';
 import { generateForms, listParadigmsForLemma, loadParadigm } from './paradigms';
@@ -73,6 +74,7 @@ const workshopInput = (language: LanguageCode) =>
     z.object({ action: z.literal('ignore'), book: id, word: query.min(1), ignore: z.boolean() }),
     z.object({ action: z.literal('phrase'), phrase: query, verb: query, negative: z.boolean() }),
     z.object({ action: z.literal('delete'), id, version: z.string() }),
+    z.object({ action: z.literal('mergeStatus'), id }),
     z.object({ action: z.literal('merge'), id, target: id, version: z.string() }),
     z.object({
       action: z.literal('reference'),
@@ -164,6 +166,7 @@ export async function workshopAction(language: LanguageCode, { request, locals }
           }
           return eligible.length;
         });
+        if (option.action === 'merge') void processMergeJobs();
         return json({ count });
       }
       case 'search':
@@ -203,6 +206,8 @@ export async function workshopAction(language: LanguageCode, { request, locals }
       }
       case 'phrase':
         return json(await previewPhrase(language, p.phrase, p.verb, p.negative));
+      case 'mergeStatus':
+        return json(await mergeStatus(language, actor.id, p.id));
       case 'delete':
       case 'merge': {
         const source = await getWorkshopWord(p.id, language);
@@ -213,10 +218,9 @@ export async function workshopAction(language: LanguageCode, { request, locals }
           return json({ ok: true });
         }
         await getWorkshopWord(p.target, language);
-        await db.transaction((tx) =>
-          mergeWorkshopWords(language, tx, p.id, p.target, actor.id, p.version),
-        );
-        return json(await getWorkshopWord(p.target, language));
+        const job = await queueMerge(language, actor.id, p);
+        void processMergeJobs();
+        return json(job, { status: 202 });
       }
       case 'translate':
         return json({ english: await translateSentence(p.excerpt, language, 'en') });
