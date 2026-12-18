@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { inArray, sql } from 'drizzle-orm';
 import { liveTokenMatches } from '../dictionary/live-matches';
 import { db, type DB } from '../db/index.js';
+import { addSurface, countSurfaces, russianFrequencies, type Frequencies, type ReviewCounts } from './review-counts';
 import { currentChoiceStatus } from './context-choices.js';
 
-import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
+import { reviewFilters, type ReviewFilter, type ReviewStatus } from '$lib/dictionary/review-status';
 
 type ReviewOccurrence = {
   id: string; chapter_id: string; chapter_idx: number; idx: number; start: number; stop: number;
@@ -103,15 +105,60 @@ const statusOrder: Record<ReviewStatus, number> = {
   needs_review: 0, uncertain: 1, none_fit: 2, unconfirmed: 3, unparsed: 4, ai_suggested: 5, confirmed: 6,
 };
 
-async function reviewIndex(connection: Pick<DB, 'execute'>, textId: string) {
-  const [state] = await connection.execute<{ version: string; chapters: ChapterState[] }>(sql`
-    SELECT jsonb_build_array(
-      (SELECT d.revision FROM hindi_dictionary_state d JOIN texts t ON t.language::text=d.language WHERE t.id=${textId}),
-      (SELECT jsonb_agg(surface ORDER BY surface) FROM hindi_review_ignored WHERE text_id=${textId})
+type ReviewState = { text_id: string; version: string; chapters: ChapterState[]; simple: boolean };
+
+async function reviewStates(connection: Pick<DB, 'execute'>, textIds: string[], query: string, savedOnly: boolean) {
+  // A rare word or a saved decision can skip most episodes before we load any
+  // tokens. Keep the whole matching text so its index also serves later filters.
+  return connection.execute<ReviewState>(sql`
+    SELECT b.id AS text_id, b.language='ru' AND bool_and(
+      a.parser_version='dictionary-ru' AND a.revision=d.revision AND a.chapter_id IS NOT NULL
+      AND NOT EXISTS (SELECT FROM hindi_context_choices c WHERE c.chapter_id=ch.id)
+    ) AND NOT EXISTS (SELECT FROM hindi_review_ignored WHERE text_id=b.id) AS simple,
+    jsonb_build_array(d.revision,
+      (SELECT jsonb_agg(surface ORDER BY surface) FROM hindi_review_ignored WHERE text_id=b.id)
     )::text AS version,
-    coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'idx',idx,'revision',hindi_review_revision))
-      FROM text_chapters WHERE text_id=${textId}),'[]') AS chapters`);
-  const { version, chapters } = state!;
+    jsonb_agg(jsonb_build_object('id',ch.id,'idx',ch.idx,'revision',ch.hindi_review_revision) ORDER BY ch.idx) AS chapters
+    FROM texts b JOIN text_chapters ch ON ch.text_id=b.id
+    LEFT JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
+    LEFT JOIN hindi_dictionary_state d ON d.language=b.language::text
+    WHERE b.id=ANY(${sql.param(textIds)}::uuid[])
+    GROUP BY b.id,d.revision
+    HAVING true
+      ${query ? sql`AND bool_or(strpos(lower(ch.body),lower(${query}))>0)` : sql``}
+      ${savedOnly ? sql`AND bool_or(EXISTS (SELECT FROM hindi_context_choices c WHERE c.chapter_id=ch.id))` : sql``}`);
+}
+
+// A common word can occur in hundreds of episodes without ever being
+// ambiguous. Only build a full index if a matching span has competing
+// readings, a saved decision, or no dictionary analysis to consult.
+async function mayBeUncertain(connection: Pick<DB, 'execute'>, textId: string, query: string) {
+  const [result] = await connection.execute<{ possible: boolean }>(sql`
+    WITH chapters AS MATERIALIZED (
+      SELECT id, string_to_array(lower(body), lower(${query})) AS parts,
+        char_length(${query}) AS width FROM text_chapters WHERE text_id=${textId}
+    ), hits AS (
+      SELECT ch.id, range_agg(int4range(hit.start, hit.start+ch.width)) AS ranges
+      FROM chapters ch CROSS JOIN LATERAL (
+        SELECT (sum(char_length(part)+ch.width) OVER (ORDER BY ord)-ch.width)::int AS start
+        FROM unnest(ch.parts) WITH ORDINALITY p(part,ord) WHERE ord<cardinality(ch.parts)
+      ) hit GROUP BY ch.id
+    )
+    SELECT EXISTS (
+      SELECT FROM hits h
+      WHERE NOT EXISTS (SELECT FROM hindi_chapter_analyses a WHERE a.chapter_id=h.id)
+        OR EXISTS (SELECT FROM hindi_context_choices c WHERE c.chapter_id=h.id)
+        OR EXISTS (
+          SELECT FROM hindi_occurrences o WHERE o.chapter_id=h.id
+            AND int4range(o.source_start,o.source_end) && h.ranges
+          GROUP BY o.source_start,o.source_end HAVING count(*)>1
+        )
+    ) AS possible`);
+  return result?.possible;
+}
+
+async function reviewIndex(connection: Pick<DB, 'execute'>, state: ReviewState) {
+  const { text_id: textId, version, chapters } = state;
   const cached = indexes.get(textId);
   const reusable = new Set<string>();
   if (cached?.version === version) {
@@ -150,18 +197,7 @@ function hasAiAlternatives(row: ReviewOccurrence) {
   return (row.status === 'unconfirmed' || row.status === 'needs_review') && (row.ids?.length ?? 0) > 1;
 }
 
-export async function bookAttention(textId: string, userId: string, query: string, offset: number | 'ai', filter: ReviewFilter) {
-  // A concurrent edit must not put new occurrences under an older version.
-  const [index, ignored] = await db.transaction(async tx => Promise.all([
-    reviewIndex(tx, textId),
-    tx.execute<{ token_id: string }>(sql`SELECT i.token_id FROM reader_ignored_tokens i
-      JOIN text_tokens t ON t.id=i.token_id JOIN text_chapters c ON c.id=t.chapter_id
-      WHERE i.user_id=${userId} AND c.text_id=${textId}`),
-  ]), {
-    isolationLevel: 'repeatable read', accessMode: 'read only',
-  });
-  const needle = query.toLowerCase();
-  const ignoredIds = new Set(ignored.map(row => row.token_id));
+function filterRows(index: ReviewOccurrence[], ignoredIds: Set<string>, needle: string, filter: ReviewFilter) {
   const counts: Partial<Record<ReviewFilter, number>> & { attention: number } = { attention: 0 };
   const matches: ReviewOccurrence[] = [];
   for (const row of index) {
@@ -174,11 +210,156 @@ export async function bookAttention(textId: string, userId: string, query: strin
     for (const key of filters) counts[key] = (counts[key] ?? 0) + 1;
     if (filters.includes(filter)) matches.push(row);
   }
-  const total = matches.length;
-  if (offset === 'ai') {
-    const rows = matches.filter(hasAiAlternatives);
-    return { counts, total, offset: 0, rows, hasAiAlternatives: rows.length > 0 };
+  return { counts, matches, hasAiAlternatives: matches.some(hasAiAlternatives) };
+}
+
+async function ignoredTokens(tx: Pick<DB, 'execute'>, userId: string, ids: string[]) {
+  const ignored = await tx.execute<{ text_id: string; token_id: string }>(sql`
+    SELECT c.text_id,i.token_id FROM reader_ignored_tokens i
+    JOIN text_tokens t ON t.id=i.token_id JOIN text_chapters c ON c.id=t.chapter_id
+    WHERE i.user_id=${userId} AND c.text_id=ANY(${sql.param(ids)}::uuid[]) ORDER BY i.token_id`);
+  return Map.groupBy(ignored, row => row.text_id);
+}
+
+// Keep only the spellings and counts for subsequent searches. A changed
+// chapter revision or ignored token invalidates just that title.
+const frequencies = new Map<string, Frequencies>();
+let cachedWords = 0;
+
+function remember(key: string, words: Frequencies) {
+  if (frequencies.has(key)) return;
+  frequencies.set(key, words);
+  for (const group of words.values()) cachedWords += group.size;
+  while (cachedWords > 500_000 || frequencies.size > 2000) {
+    const oldest = frequencies.keys().next().value!;
+    for (const group of frequencies.get(oldest)!.values()) cachedWords -= group.size;
+    frequencies.delete(oldest);
   }
-  offset = Math.min(offset, Math.max(0, Math.ceil(total / 20) - 1) * 20);
-  return { counts, total, offset, rows: matches.slice(offset, offset + 20), hasAiAlternatives: matches.some(hasAiAlternatives) };
+}
+
+function frequencyKey(state: ReviewState, ignored: string[]) {
+  return createHash('sha256').update(JSON.stringify([state, ignored])).digest('hex');
+}
+
+// Searches can overlap the first count. Only share work for identical
+// revisions so a decision saved during that count is visible immediately.
+const counting = new Map<string, Promise<Frequencies[]>>();
+
+type CountTitle = { state: ReviewState; tokens: string[]; key: string };
+
+async function loadFrequencies(tx: Pick<DB, 'execute'>, titles: CountTitle[]) {
+  const missing = titles.filter(t => !frequencies.has(t.key) && !t.tokens.length && t.state.simple);
+  const parsed = await russianFrequencies(tx, missing.map(t => t.state.text_id));
+  const result: Frequencies[] = [];
+  for (const { state, tokens, key } of titles) {
+    let words = frequencies.get(key) ?? parsed.get(state.text_id);
+    if (!words) {
+      words = new Map();
+      const skip = new Set(tokens);
+      for (const row of await reviewIndex(tx, state)) {
+        if (!skip.has(row.id)) addSurface(words, row.status, row.surface);
+      }
+    }
+    remember(key, words);
+    result.push(words);
+  }
+  return result;
+}
+
+export async function seriesReviewCounts(ids: string[], userId: string, query: string) {
+  const groups = await db.transaction(async tx => {
+    const states = await reviewStates(tx, ids, '', false);
+    const ignored = await ignoredTokens(tx, userId, ids);
+    const titles = states.map(state => {
+      const tokens = ignored.get(state.text_id)?.map(r => r.token_id) ?? [];
+      return { state, tokens, key: frequencyKey(state, tokens) };
+    });
+    const key = titles.map(t => t.key).sort().join('');
+    const pending = counting.get(key);
+    if (pending) return pending;
+    const task = loadFrequencies(tx, titles).finally(() => counting.delete(key));
+    counting.set(key, task);
+    return task;
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  const counts: ReviewCounts = {};
+  const needle = query.toLowerCase();
+  for (const words of groups) countSurfaces(words, needle, counts);
+  return counts;
+}
+
+async function attentionPage(
+  selection: string | string[], userId: string, query: string, offset: number | 'ai', filter: ReviewFilter,
+) {
+  const ids = typeof selection === 'string' ? [selection] : selection;
+  const series = ids.length > 1;
+  const savedOnly = series && ['confirmed', 'ai_suggested', 'needs_review', 'none_fit'].includes(filter);
+  const needle = query.toLowerCase();
+  const checkSpans = series && !!needle && (filter === 'uncertain' || filter === 'unconfirmed');
+  return db.transaction(async tx => {
+    const states = await reviewStates(tx, ids, series ? query : '', savedOnly);
+    const byId = new Map(states.map(s => [s.text_id, s]));
+    const ignoredByText = await ignoredTokens(tx, userId, ids);
+    const counts: Partial<Record<ReviewFilter, number>> = { attention: 0 };
+    const rows: (ReviewOccurrence & { textId: string })[] = [];
+    const start = offset === 'ai' ? 0 : offset;
+    let total = 0;
+    let eligible = false;
+    let complete = true;
+
+    for (const textId of ids) {
+      const state = byId.get(textId);
+      if (!state) continue;
+      const tokens = ignoredByText.get(textId)?.map(r => r.token_id) ?? [];
+      const key = series ? frequencyKey(state, tokens) : '';
+      const words = frequencies.get(key);
+      if (words && offset !== 'ai') {
+        const cached: ReviewCounts = {};
+        countSurfaces(words, needle, cached);
+        const n = cached[filter] ?? 0;
+        if (!n || total + n <= start || rows.length === 20) {
+          for (const status of reviewFilters) counts[status] = (counts[status] ?? 0) + (cached[status] ?? 0);
+          total += n;
+          eligible ||= n > 0 && ['uncertain', 'unconfirmed', 'needs_review', 'attention'].includes(filter);
+          continue;
+        }
+      }
+      // Once Next is available, stream the rest of the counts separately.
+      if (offset !== 'ai' && total > start + 20) {
+        complete = false;
+        break;
+      }
+      if (checkSpans && !words && !indexes.has(textId) && !await mayBeUncertain(tx, textId, needle)) continue;
+      const index = await reviewIndex(tx, state);
+      const skip = new Set(tokens);
+      const result = filterRows(index, skip, needle, filter);
+      if (series && !words) {
+        const collected: Frequencies = new Map();
+        for (const row of index) if (!skip.has(row.id)) addSurface(collected, row.status, row.surface);
+        remember(key, collected);
+      }
+      const from = Math.max(0, start - total);
+      const visible = offset === 'ai' ? result.matches.filter(hasAiAlternatives)
+        : result.matches.slice(from, from + 20 - rows.length);
+      for (const row of visible) rows.push({ ...row, textId });
+      for (const status of reviewFilters) counts[status] = (counts[status] ?? 0) + (result.counts[status] ?? 0);
+      total += result.matches.length;
+      eligible ||= result.hasAiAlternatives;
+    }
+    // Counts for a subset of titles would be misleading in the status picker.
+    return {
+      counts: complete && !savedOnly && !checkSpans ? counts : undefined, total: complete ? total : undefined,
+      hasNext: total > start + 20, offset: start, rows,
+      hasAiAlternatives: eligible || (!complete && ['uncertain', 'unconfirmed', 'attention'].includes(filter)),
+    };
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
+export async function bookAttention(
+  selection: string | string[], userId: string, query: string, offset: number | 'ai', filter: ReviewFilter,
+) {
+  const result = await attentionPage(selection, userId, query, offset, filter);
+  if (offset !== 'ai' && offset > 0 && result.total !== undefined && offset >= result.total) {
+    return attentionPage(selection, userId, query, Math.max(0, Math.ceil(result.total / 20) - 1) * 20, filter);
+  }
+  return result;
 }

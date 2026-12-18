@@ -3,6 +3,7 @@ import { supportsContextReview, type ReviewLanguage } from '$lib/dictionary/cont
 import { lemmaGrammar } from '$lib/dictionary/grammar';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
+import { reviewSeries } from './review-series.js';
 import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { and, eq, sql } from 'drizzle-orm';
@@ -84,6 +85,25 @@ export async function reviewAiQueue(textId: string, actor: Actor, query: string,
   return [...new Set(rows.map(row => row.id))].flatMap(id => checks.get(id) ?? []);
 }
 
+export async function reviewCatalog(
+  actor: Actor, language: ReviewLanguage, anchor: string | null, grouped: boolean,
+  offset: number, query: string, filter: ReviewFilter,
+) {
+  const [books, series] = await Promise.all([reviewBooks(actor, language), reviewSeries(actor, language)]);
+  // Use the originating title as the URL anchor so switching back restores it.
+  // Membership always comes from the current staff member's visible catalog.
+  const textId = anchor ?? (grouped ? series[0]?.textIds[0] : books[0]?.id);
+  if (!textId) return { books, series, grouped, result: null };
+  if (!grouped) {
+    const result = await reviewPage(textId, actor, offset, query, filter, language);
+    return { books, series, grouped, result };
+  }
+  const selected = series.find(group => group.textIds.includes(textId));
+  if (!selected) throw new ContextChoiceError('Series not found', 404);
+  const result = await renderReview({ id: textId, title: selected.title }, selected.textIds, actor, offset, query, filter);
+  return { books, series, grouped, result };
+}
+
 export async function reviewPage(
   textId: string,
   actor: Actor,
@@ -93,9 +113,17 @@ export async function reviewPage(
   language: ReviewLanguage = 'hi',
 ) {
   const text = await reviewBook(textId, actor, language);
+  return renderReview(text, [textId], actor, offset, query, filter);
+}
+
+async function renderReview(
+  text: { id: string; title: string }, textIds: string[], actor: Actor,
+  offset: number, query: string, filter: ReviewFilter,
+) {
   const [state] = await db.execute<{ stale: boolean }>(sql`
-    SELECT ${analysisStale(sql`${textId}`)} AS stale`);
-  const { rows, counts, total, offset: pageOffset, hasAiAlternatives } = await bookAttention(textId, actor.id, query, offset, filter);
+    SELECT ${analysisStale(sql`SELECT unnest(${sql.param(textIds)}::uuid[])`)} AS stale`);
+  const { rows, counts, total, hasNext, offset: pageOffset, hasAiAlternatives } =
+    await bookAttention(textIds, actor.id, query, offset, filter);
   const chapters = new Map<string, Map<string, number>>();
   for (const row of rows) {
     const starts = chapters.get(row.chapter_id) ?? new Map<string, number>();
@@ -137,7 +165,7 @@ export async function reviewPage(
       context.after = context.after.slice(row.surface.length - context.match.length);
       context.match = row.surface;
     }
-    return [{ token, context, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
+    return [{ token, context, textId: row.textId, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
       reason: reasonBySpan.get(token.id + ':' + row.stop), chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
   });
   const next = new Map<string, AiCheck>();
@@ -149,7 +177,7 @@ export async function reviewPage(
   return {
     book: { id: text.id, title: text.title }, stale: state?.stale,
     nextAiChecks: [...next.values()], hasAiAlternatives,
-    attentionCounts: counts, total, offset: pageOffset, occurrences,
+    attentionCounts: counts, total, hasNext, offset: pageOffset, occurrences,
   };
 }
 

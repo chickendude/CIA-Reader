@@ -11,7 +11,8 @@ import { workshopQueue } from '../dictionary/workshop-queue';
 import { lemmaBookFrequency } from './book-frequency';
 import { libraryBookStats } from './book-stats';
 import { saveContextChoice } from './context-choices';
-import { reviewAiQueue, reviewPage, reviewTokenWithAi } from './book-review';
+import { seriesReviewCounts } from './review-index';
+import { reviewAiQueue, reviewCatalog, reviewPage, reviewTokenWithAi } from './book-review';
 import { persistTokens } from './in-process-dispatcher';
 import { setOccurrenceIgnored } from './ignored-occurrences';
 import { studyFrequencies } from './study-frequencies';
@@ -40,9 +41,16 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
         email: randomUUID() + '@example.invalid', role: 'admin',
       }).returning();
       const actor = owner!;
-      const [book] = await tx.insert(schema.texts).values({
-        ownerId: actor.id, language: 'ru', title: 'Russian review', sourceType: 'paste',
-      }).returning();
+      const series = { seriesTitle: randomUUID(), mediaType: 'podcast' as const,
+        ownerId: actor.id, language: 'ru' as const, sourceType: 'paste' as const };
+      const [book, earlier, hidden] = await tx.insert(schema.texts).values([
+        { ...series, title: 'A later episode', seriesPosition: 2 },
+        { ...series, title: 'Earlier episode', seriesPosition: 1 },
+        { ...series, title: 'Private', seriesPosition: 3, ownerId: null },
+        { ...series, title: 'Official', seriesPosition: 3, visibility: 'official', ownerId: null },
+        { ...series, title: 'Other medium', seriesPosition: 3, mediaType: 'movie' },
+        { ...series, title: 'Other language', seriesPosition: 3, language: 'hi' },
+      ]).returning();
       const textId = book!.id;
       const body = 'Они стали читать. Мост сделан из стали.';
       const [chapter] = await tx.insert(schema.textChapters).values({ textId, idx: 0, body }).returning();
@@ -70,7 +78,7 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
       expect(await revision('ru')).toBe(current);
 
       // Only the two ambiguous words match this small test dictionary.
-      async function parse(readings = entries) {
+      async function parse(readings = entries, target = chapterId) {
         const parts = [...body.matchAll(/\p{L}+|./gu)];
         const tokens = parts.map(([surface], idx) => ({
           idx, surface, is_word: /\p{L}/u.test(surface), is_ambiguous: surface === 'стали' && readings.length > 1,
@@ -79,7 +87,7 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
             dictionary_id: e.id, lemma: e.headword, pos: e.pos, score: 1, features: {},
           })),
         }));
-        await persistTokens({ chapterId, language: 'ru', tokens, analysis: {
+        await persistTokens({ chapterId: target, language: 'ru', tokens, analysis: {
           revision: await revision('ru'), parser_version: 'dictionary-ru',
           stats: { source_words: 7, unresolved_occurrences: 5 },
           occurrences: tokens.flatMap(t => t.candidates.map(c => ({
@@ -104,6 +112,22 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
       expect(initial).toMatchObject({ total: 2, hasAiAlternatives: true, stale: false });
       expect(initial.nextAiChecks).toHaveLength(2);
       expect(await queue()).toEqual(initial.nextAiChecks);
+
+      const [other] = await tx.insert(schema.textChapters).values({ textId: earlier!.id, idx: 0, body }).returning();
+      await parse(entries, other!.id);
+      const grouped = async () => (await reviewCatalog(actor, 'ru', textId, true, 0, 'стали', 'uncertain')).result!;
+      const countSeries = (query = '') => seriesReviewCounts([earlier!.id, textId], actor.id, query);
+      expect(await countSeries()).toMatchObject({ uncertain: 4, unconfirmed: 4, unparsed: 10, attention: 10 });
+      expect(await countSeries('СТАЛ')).toMatchObject({ uncertain: 4, unparsed: 0 });
+      const combined = await grouped();
+      expect(combined.total).toBe(4);
+      expect(combined.occurrences.map(o => o.textId)).toEqual([earlier!.id, earlier!.id, textId, textId]);
+      expect(combined.nextAiChecks).toEqual([
+        ...await reviewAiQueue(earlier!.id, actor, 'стали', 'uncertain'), ...initial.nextAiChecks,
+      ]);
+      await expect(reviewCatalog(actor, 'ru', hidden!.id, true, 0, '', 'uncertain')).rejects.toMatchObject({ status: 404 });
+      await expect(reviewCatalog({ ...actor, role: 'user' }, 'ru', textId, true, 0, '', 'uncertain'))
+        .rejects.toMatchObject({ status: 403 });
       expect(await workshopQueue(actor.id, textId, 'missing-definition', 'сталь', 10, 0, 'ru'))
         .toMatchObject({ total: 1, rows: [{ count: 2, id: noun }] });
       expect(await reviewPage(textId, actor, 0, '', 'unparsed', 'ru')).toMatchObject({ total: 5 });
@@ -116,6 +140,9 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
       expect(await study()).toEqual({ [verb]: 1, [noun]: 1 });
       await saveContextChoice(first!.id, [verb], first!.contextVersion!, actor);
       expect(await study()).toEqual({ [verb]: 1.5, [noun]: 0.5 });
+      expect((await grouped()).total).toBe(3);
+      expect(await countSeries()).toMatchObject({ confirmed: 1, uncertain: 3, unparsed: 9 });
+      expect(await countSeries('мост')).toMatchObject({ uncertain: 0, unparsed: 1 });
       const pending = await review('uncertain');
       expect(pending).toMatchObject({ total: 1, occurrences: [{ token: { id: second!.id } }] });
       expect(await queue()).toEqual([initial.nextAiChecks[1]]);

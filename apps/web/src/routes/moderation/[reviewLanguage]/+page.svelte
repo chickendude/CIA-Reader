@@ -4,6 +4,8 @@
   import { readerChapterHref } from '$lib/components/reader/url-anchor.js';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
+  import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
+  import { mediaLabels, seriesUnit } from '$lib/library/media';
   import FilterDropdown from '$lib/components/input/FilterDropdown.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
   import { reviewStatusLabels, reviewFilters, type ReviewFilter } from '$lib/dictionary/review-status';
@@ -23,7 +25,12 @@
   let message = $state('');
   const language = $derived(data.language.code);
   const title = $derived(data.language.displayName + ' dictionary review');
-  const book = $derived(data.books.find(b => b.id === data.result?.book.id));
+  const books = $derived(new Map(data.books.map(b => [b.id, b])));
+  const anchor = $derived(data.result?.book.id ?? '');
+  const book = $derived(data.grouped ? undefined : books.get(anchor));
+  const series = $derived(data.series.find(s => s.textIds.includes(anchor)));
+  const scope = $derived(data.grouped ? 'Series' : 'Title');
+
   let reprocessing = $state(false);
 
   async function reprocess() {
@@ -35,6 +42,17 @@
       reprocessing = false;
     }
   }
+
+  let streamed = $state.raw<Partial<Record<ReviewFilter, number>> | null>();
+  $effect(() => {
+    const pending = data.seriesCounts;
+    streamed = undefined;
+    let active = true;
+    pending?.then(counts => { if (active) streamed = counts; });
+    return () => { active = false; };
+  });
+  const counts = $derived(data.result?.attentionCounts ?? streamed);
+  const total = $derived(counts ? counts[data.status] ?? 0 : data.result?.total);
 
   const rows = $derived(data.result?.occurrences ?? []);
   const nextChecks = $derived(data.result?.nextAiChecks ?? []);
@@ -61,12 +79,21 @@
     return () => window.removeEventListener('hindi-context-choice-changed', refresh);
   });
 
-  function link(status: ReviewFilter = data.status, textId = data.result?.book.id ?? '', offset = 0) {
+  function link(status: ReviewFilter = data.status, textId = anchor, offset = 0, grouped = data.grouped) {
     const params = new URLSearchParams({ textId, returnTo: data.destination.href });
+    if (grouped) params.set('view', 'series');
     if (status !== 'attention' || language === 'ru') params.set('status', status);
     if (word) params.set('q', word);
     if (offset) params.set('offset', String(offset));
     return `?${params}`;
+  }
+
+  async function changeView(grouped: boolean) {
+    clearTimeout(timer);
+    const version = ++searchVersion;
+    const id = grouped && !series ? data.series[0]?.textIds[0] : anchor;
+    await goto(link(data.status, id, 0, grouped), { keepFocus: true, noScroll: true });
+    if (version === searchVersion) draft = null;
   }
 
   function queueSearch(value: string) {
@@ -87,29 +114,36 @@
     let saved = 0;
     let skipped = 0;
     try {
-      let batch = nextChecks;
-      if (all) {
-        message = 'Finding eligible occurrences…';
-        const params = new URLSearchParams({ status: data.status, q: data.query });
-        const res = await fetch(`/api/v1/texts/${data.result.book.id}/hindi-review/ai-queue?${params}`);
-        if (!res.ok) throw new Error((await res.json()).message ?? 'Could not load eligible occurrences');
-        batch = await res.json();
+      // Fetch one title at a time so a large series can start immediately
+      // and Stop does not have to wait for every episode to be indexed.
+      const ids = all && data.grouped && series ? series.textIds : [anchor];
+      const params = new URLSearchParams({ status: data.status, q: data.query });
+      for (const [index, id] of ids.entries()) {
+        if (stopping) break;
+        let batch = nextChecks;
+        const progress = ids.length > 1 ? `Title ${index + 1} of ${ids.length}. ` : '';
+        if (all) {
+          message = progress + 'Finding eligible occurrences…';
+          const res = await fetch(`/api/v1/texts/${id}/hindi-review/ai-queue?${params}`);
+          if (!res.ok) throw new Error((await res.json()).message ?? 'Could not load eligible occurrences');
+          batch = await res.json();
+        }
+        for (const [i, check] of batch.entries()) {
+          if (stopping) break;
+          message = progress + `Checking ${i + 1} of ${batch.length}…`;
+          const res = await fetch(`/api/v1/tokens/${check.id}/hindi-context/ai?version=${check.version}`, { method: 'POST' });
+          // A word can disappear or acquire a saved choice while a longer batch runs.
+          if (res.status === 204 || (all && (res.status === 404 || res.status === 409))) {
+            skipped++;
+            continue;
+          }
+          if (!res.ok) throw new Error((await res.json()).message ?? 'AI verification failed');
+          saved++;
+        }
       }
-      if (!batch.length) {
+      if (!stopping && !saved && !skipped) {
         message = 'No eligible occurrences for these filters.';
         return;
-      }
-      for (const check of batch) {
-        if (stopping) break;
-        message = `Checking ${saved + skipped + 1} of ${batch.length}…`;
-        const res = await fetch(`/api/v1/tokens/${check.id}/hindi-context/ai?version=${check.version}`, { method: 'POST' });
-        // A word can disappear or acquire a saved choice while a longer batch runs.
-        if (res.status === 204 || (all && (res.status === 404 || res.status === 409))) {
-          skipped++;
-          continue;
-        }
-        if (!res.ok) throw new Error((await res.json()).message ?? 'AI verification failed');
-        saved++;
       }
       message = '';
       const summary = `${saved} AI ${saved === 1 ? 'check' : 'checks'} saved.`;
@@ -142,11 +176,32 @@
 
   {#if data.result}
     <div class="filters">
-      <div class="field book-field"><span>Book</span>
-        <FilterDropdown label="Book" value={data.result.book.id} options={data.books.map(book => ({
-          value: book.id, label: book.title + (book.visibility === 'official' ? ' (Official)' : ''),
-          href: link(data.status, book.id),
-        }))} />
+      {#if data.series.length}
+        <SegmentedControl
+          label="Review scope"
+          value={data.grouped}
+          options={[{ value: false, label: 'Titles' }, { value: true, label: 'Series' }]}
+          onChange={changeView}
+        />
+      {/if}
+      <div class="field book-field"><span>{scope}</span>
+        {#if data.grouped}
+          <FilterDropdown label={scope} value={anchor} options={data.series.map(group => {
+            const id = group === series ? anchor : group.textIds[0]!;
+            const unit = seriesUnit(group.mediaType, group.count);
+            const type = group.mediaType === 'show' || group.mediaType === 'cartoon' ? ' (' + mediaLabels[group.mediaType][0] + ')' : '';
+            return {
+              value: id, href: link(data.status, id),
+              label: group.title + (group.official ? ' (Official)' : ''),
+              detail: `${group.count} ${unit}${type}`,
+            };
+          })} />
+        {:else}
+          <FilterDropdown label={scope} value={anchor} options={data.books.map(book => ({
+            value: book.id, label: book.title + (book.visibility === 'official' ? ' (Official)' : ''),
+            href: link(data.status, book.id),
+          }))} />
+        {/if}
       </div>
       <label class="field">Word
         <TextField type="search" lang={language} name="q" maxlength={200} value={word}
@@ -157,7 +212,9 @@
       <div class="field"><span>Review status</span>
         <FilterDropdown label="Review status" value={data.status} options={reviewFilters.map(status => ({
           value: status, label: reviewStatusLabels[status],
-          detail: (data.result?.attentionCounts?.[status] ?? 0).toLocaleString(), href: link(status),
+          detail: counts ? (counts[status] ?? 0).toLocaleString()
+            : status === data.status && total != null ? total.toLocaleString() : streamed === null ? undefined : '…',
+          href: link(status),
         }))} />
       </div>
     </div>
@@ -169,14 +226,14 @@
         </Button>
       {/if}
       {#if data.result.stale && !reprocessing}
-        <span role="status">This book needs reprocessing.</span>
+        <span role="status">{data.grouped ? 'Some titles need reprocessing.' : 'This book needs reprocessing.'}</span>
       {/if}
       {#if rows.length}
         <Button disabled={busy || reprocessing || !data.aiConfigured || nextChecks.length === 0} onclick={() => void runAi(false)}>
           AI check next {nextChecks.length}
         </Button>
         <Button disabled={busy || reprocessing || !data.aiConfigured || !data.result.hasAiAlternatives} onclick={() => void runAi(true)}>
-          AI check all
+          {data.grouped ? 'AI check full series' : 'AI check all'}
         </Button>
         {#if busy}
           <Button disabled={stopping} onclick={() => stopping = true}>{stopping ? 'Stopping…' : 'Stop'}</Button>
@@ -188,19 +245,22 @@
       ? `AI checks send the passages and candidate definitions to ${data.aiModel}.`
       : 'Set OPENAI_API_KEY to enable AI checks.'}</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    {#each rows as { token, chapterIdx, context, surface, status, key, sourceEnd, spanEntries, reason } (key)}
+    {#each rows as { token, textId, chapterIdx, context, surface, status, key, sourceEnd, spanEntries, reason } (key)}
       {@const candidates = [token, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
       <article>
         <header>
           <h2 lang={language}>{surface}</h2>
           <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)'
             : status === 'unconfirmed' ? 'Uncertain (unconfirmed)' : reviewStatusLabels[status]}</span>
-          <a href={readerChapterHref(data.result.book.id, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
+          <a href={readerChapterHref(textId, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
+        {#if data.grouped}
+          <a class="source" dir="auto" href={link(data.status, textId, 0, false)}>{books.get(textId)?.title}</a>
+        {/if}
         <p class="sentence" lang={language}>{context.before}<mark>{context.match}</mark>{context.after}</p>
         {#if reason}<p class="review-note"><strong>Saved review note</strong> {reason}</p>{/if}
         {#if status === 'unparsed' || candidates.length === 0}
-          <Button href={`/dictionary/${language}?view=review&textId=${data.result.book.id}&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>
+          <Button href={`/dictionary/${language}?view=review&textId=${textId}&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>
         {:else}
         {#each candidates as candidate}
           {#if candidate.lemmaId}<div class="candidate">
@@ -213,8 +273,8 @@
         {/if}
       </article>
     {/each}
-    <Pagination offset={data.result.offset} limit={20} total={data.result.total} hrefFor={(offset) => link(data.status, data.result!.book.id, offset)} />
-  {:else}<p>No {data.language.displayName} books are available for review.</p>{/if}
+    <Pagination offset={data.result.offset} limit={20} {total} hasNext={data.result.hasNext} hrefFor={(offset) => link(data.status, anchor, offset)} />
+  {:else}<p>No {data.language.displayName} {data.grouped ? 'series' : 'titles'} are available for review.</p>{/if}
 </div>
 </PageLayout>
 
@@ -228,13 +288,15 @@
   .heading :global(header) { margin-bottom: 0; }
   .filters {
     container-type: inline-size;
-    display: grid; grid-template-columns: minmax(0, 12rem) repeat(2, minmax(0, 18rem));
+    display: flex; flex-wrap: wrap;
     align-items: end; gap: .65rem 1rem; padding-block: 1rem; border-block: 1px solid var(--rule);
   }
-  .field { display: grid; gap: .25rem; min-width: 0; color: var(--ink-2); font-size: .85rem; }
-  .book-field { max-inline-size: 12rem; --filter-menu-width: max-content; }
+  .filters :global(.segments span) { display: grid; min-height: 2.125rem; box-sizing: border-box; place-items: center; }
+  .field { flex: 1 1 11rem; display: grid; gap: .25rem; min-width: 0; color: var(--ink-2); font-size: .85rem; }
+  .book-field { flex: 2 1 17rem; --filter-menu-width: max-content; }
+  .source { display: inline-block; margin-top: .35rem; color: var(--ink-2); font-size: .85rem; overflow-wrap: anywhere; }
   @media (max-width: 44rem) {
-    .filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+    .book-field { flex-basis: 100%; }
   }
   .count { margin: 0; color: var(--ink-2); font-size: .9rem; }
   .summary { margin: 1rem 0; }
