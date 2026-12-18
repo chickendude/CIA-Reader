@@ -3,11 +3,11 @@ import { accountColumns, groupColumns, resolveSort } from '$lib/moderation/direc
 import { error } from '@sveltejs/kit';
 import { db, schema } from '../db/index.js';
 import { EMAIL_DAILY_LIMIT, EMAIL_UNVERIFIED_DAILY_LIMIT } from '../env.js';
-import { networkCutoff, signupRetryCutoff } from './user-networks.js';
+import { retainedNetwork, signupRetryCutoff } from './user-networks.js';
 
 const PAGE_SIZE = 50;
 const { users, userNetworks, signupRetries } = schema;
-const active = gte(userNetworks.lastSeenAt, networkCutoff);
+
 export function directoryFilters(url: URL) {
   const status = url.searchParams.get('verification');
   const sort = resolveSort(accountColumns, url.searchParams.get('sort'), 'ips');
@@ -40,7 +40,7 @@ function pagination(page: number, total: number) {
   return { total, limit: PAGE_SIZE, offset: (Math.min(page, lastPage) - 1) * PAGE_SIZE };
 }
 
-const ipCount = db.$count(userNetworks, and(eq(userNetworks.userId, users.id), active));
+const ipCount = db.$count(userNetworks, and(eq(userNetworks.userId, users.id), retainedNetwork));
 const linksCreated = db.$count(schema.magicLinks, eq(schema.magicLinks.userId, users.id));
 const textsWithProgress = db.$count(schema.userTextProgress, eq(schema.userTextProgress.userId, users.id));
 const accountOrderFields = {
@@ -58,7 +58,7 @@ const accountOrderFields = {
 export async function listUsers(filters: Filters) {
   const where = and(accountFilter(filters), filters.network ? inArray(users.id,
     db.select({ id: userNetworks.userId }).from(userNetworks)
-      .where(and(active, eq(userNetworks.network, filters.network)))) : undefined);
+      .where(and(retainedNetwork, eq(userNetworks.network, filters.network)))) : undefined);
   const paging = pagination(filters.page, await db.$count(users, where));
   const order = filters.sort.direction === 'ascending' ? asc : desc;
   const accounts = await db.select({
@@ -69,13 +69,13 @@ export async function listUsers(filters: Filters) {
     .orderBy(order(accountOrderFields[filters.sort.key]), desc(users.createdAt), asc(users.id))
     .limit(paging.limit).offset(paging.offset);
   // Count everyone sharing each IP before restricting the result to this page.
-  const recentMemberships = db.select({
+  const retainedMemberships = db.select({
     userId: userNetworks.userId, network: userNetworks.network, lastSeenAt: userNetworks.lastSeenAt,
     members: sql<number>`count(*) over (partition by ${userNetworks.network})`.mapWith(Number).as('members'),
-  }).from(userNetworks).where(active).as('recent_memberships');
-  const memberships = accounts.length ? await db.select().from(recentMemberships)
-    .where(inArray(recentMemberships.userId, accounts.map(a => a.id)))
-    .orderBy(desc(recentMemberships.members), desc(recentMemberships.lastSeenAt), asc(recentMemberships.network)) : [];
+  }).from(userNetworks).where(retainedNetwork).as('retained_memberships');
+  const memberships = accounts.length ? await db.select().from(retainedMemberships)
+    .where(inArray(retainedMemberships.userId, accounts.map(a => a.id)))
+    .orderBy(desc(retainedMemberships.members), desc(retainedMemberships.lastSeenAt), asc(retainedMemberships.network)) : [];
   const networks = new Map<string, { network: string; members: number }[]>();
   for (const row of memberships) {
     const list = networks.get(row.userId) ?? [];
@@ -100,10 +100,10 @@ export async function selectedSignupRetries(network: string) {
 }
 
 export async function listIpGroups(filters: Filters) {
-  const where = and(active, accountFilter(filters));
+  const where = and(retainedNetwork, accountFilter(filters));
   const accounts = db.select({
     network: userNetworks.network, members: count().as('members'),
-    signups: sql<number>`count(*) filter (where ${userNetworks.signupAt} >= ${networkCutoff})`.mapWith(Number).as('signups'),
+    signups: count(userNetworks.signupAt).as('signups'),
     latest: sql<Date>`max(${userNetworks.lastSeenAt})`.mapWith(userNetworks.lastSeenAt).as('latest'),
   }).from(userNetworks).innerJoin(users, eq(users.id, userNetworks.userId))
     .where(where).groupBy(userNetworks.network).as('account_groups');
@@ -127,7 +127,7 @@ export async function listIpGroups(filters: Filters) {
 
 export async function reviewDeletion(filters: Filters, ids: string[], networks: string[]) {
   const members = db.select({ id: userNetworks.userId }).from(userNetworks)
-    .where(and(active, inArray(userNetworks.network, networks)));
+    .where(and(retainedNetwork, inArray(userNetworks.network, networks)));
   return db.select({ id: users.id, email: users.email, role: users.role, emailVerifiedAt: users.emailVerifiedAt }).from(users)
     .where(and(ne(users.role, 'admin'), accountFilter(filters),
       or(inArray(users.id, ids), inArray(users.id, members))))

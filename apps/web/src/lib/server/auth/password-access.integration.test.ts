@@ -23,10 +23,10 @@ it.skipIf(!local)('enforces signup and password limits across concurrent callers
   try {
     await setup`create schema ${setup(name)}`;
     await pool`create table users (like public.users including all)`;
-    await pool`create table user_networks (network text, signup_at timestamptz, last_seen_at timestamptz default now())`;
+    await pool`create table user_networks (like public.user_networks including all)`;
     const { networkKey, purgeExpiredAuthActivity } = await import('./user-networks.js');
     const previous = () => '192.0.2.1';
-    await pool`insert into user_networks(network, signup_at) values (${networkKey(previous)}, now() - interval '5 hours')`;
+    await pool`insert into user_networks(user_id, network, signup_at) values (gen_random_uuid(), ${networkKey(previous)}, now() - interval '5 hours')`;
     for (const file of ['0078_auth_attempt_limits', '0079_signup_retries']) {
       const migration = await readFile(new URL(`../../../../drizzle/${file}.sql`, import.meta.url), 'utf8');
       for (const statement of migration.split('--> statement-breakpoint')) await pool.unsafe(statement);

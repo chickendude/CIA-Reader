@@ -1,10 +1,21 @@
 import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
-import { desc, eq, lt, sql } from 'drizzle-orm';
-import { db, schema } from '../db/index.js';
+import { desc, eq, lt, not, sql } from 'drizzle-orm';
+import { db } from '../db/index.js';
+import { blockedNetworks, passwordFailures, signupRetries, signupWindows, userNetworks } from '../db/schema.js';
 import { AUTH_SECRET } from '../env.js';
 
-export const networkCutoff = sql`now() - interval '48 hours'`;
+// An old address only expires once the same account has logged in elsewhere.
+// Break timestamp ties consistently so exactly one latest address survives.
+export const retainedNetwork = sql<boolean>`(
+  ${userNetworks.signupAt} is not null
+  or ${userNetworks.lastSeenAt} >= now() - interval '30 days'
+  or not exists (
+    select 1 from ${userNetworks} as newer
+    where newer.user_id = ${userNetworks.userId}
+      and (newer.last_seen_at, newer.network) > (${userNetworks.lastSeenAt}, ${userNetworks.network})
+  )
+)`;
 
 // Keep today and the preceding six UTC dates, matching the moderation counts.
 export const signupRetryCutoff = sql`(now() at time zone 'UTC')::date - 6`;
@@ -34,21 +45,22 @@ export async function recordNetwork(userId: string, getClientAddress: () => stri
   const network = networkKey(getClientAddress);
   if (!network) return;
   const now = sql`statement_timestamp()`;
-  await db.insert(schema.userNetworks).values({ userId, network, signupAt: signup ? now : null })
+  await db.insert(userNetworks).values({ userId, network, lastSeenAt: now, signupAt: signup ? now : null })
     .onConflictDoUpdate({
-      target: [schema.userNetworks.userId, schema.userNetworks.network],
-      set: { lastSeenAt: sql`greatest(${schema.userNetworks.lastSeenAt}, ${now})` },
+      target: [userNetworks.userId, userNetworks.network],
+      set: {
+        lastSeenAt: sql`greatest(${userNetworks.lastSeenAt}, ${now})`,
+        signupAt: sql`coalesce(${userNetworks.signupAt}, excluded.signup_at)`,
+      },
     });
 }
 
 export async function purgeExpiredAuthActivity() {
-  await db.delete(schema.userNetworks).where(lt(schema.userNetworks.lastSeenAt, networkCutoff));
-  await db.delete(schema.signupRetries).where(lt(schema.signupRetries.day, signupRetryCutoff));
-  await db.delete(schema.signupWindows).where(lt(schema.signupWindows.expiresAt, sql`now()`));
-  await db.delete(schema.passwordFailures).where(lt(schema.passwordFailures.expiresAt, sql`now()`));
+  await db.delete(userNetworks).where(not(retainedNetwork));
+  await db.delete(signupRetries).where(lt(signupRetries.day, signupRetryCutoff));
+  await db.delete(signupWindows).where(lt(signupWindows.expiresAt, sql`now()`));
+  await db.delete(passwordFailures).where(lt(passwordFailures.expiresAt, sql`now()`));
 }
-
-const { blockedNetworks } = schema;
 
 export async function isNetworkBlocked(network: string) {
   return (await db.$count(blockedNetworks, eq(blockedNetworks.network, network))) > 0;
