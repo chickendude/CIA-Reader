@@ -213,8 +213,10 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     networks:
-      - internal
-      - public
+      internal: {}
+      public:
+        # Publish Caddy's ports through the bridge that supports both IP families.
+        gw_priority: 1
     depends_on:
       web:
         condition: service_healthy
@@ -314,6 +316,9 @@ networks:
     driver: bridge
   public:
     driver: bridge
+    # On an IPv4-only bridge Docker replaces IPv6 visitors' addresses with
+    # the gateway address, so they all share one signup limit and IP block.
+    enable_ipv6: true
 
 volumes:
   postgres-data: {}
