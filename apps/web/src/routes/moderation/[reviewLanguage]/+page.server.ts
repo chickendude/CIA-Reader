@@ -5,7 +5,7 @@ import { reviewDestination } from '$lib/dictionary/context-review';
 import { z } from 'zod';
 import { seriesReviewCounts } from '$lib/server/texts/review-index';
 import { reviewCatalog } from '$lib/server/texts/book-review.js';
-import { OPENAI_API_KEY, OPENAI_MODEL } from '$lib/server/env.js';
+import { OPENAI_API_KEY, OPENAI_CONTEXT_MODEL } from '$lib/server/env.js';
 import { ContextChoiceError } from '$lib/server/texts/context-choices.js';
 import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals, url, params }) => {
@@ -37,7 +37,7 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
       destination: reviewDestination(url, language),
       query,
       aiConfigured: Boolean(OPENAI_API_KEY),
-      aiModel: OPENAI_MODEL,
+      aiModel: OPENAI_CONTEXT_MODEL,
     };
   } catch (e) {
     if (e instanceof ContextChoiceError) throw error(e.status, e.message);

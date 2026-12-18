@@ -13,6 +13,16 @@ it('marks the exact occurrence when the word is repeated', () => {
     ),
   ).toBe('एक 【एक】');
 });
+
+it('keeps at most 150 characters of whole tokens on each side of the target', () => {
+  const nearby = 'дерево '.repeat(21);
+  const tokens = ['далеко ', nearby, 'стали', nearby, 'далеко'].map((surface, idx) => ({
+    surface, idx,
+  }));
+  expect(contextPassage(tokens, 2)).toBe(`${nearby}【стали】${nearby}`);
+  expect(contextPassage(tokens, 5)).toBe('');
+});
+
 const input = {
   surface: 'एक',
   context: 'अध्याय - एक',
@@ -31,7 +41,7 @@ function response(value: unknown) {
 it('keeps supported AI suggestions distinct from human confirmation', async () => {
   const fetchImpl = response({
     outcome: 'selected',
-    entryIds: ['number'],
+    entryIds: [1],
     reason: 'The chapter number.',
   });
   const result = await suggestContext('hi', input, {
@@ -47,40 +57,51 @@ it('keeps supported AI suggestions distinct from human confirmation', async () =
   });
   const request = JSON.parse(fetchImpl.mock.calls[0]![1].body);
   expect(request.messages[0].content).toContain('Hindi dictionary');
-  expect(JSON.parse(request.messages[1].content)).toEqual(input);
+  expect(request).not.toHaveProperty('reasoning_effort');
+  expect(JSON.parse(request.messages[1].content)).toEqual({
+    ...input,
+    candidates: input.candidates.map((candidate, index) => ({ ...candidate, id: index + 1 })),
+  });
 });
 it('asks for a Russian reading with the grammatical details of the supplied entries', async () => {
-  const fetchImpl = response({ outcome: 'selected', entryIds: ['steel'], reason: 'Material after из.' });
+  const fetchImpl = response({ outcome: 'selected', entryIds: ['2'], reason: 'Material after из.' });
   const passage = {
     surface: 'стали',
     context: 'Они стали читать. Мост сделан из 【стали】.',
     candidates: [
-      { id: 'steel', lemma: 'сталь', pos: 'NOUN', gender: 'feminine' as const, definition: 'steel' },
       { id: 'become', lemma: 'стать', pos: 'VERB', aspect: 'perfective' as const, definition: 'become' },
+      { id: 'steel', lemma: 'сталь', pos: 'NOUN', gender: 'feminine' as const, definition: 'steel' },
     ],
   };
   const result = await suggestContext('ru', passage, { apiKey: 'test', fetchImpl });
   const request = JSON.parse(fetchImpl.mock.calls[0]![1].body);
   expect(request.messages[0].content).toContain('Russian dictionary');
-  expect(JSON.parse(request.messages[1].content)).toEqual(passage);
+  expect(request).toMatchObject({ model: 'gpt-6-luna', reasoning_effort: 'none' });
+  expect(result.model).toBe('gpt-6-luna');
+  expect(JSON.parse(request.messages[1].content)).toEqual({
+    ...passage,
+    candidates: [{ ...passage.candidates[0], id: 1 }, { ...passage.candidates[1], id: 2 }],
+  });
   expect(result.entryIds).toEqual(['steel']);
 });
 it('records competing entries as uncertain without picking either', async () => {
   const options = {
     apiKey: 'test',
-    fetchImpl: response({ outcome: 'selected', entryIds: ['number', 'adjective'], reason: 'Both readings fit.' }),
+    fetchImpl: response({ outcome: 'selected', entryIds: [1, 2], reason: 'Both readings fit.' }),
   };
   expect(await suggestContext('hi', input, options)).toMatchObject({
     outcome: 'uncertain', entryIds: [], reason: 'Both readings fit.',
   });
 });
-it('rejects invented IDs and accepts explicit abstentions', async () => {
+it.each([0, 3, 'number', 'invented'])('rejects unsupported candidate %s', async (id) => {
   await expect(
     suggestContext('hi', input, {
       apiKey: 'test',
-      fetchImpl: response({ outcome: 'selected', entryIds: ['invented'], reason: '' }),
+      fetchImpl: response({ outcome: 'selected', entryIds: [id], reason: '' }),
     }),
   ).rejects.toThrow('unsupported');
+});
+it('accepts explicit abstentions', async () => {
   expect(
     (
       await suggestContext('hi', input, {

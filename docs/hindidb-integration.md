@@ -146,9 +146,10 @@ Staff can use **AI check next N** for up to five eligible occurrences on the
 current page or **AI check all** for every eligible occurrence matching the book,
 word, and status filters across all pages. Keep the page open while checks run.
 **Stop** finishes the current check and keeps saved results. The checks use
-`OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` when started. The precise occurrence, surrounding passage,
-and supported dictionary candidates are sent to the configured provider.
-Suggestions remain labelled as AI; human confirmations are never overwritten.
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_CONTEXT_MODEL` (default `gpt-6-luna`).
+Each request contains the marked word, up to 150 characters on either side, and
+numbered dictionary candidates. Translation uses its own `OPENAI_MODEL` setting.
+Suggestions remain labelled as AI. Human confirmations are never overwritten.
 An AI check suggests one entry only when the passage identifies it. **Uncertain**
 includes occurrences with competing dictionary entry groups awaiting a decision
 and occurrences where an AI check could not choose an entry. **Unconfirmed**
