@@ -114,12 +114,21 @@ describe('/register default action', () => {
     expect(sendAccountLink).not.toHaveBeenCalled();
   });
 
-  it('rejects a too-short password with 400', async () => {
-    const res = (await callDefault({
-      email: 'new@example.com',
-      password: 'short',
-    })) as { status: number };
-    expect(res.status).toBe(400);
+  it('identifies each invalid field and only returns the non-password values', async () => {
+    const values = { email: 'invalid', displayName: 'x'.repeat(81) };
+    const res = await callDefault({ ...values, password: 'short' });
+    expect(res).toMatchObject({
+      status: 400,
+      data: {
+        errors: {
+          email: expect.any(String),
+          password: expect.any(String),
+          displayName: expect.any(String),
+        },
+        values,
+      },
+    });
+    expect(JSON.stringify(res)).not.toContain('short');
     expect(registerAccount).not.toHaveBeenCalled();
   });
 

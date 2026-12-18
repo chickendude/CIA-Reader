@@ -48,11 +48,14 @@ export const actions: Actions = {
       displayName: raw.displayName.length > 0 ? raw.displayName : undefined,
     });
     if (!parsed.success) {
+      const { email, password, displayName } = parsed.error.flatten().fieldErrors;
       return fail(400, {
         ok: false,
-        message: parsed.error.issues
-          .map((i) => `${i.path.join('.')}: ${i.message}`)
-          .join('; '),
+        errors: {
+          email: email && 'Enter a valid email address.',
+          password: password && 'Use between 10 and 256 characters.',
+          displayName: displayName && 'Use 80 characters or fewer.',
+        },
         values: { email: raw.email, displayName: raw.displayName },
       });
     }

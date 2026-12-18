@@ -7,6 +7,7 @@
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import ActionConfirmation from '$lib/components/toast/ActionConfirmation.svelte';
+  import '$lib/styles/auth.css';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -38,7 +39,7 @@
     {#if data.alreadySignedIn}
       <Button href="/library">Go to library</Button>
     {:else}
-      <div class="panel">
+      <div class="auth-panel">
         <div class="methods">
           <SegmentedControl
             label="Sign-in method"
@@ -88,44 +89,6 @@
 </PageLayout>
 
 <style>
-  .page-auth {
-    font-size: var(--font-size-sm);
-  }
-  .panel, form, label {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-  }
-  .panel {
-    padding: clamp(var(--space-4), 3vw, var(--space-6));
-    background: var(--card);
-    border: 1px solid var(--card-edge);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-1);
-  }
-  @media (min-width: 960px) {
-    header { margin-bottom: var(--space-5); }
-  }
-  label {
-    gap: var(--space-2);
-    font-weight: 500;
-  }
-  label :global(input) { font-weight: 400; }
-  footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--rule);
-    color: var(--ink-2);
-  }
-  [role='alert'] {
-    margin: 0;
-    color: var(--rose);
-    overflow-wrap: anywhere;
-  }
   .page-auth > [role='alert'] { margin-bottom: var(--space-4); }
   .inactive { display: none; }
   /* Without scripting, both forms work independently of the method switch. */
@@ -134,11 +97,6 @@
     .inactive { display: grid; }
   }
   @media (width < 960px) {
-    label :global(input) { font-size: var(--font-size-md); }
-    .panel :global(:is(input, button, a)) { min-height: var(--touch-target); }
     .methods :global(span) { padding-block: var(--space-3); }
-  }
-  @media (width < 380px) {
-    footer { flex-direction: column; align-items: stretch; text-align: center; }
   }
 </style>

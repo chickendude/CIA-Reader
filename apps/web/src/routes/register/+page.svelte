@@ -1,139 +1,110 @@
 <script lang="ts">
+  import { enhance } from '$app/forms';
+  import Button from '$lib/components/input/Button.svelte';
+  import TextField from '$lib/components/input/TextField.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
-  import Button from '$lib/components/input/Button.svelte';
-  import { enhance } from '$app/forms';
-  import { untrack } from 'svelte';
+  import '$lib/styles/auth.css';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
-
-  let email = $state(untrack(() => form?.values?.email ?? ''));
-  let password = $state('');
-  let displayName = $state(untrack(() => form?.values?.displayName ?? ''));
+  const emailError = $derived(form?.message ?? form?.errors?.email);
+  const title = $derived(data.received ? 'Signup request received' : 'Create account');
 </script>
 
 <svelte:head>
-  <title>Create account | Parhiba</title>
+  <title>{title} | Parhiba</title>
 </svelte:head>
 
 {#snippet heading()}
-  <PageTitle>{data.received ? 'Signup request received' : 'Create account'}</PageTitle>
+  <PageTitle>{title}</PageTitle>
 {/snippet}
 
 <PageLayout {heading}>
-<div class="page page-auth">
-  <header>
-    {@render heading()}
-    {#if !data.received}
-      <p class="sub">
-        Already have one? <a href={`/login?next=${encodeURIComponent(data.next)}`}>
-          Sign in
-        </a>.
-      </p>
-    {/if}
-  </header>
+  <div class="page-auth">
+    <header>{@render heading()}</header>
 
-  {#if data.received}
-    <p>If you can’t sign in, try registering again tomorrow.</p>
-    <Button href={data.next}>Continue</Button>
-  {:else}
-    {#if form && !form.ok}
-      <p class="err" role="alert">{form.message}</p>
-    {/if}
+    <div class="auth-panel">
+      {#if data.received}
+        <p>If you can’t sign in, try registering again tomorrow.</p>
+        <Button href={data.next} variant="primary">Continue</Button>
+      {:else}
+        <form method="post" use:enhance>
+          <div class="field">
+            <label for="email">Email</label>
+            <TextField
+              id="email"
+              type="email"
+              name="email"
+              autocomplete="email"
+              required
+              maxlength={254}
+              value={form?.values?.email ?? ''}
+              aria-invalid={emailError ? true : undefined}
+              aria-describedby={emailError ? 'email-error' : undefined}
+            />
+            {#if emailError}
+              <p id="email-error" role="alert">{emailError}</p>
+            {/if}
+          </div>
+          <div class="field">
+            <div class="field-heading">
+              <label for="password">Password</label>
+              <span class="hint" id="password-hint">At least 10 characters</span>
+            </div>
+            <TextField
+              id="password"
+              type="password"
+              name="password"
+              autocomplete="new-password"
+              required
+              minlength={10}
+              aria-invalid={form?.errors?.password ? true : undefined}
+              aria-describedby={form?.errors?.password ? 'password-error' : 'password-hint'}
+            />
+            {#if form?.errors?.password}
+              <p id="password-error" role="alert">{form.errors.password}</p>
+            {/if}
+          </div>
+          <div class="field">
+            <label for="displayName">Display name <span class="hint">(optional)</span></label>
+            <TextField
+              id="displayName"
+              name="displayName"
+              autocomplete="nickname"
+              maxlength={80}
+              value={form?.values?.displayName ?? ''}
+              aria-invalid={form?.errors?.displayName ? true : undefined}
+              aria-describedby={form?.errors?.displayName ? 'display-name-error' : undefined}
+            />
+            {#if form?.errors?.displayName}
+              <p id="display-name-error" role="alert">{form.errors.displayName}</p>
+            {/if}
+          </div>
+          <Button type="submit" variant="primary">Create account</Button>
+        </form>
 
-    <form method="post" use:enhance class="stack">
-      <label>
-        Email
-        <input
-          name="email"
-          type="email"
-          autocomplete="email"
-          required
-          bind:value={email}
-        />
-      </label>
-      <label>
-        Password
-        <input
-          name="password"
-          type="password"
-          autocomplete="new-password"
-          required
-          minlength="10"
-          bind:value={password}
-        />
-        <span class="hint">10 characters or more.</span>
-      </label>
-      <label>
-        Display name (optional)
-        <input
-          name="displayName"
-          type="text"
-          autocomplete="nickname"
-          maxlength="80"
-          bind:value={displayName}
-        />
-      </label>
-      <button type="submit">Create account</button>
-    </form>
-  {/if}
-</div>
+        <footer>
+          <span>Already have an account?</span>
+          <Button href={`/login?next=${encodeURIComponent(data.next)}`}>Sign in</Button>
+        </footer>
+      {/if}
+    </div>
+  </div>
 </PageLayout>
 
 <style>
-  .sub {
-    color: var(--color-fg-muted);
-    margin: 0 0 1rem;
-    font-size: 0.9rem;
-  }
-  .sub a {
-    color: var(--color-accent);
-  }
-  form label {
-    display: block;
-    margin-bottom: 0.75rem;
-    font-size: 0.9rem;
-  }
-  form input {
-    display: block;
-    width: 100%;
-    margin-top: 0.25rem;
-    padding: 0.5rem 0.6rem;
-    font: inherit;
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    background: var(--color-bg);
-    color: var(--color-fg);
-    min-height: 44px;
+  .field-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
   }
   .hint {
-    display: block;
-    margin-top: 0.25rem;
-    color: var(--color-fg-muted);
-    font-size: 0.8rem;
+    font-size: var(--font-size-xs);
+    font-weight: 400;
+    color: var(--ink-2);
   }
-  .stack > * {
-    margin-bottom: 0.75rem;
-  }
-  form button {
-    min-height: 44px;
-    width: 100%;
-    padding: 0 1rem;
-    background: var(--color-accent);
-    color: var(--color-accent-fg, #fff);
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    font: inherit;
-  }
-  .err {
-    color: #b03131;
-    background: color-mix(in srgb, #b03131 8%, transparent);
-    border: 1px solid color-mix(in srgb, #b03131 30%, transparent);
-    border-radius: 8px;
-    padding: 0.65rem 0.85rem;
-    margin: 0 0 1rem;
-    font-size: 0.9rem;
-  }
+  p { margin: 0; font-weight: 400; }
 </style>
