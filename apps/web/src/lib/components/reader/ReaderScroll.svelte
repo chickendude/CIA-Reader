@@ -356,8 +356,8 @@
       if (activeToken?.id === next.id) activeToken = tokensById.get(next.id) ?? next;
       if (preview.token?.id === next.id) preview.token = tokensById.get(next.id) ?? next;
     };
-    window.addEventListener('hindi-context-choice-changed',update);
-    return () => window.removeEventListener('hindi-context-choice-changed',update);
+    window.addEventListener('context-choice-changed',update);
+    return () => window.removeEventListener('context-choice-changed',update);
   });
   $effect(() => {
     const update = (event: Event) => {

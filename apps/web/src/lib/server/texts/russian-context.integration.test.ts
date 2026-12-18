@@ -16,7 +16,8 @@ import { seriesReviewCounts } from './review-index';
 import { reviewAiQueue, reviewCatalog, reviewPage, reviewTokenWithAi } from './book-review';
 import { persistTokens } from './in-process-dispatcher';
 import { setOccurrenceIgnored } from './ignored-occurrences';
-import { setDictionarySplit } from './hindidb';
+import { previewRussianMerge } from './russian-merges';
+import { confirmWordMerge, setDictionarySplit, undoWordMerge } from './dictionary-analysis';
 import { studyFrequencies } from './study-frequencies';
 import { loadChapterTokens } from './tokens';
 
@@ -31,6 +32,121 @@ vi.mock('../db/index.js', async () => ({
 }));
 
 const url = process.env.DICTIONARY_TEST_DATABASE_URL;
+
+it.skipIf(!url)('merges Russian fragments one occurrence at a time and restores the original reviews on undo', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback split word fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const actor = { id: randomUUID(), role: 'admin' as const };
+      const textId = randomUUID(), chapterId = randomUUID();
+      const body = 'про дуло. про дуло. про\nдуло. про ду ло. про. ду. ло.';
+      await tx.insert(schema.users).values({ ...actor, email: actor.id + '@example.invalid' });
+      await tx.insert(schema.texts).values({ id: textId, ownerId: actor.id, language: 'ru', title: 'Test', sourceType: 'paste' });
+      await tx.insert(schema.textChapters).values({ id: chapterId, textId, idx: 0, body });
+      const entries = await tx.insert(schema.lemmas).values([
+        { headword: 'про', pos: 'ADP' }, { headword: 'ПРО', pos: 'NOUN' },
+        { headword: 'дуло', pos: 'NOUN' }, { headword: 'проду́ть', pos: 'VERB' },
+      ].map(e => ({ ...e, language: 'ru' as const, script: 'Cyrl', source: 'curator' as const }))).returning();
+      const verb = entries[3]!.id;
+      await tx.insert(schema.lemmaForms).values({ lemmaId: verb, surface: 'проду́ло' });
+      const [dict] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'ru'));
+      const parts = [...body.matchAll(/\p{L}+|\s+|./gu)];
+      const tokens = parts.map(([surface], idx) => {
+        const candidates = entries.filter(e => e.headword.toLowerCase() === surface).map(e => ({
+          dictionary_id: e.id, lemma: e.headword, pos: e.pos, score: 1, features: {},
+        }));
+        const isWord = /\p{L}/u.test(surface);
+        return { idx, surface, candidates, is_word: isWord, is_oov: isWord && !candidates.length,
+          is_ambiguous: candidates.length > 1, number_forms: null, romanization: null };
+      });
+      const parse = () => persistTokens({ chapterId, language: 'ru', tokens, analysis: {
+        revision: dict!.revision, parser_version: 'dictionary-ru', stats: { source_words: 12, unresolved_occurrences: 4 },
+        occurrences: tokens.flatMap(t => t.candidates.map(c => ({
+          start_idx: t.idx, end_idx: t.idx + 1, lemma_id: c.dictionary_id, rules: [],
+          source_start: parts[t.idx]!.index!, source_end: parts[t.idx]!.index! + t.surface.length,
+        }))),
+      } });
+      await parse();
+      const read = async () => (await loadChapterTokens(chapterId, actor.id, textId))!;
+      const before = await read();
+      await saveContextChoice(before[0]!.id, [], before[0]!.contextVersion!, actor,
+        { model: 'test', outcome: 'none_fit', reason: 'Split prefix' });
+      await saveContextChoice(before[2]!.id, [entries[2]!.id], before[2]!.contextVersion!, actor);
+      // Flush the pending chapter revision before the first cached review.
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const review = (status: 'confirmed' | 'none_fit' | 'needs_review') =>
+        reviewPage(textId, actor, 0, '', status, 'ru');
+      expect(await review('none_fit')).toMatchObject({ occurrences: [{ canMergeNext: true }] });
+      const preview = (first: number, last: number) => previewRussianMerge(chapterId, first, { last }, actor);
+      await expect(previewRussianMerge(chapterId, 0, { last: 2 }, { ...actor, id: randomUUID() })).rejects.toMatchObject({ status: 404 });
+      expect(await preview(10, 12)).toBeNull();
+      expect(await preview(5, 7)).toMatchObject({ first: 5, last: 7, canExtend: true, matches: [{ lemmaId: verb }] });
+      const match = (await preview(0, 2))!.matches.find(m => m.lemmaId === verb)!;
+      expect(match).toMatchObject({ surface: 'про дуло', joined: 'продуло', headword: 'проду́ть' });
+      await expect(confirmWordMerge(chapterId, { ...match, lemmaId: entries[0]!.id }, actor)).rejects.toMatchObject({ status: 409 });
+      await confirmWordMerge(chapterId, match, actor);
+      for (const reprocess of [false, true]) {
+        if (reprocess) await parse();
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        const after = await read();
+        expect(after.map(t => t.surface).join('')).toBe(body);
+        expect(after.filter(t => t.isWord)).toHaveLength(11);
+        expect(after[0]).toMatchObject({ id: before[0]!.id, surface: match.surface, lemmaId: verb, selectedBy: 'human', bookFrequency: 1 });
+        expect(await tx.execute(sql`SELECT occurrences::int AS n FROM hindi_book_study_frequencies
+          WHERE text_id=${textId} AND lemma_id=${verb}`)).toMatchObject([{ n: 1 }]);
+        expect(after.find(t => t.idx === 5)).toEqual(before[5]);
+        expect((await review('needs_review')).total).toBe(0);
+        expect((await review('none_fit')).total).toBe(0);
+        expect(await review('confirmed')).toMatchObject({ total: 1, occurrences: [
+          { surface: match.surface, token: { confirmedMerge: { lemmaId: verb } } },
+        ] });
+      }
+      await undoWordMerge(chapterId, match, actor);
+      expect((await read()).filter(t => t.isWord)).toHaveLength(12);
+      expect(await review('none_fit')).toMatchObject({ total: 1, occurrences: [{ reason: 'Split prefix' }] });
+      expect(await review('confirmed')).toMatchObject({ total: 1, occurrences: [{ surface: 'дуло' }] });
+      expect(await preview(15, 17)).toMatchObject({ surface: 'про ду', joined: 'проду', matches: [], canExtend: true });
+      const full = await preview(15, 19);
+      expect(full).toMatchObject({ surface: 'про ду ло', joined: 'продуло', canExtend: true, matches: [{ lemmaId: verb }] });
+      const triple = full!.matches[0]!;
+      await expect(confirmWordMerge(chapterId, { ...triple, last: 17, surface: 'про ду' }, actor)).rejects.toMatchObject({ status: 409 });
+      await confirmWordMerge(chapterId, triple, actor);
+      expect(await preview(15, 17)).toBeNull();
+      await parse();
+      const merged = await read();
+      expect(merged.map(t => t.surface).join('')).toBe(body);
+      expect(merged.filter(t => t.isWord)).toHaveLength(10);
+      expect(merged.find(t => t.idx === 15)).toMatchObject({ surface: 'про ду ло', lemmaId: verb, selectedBy: 'human' });
+      await undoWordMerge(chapterId, triple, actor);
+      expect((await read()).filter(t => t.isWord)).toHaveLength(12);
+      expect(await preview(15, 17)).toMatchObject({ canExtend: true });
+      const extend = (after: number) => previewRussianMerge(chapterId, 22, { after }, actor);
+      const partial = await extend(22);
+      expect(partial).toMatchObject({ surface: 'про. ду', joined: 'проду', last: 25, canExtend: true });
+      const dotted = await extend(partial!.last);
+      expect(dotted).toMatchObject({ surface: 'про. ду. ло', joined: 'продуло', last: 28, canExtend: false });
+      const choice = dotted!.matches[0]!;
+      await confirmWordMerge(chapterId, choice, actor);
+      await parse();
+      const saved = await read();
+      expect(saved.map(t => t.surface).join('')).toBe(body);
+      expect(saved.find(t => t.idx === 22)).toMatchObject({ surface: choice.surface, lemmaId: verb });
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const confirmed = await review('confirmed');
+      expect(confirmed.occurrences.find(row => row.surface === choice.surface)?.context)
+        .toMatchObject({ match: 'про. ду. ло', after: '.' });
+      await undoWordMerge(chapterId, choice, actor);
+      expect((await read()).filter(t => t.isWord)).toHaveLength(12);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
 
 it.skipIf(!url)('retires AI abstentions only where a workshop merge resolves the last alternative', async () => {
   if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))

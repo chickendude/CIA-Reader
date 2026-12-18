@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hindiSyllableRuns, matchHindiMerges } from './hindi-merge';
+import { hindiSyllableRuns, matchHindiMerges } from './hindi-syllables';
 
 function matches(text: string, headwords: string[]) {
   const tokens = [...text.matchAll(/[\p{L}\p{M}]+|\s+|./gu)].map(([surface], idx) => ({

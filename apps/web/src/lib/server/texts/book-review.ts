@@ -5,6 +5,7 @@ import { supportsContextReview, type ReviewLanguage } from '$lib/dictionary/cont
 import { lemmaGrammar } from '$lib/dictionary/grammar';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
+import { russianPair } from './russian-merges.js';
 import { reviewSeries } from './review-series.js';
 import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -111,7 +112,7 @@ export async function reviewCatalog(
   }
   const selected = series.find(group => group.textIds.includes(textId));
   if (!selected) throw new ContextChoiceError('Series not found', 404);
-  const result = await renderReview({ id: textId, title: selected.title }, selected.textIds, actor, offset, query, filter);
+  const result = await renderReview({ id: textId, title: selected.title }, selected.textIds, actor, offset, query, filter, language);
   return { books, series, grouped, result };
 }
 
@@ -124,12 +125,12 @@ export async function reviewPage(
   language: ReviewLanguage = 'hi',
 ) {
   const text = await reviewBook(textId, actor, language);
-  return renderReview(text, [textId], actor, offset, query, filter);
+  return renderReview(text, [textId], actor, offset, query, filter, language);
 }
 
 async function renderReview(
   text: { id: string; title: string }, textIds: string[], actor: Actor,
-  offset: number, query: string, filter: ReviewFilter,
+  offset: number, query: string, filter: ReviewFilter, language: ReviewLanguage,
 ) {
   const [state] = await db.execute<{ stale: boolean }>(sql`
     SELECT ${analysisStale(sql`SELECT unnest(${sql.param(textIds)}::uuid[])`)} AS stale`);
@@ -172,11 +173,16 @@ async function renderReview(
     const token = chapter.tokens.get(row.id);
     const context = token && wordContext(chapter.words, token.idx);
     if (!token || !context) return [];
+    const canMergeNext = language === 'ru' && token.canVerifyContext && row.surface === token.surface
+      && !!russianPair(chapter.words, token.idx);
     if (row.surface.startsWith(context.match) && row.surface.length > context.match.length) {
-      context.after = context.after.slice(row.surface.length - context.match.length);
+      // A period inside a merged word can end the first fragment's context early.
+      context.after = token.confirmedMerge
+        ? wordContext(chapter.words, token.confirmedMerge.last)?.after ?? ''
+        : context.after.slice(row.surface.length - context.match.length);
       context.match = row.surface;
     }
-    return [{ token, context, textId: row.textId, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
+    return [{ token, context, canMergeNext, textId: row.textId, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
       reason: reasonBySpan.get(token.id + ':' + row.stop), chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
   });
   const next = new Map<string, AiCheck>();

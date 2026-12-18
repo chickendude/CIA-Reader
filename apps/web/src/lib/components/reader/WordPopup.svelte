@@ -12,7 +12,7 @@
   import { wordContext } from '$lib/dictionary/word-context';
   import ReaderDictionaryEditor from './ReaderDictionaryEditor.svelte';
   import type { WorkshopWord } from '$lib/dictionary/workshop';
-  import HindiMergeButtons from './HindiMergeButtons.svelte';
+  import WordMergeButtons from './WordMergeButtons.svelte';
   import Sheet from '../overlay/Sheet.svelte';
   import CorrectionModal from './CorrectionModal.svelte';
   import FeaturePill from './FeaturePill.svelte';
@@ -1915,7 +1915,7 @@
     {#if !isDesktop}{@render relatedEntries()}{/if}
     {#if token.chapterId && token.mergeOptions?.length && !pendingSelection}
       {#key token.id}
-        <HindiMergeButtons chapterId={token.chapterId} options={token.mergeOptions} onSaved={mergeSaved} />
+        <WordMergeButtons {language} chapterId={token.chapterId} options={token.mergeOptions} onSaved={mergeSaved} />
       {/key}
     {/if}
     {#if !isNumberToken}
@@ -2425,9 +2425,10 @@
             {token.dictionaryGroup?.separated ? 'Undo split' : 'Split'}
           </Button>
         {/if}
-        {#if token.chapterId && token.confirmedMerge && !pendingSelection}
+        {#if token.chapterId && !pendingSelection && ((token.confirmedMerge && token.canVerifyContext) || (token.canMergeNext && !token.dictionaryGroup))}
           {#key token.id}
-            <HindiMergeButtons chapterId={token.chapterId} confirmed={token.confirmedMerge} onSaved={mergeSaved} />
+            <WordMergeButtons {language} chapterId={token.chapterId} first={token.canMergeNext ? token.idx : undefined}
+              confirmed={token.confirmedMerge} onSaved={mergeSaved} />
           {/key}
         {/if}
       </div>

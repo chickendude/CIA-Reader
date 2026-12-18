@@ -18,7 +18,7 @@ import {
   type JobDispatcher,
 } from './jobs.js';
 import { rebuildChapterSpans } from './phrase-spans.js';
-import { persistDictionaryTokens } from './hindidb.js';
+import { persistDictionaryTokens } from './dictionary-analysis.js';
 
 export async function persistTokens(args: {
   chapterId: string;

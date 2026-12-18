@@ -1,13 +1,5 @@
-export type HindiMerge = {
-  first: number;
-  last: number;
-  surface: string;
-  lemmaId: string;
-  headword: string;
-  pos: string;
-};
+import type { MergeToken, WordMerge } from './word-merge';
 
-type Word = { idx: number; surface: string; isWord: boolean };
 const hyphen = /^[-‐‑]$/u;
 const consonant = /^[क-हक़-य़]$/u;
 const normalize = (word: string) => word.replace(/\u200c|\u200d|\ufeff/gu, '').normalize('NFC');
@@ -37,7 +29,7 @@ function matchesWord(syllables: string[][], word: string) {
   return offsets.has(word.length);
 }
 
-export function hindiSyllableRuns(tokens: Word[]) {
+export function hindiSyllableRuns(tokens: MergeToken[]) {
   const runs = [];
   for (let i = 0; i < tokens.length; i++) {
     const first = i;
@@ -63,7 +55,7 @@ export function matchHindiMerges(
   runs: ReturnType<typeof hindiSyllableRuns>,
   entries: { id: string; headword: string; pos: string }[],
 ) {
-  const matches: HindiMerge[] = [];
+  const matches: WordMerge[] = [];
   for (const [i, start] of runs.entries()) {
     for (const { id, headword, pos } of entries) {
       const words = normalize(headword).split(' ');

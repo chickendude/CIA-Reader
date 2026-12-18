@@ -28,8 +28,8 @@ it.skipIf(!url)(
       await expect(
         drizzle(client, { schema }).transaction(async (tx) => {
           state.db = tx as unknown as DB;
-          const { persistDictionaryTokens, confirmHindiMerge, undoHindiMerge } =
-            await import('./hindidb');
+          const { persistDictionaryTokens, confirmWordMerge, undoWordMerge } =
+            await import('./dictionary-analysis');
           const { loadChapterTokens } = await import('./tokens');
           const { reviewPage } = await import('./book-review');
           const [user] = await tx
@@ -153,13 +153,13 @@ it.skipIf(!url)(
           const option = before[8]!.mergeOptions!.find((m) => m.lemmaId === entry!.id)!;
           expect(option.surface).toBe(source);
           await expect(
-            confirmHindiMerge(ch!.id, { ...option, last: 18 }, user!),
+            confirmWordMerge(ch!.id, { ...option, last: 18 }, user!),
           ).rejects.toMatchObject({ status: 409 });
           await expect(
-            confirmHindiMerge(ch!.id, option, { ...user!, id: randomUUID() }),
+            confirmWordMerge(ch!.id, option, { ...user!, id: randomUUID() }),
           ).rejects.toMatchObject({ status: 404 });
-          await confirmHindiMerge(ch!.id, option, user!);
-          await confirmHindiMerge(ch!.id, option, user!);
+          await confirmWordMerge(ch!.id, option, user!);
+          await confirmWordMerge(ch!.id, option, user!);
           const verify = async () => {
             const after = (await loadChapterTokens(ch!.id, user!.id))!;
             expect(after[0]).toMatchObject({
@@ -189,15 +189,15 @@ it.skipIf(!url)(
           await parse();
           await verify();
           const other = before.at(-1)!.mergeOptions!.find((m) => m.lemmaId === entry!.id)!;
-          await confirmHindiMerge(ch!.id, other, user!);
+          await confirmWordMerge(ch!.id, other, user!);
           await expect(
-            undoHindiMerge(ch!.id, option, { ...user!, id: randomUUID() }),
+            undoWordMerge(ch!.id, option, { ...user!, id: randomUUID() }),
           ).rejects.toMatchObject({ status: 404 });
           await expect(
-            undoHindiMerge(ch!.id, { ...option, last: other.last }, user!),
+            undoWordMerge(ch!.id, { ...option, last: other.last }, user!),
           ).rejects.toMatchObject({ status: 409 });
-          await undoHindiMerge(ch!.id, option, user!);
-          await undoHindiMerge(ch!.id, option, user!);
+          await undoWordMerge(ch!.id, option, user!);
+          await undoWordMerge(ch!.id, option, user!);
           const undone = (await loadChapterTokens(ch!.id, user!.id))!;
           expect(undone.slice(0, option.last + 1)).toEqual(before.slice(0, option.last + 1));
           expect(undone.at(-1)?.confirmedMerge).toEqual(other);
@@ -241,7 +241,7 @@ it.skipIf(!url)(
             },
           });
           try {
-            await undoHindiMerge(ch!.id, other, user!);
+            await undoWordMerge(ch!.id, other, user!);
             expect(process).toHaveBeenCalledWith('hi', body);
             expect(await loadChapterTokens(ch!.id, user!.id)).toEqual(before);
           } finally {

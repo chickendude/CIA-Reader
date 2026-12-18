@@ -1,6 +1,6 @@
 import { isRussianOrdinal } from '$lib/text/russian-numbers';
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
-import type { HindiMerge } from '$lib/dictionary/hindi-merge';
+import type { WordMerge } from '$lib/dictionary/word-merge';
 /** One alternate-meaning entry the popup expands when
  *  isAmbiguous=true. The reader pulls these from the
  *  worker's `lemma_candidates` jsonb column and joins them against
@@ -82,8 +82,9 @@ export type ServerNumberForms = {
  *  to client-side whitespace tokenization. */
 export type ServerToken = LemmaGrammar & {
   ignoredHere?: boolean;
-  mergeOptions?: HindiMerge[];
-  confirmedMerge?: HindiMerge;
+  mergeOptions?: WordMerge[];
+  canMergeNext?: boolean;
+  confirmedMerge?: WordMerge;
   /** Exclusive source-token end for each multiword dictionary reading starting here. */
   dictionarySpanEnds?: Record<string, number>;
   dictionaryGroup?: { last: number; surface: string; separated: boolean };

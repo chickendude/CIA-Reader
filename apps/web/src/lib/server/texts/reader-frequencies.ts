@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 // Use the same resolved readings as chapter_word_counts for a whole chapter or one ignored token.
-export function hindiReaderReadings(chapter: SQL, tokenIndex?: SQL) {
+export function dictionaryReaderReadings(chapter: SQL, tokenIndex?: SQL) {
   return sql`
     WITH spans AS MATERIALIZED (
       SELECT start_idx, source_start, source_end, array_agg(lemma_id::text ORDER BY lemma_id) AS candidates
@@ -34,7 +34,7 @@ function ignoredWords(userId: string) {
     FROM reader_ignored_tokens i JOIN text_tokens t ON t.id=i.token_id
     JOIN text_chapters ch ON ch.id=t.chapter_id
     LEFT JOIN hindi_chapter_analyses a ON a.chapter_id=t.chapter_id
-    LEFT JOIN LATERAL (${hindiReaderReadings(sql`a.chapter_id`, sql`t.idx`)}) reading ON a.chapter_id IS NOT NULL
+    LEFT JOIN LATERAL (${dictionaryReaderReadings(sql`a.chapter_id`, sql`t.idx`)}) reading ON a.chapter_id IS NOT NULL
     WHERE i.user_id=${userId} AND t.is_word
   `;
 }

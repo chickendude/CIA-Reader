@@ -286,7 +286,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
         database.transaction(async (tx) => {
           state.db = tx as unknown as DB;
           const { listTextStats, listCollectionStats } = await import('./learning-stats.js');
-          const { persistDictionaryTokens } = await import('./texts/hindidb.js');
+          const { persistDictionaryTokens } = await import('./texts/dictionary-analysis.js');
           const { lemmaBookFrequency } = await import('./texts/book-frequency.js');
           const [user] = await tx
             .insert(schema.users)

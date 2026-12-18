@@ -2,7 +2,7 @@ import type { LanguageCode } from '@ciareader/shared-types';
 import type { ReportOption } from '$lib/dictionary/workshop';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { reviewHindiStutter } from '../texts/hindidb';
+import { reviewHindiStutter } from '../texts/hindi-stutter-review';
 import { hindiReference, hindiWorkshopReport, previewHindiEntry } from './hindi-runtime';
 
 interface WorkshopAdapter {

@@ -1,9 +1,9 @@
 import { sql, type SQL } from 'drizzle-orm';
-import { hindiSyllableRuns, matchHindiMerges } from '$lib/dictionary/hindi-merge';
+import { hindiSyllableRuns, matchHindiMerges } from '$lib/dictionary/hindi-syllables';
+import type { MergeToken } from '$lib/dictionary/word-merge';
 import type { DB } from '../db/index';
 
 type Connection = Pick<DB, 'execute'>;
-type Word = { idx: number; surface: string; isWord: boolean };
 
 export function hindiMergeEntries(connection: Connection, condition: SQL, lock = false) {
   return connection.execute<{ id: string; headword: string; pos: string }>(sql`
@@ -13,7 +13,7 @@ export function hindiMergeEntries(connection: Connection, condition: SQL, lock =
     ORDER BY l.headword, l.pos, l.id ${lock ? sql`FOR SHARE` : sql``}`);
 }
 
-export async function findHindiMerges(connection: Connection, tokens: Word[]) {
+export async function findHindiMerges(connection: Connection, tokens: MergeToken[]) {
   const runs = hindiSyllableRuns(tokens);
   if (!runs.length) return [];
   const prefixes = [...new Set(runs.map((run) => run.prefix))];

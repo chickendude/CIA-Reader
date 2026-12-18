@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireUser } from '$lib/server/auth/require-user';
-import { setDictionarySplit } from '$lib/server/texts/hindidb';
+import { setDictionarySplit } from '$lib/server/texts/dictionary-analysis';
 import type { RequestHandler } from './$types';
 
 const selection = z.object({

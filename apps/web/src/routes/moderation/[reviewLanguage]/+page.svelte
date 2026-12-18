@@ -15,6 +15,7 @@
   import Pagination from '$lib/components/input/Pagination.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
   import ContextChoiceButton from '$lib/components/reader/ContextChoiceButton.svelte';
+  import WordMergeButtons from '$lib/components/reader/WordMergeButtons.svelte';
   import type { PageProps } from './$types';
 
   const toastStore = getToastStore();
@@ -75,8 +76,8 @@
 
   onMount(() => {
     const refresh = () => void invalidateAll();
-    window.addEventListener('hindi-context-choice-changed', refresh);
-    return () => window.removeEventListener('hindi-context-choice-changed', refresh);
+    window.addEventListener('context-choice-changed', refresh);
+    return () => window.removeEventListener('context-choice-changed', refresh);
   });
 
   function link(status: ReviewFilter = data.status, textId = anchor, offset = 0, grouped = data.grouped) {
@@ -124,14 +125,14 @@
         const progress = ids.length > 1 ? `Title ${index + 1} of ${ids.length}. ` : '';
         if (all) {
           message = progress + 'Finding eligible occurrences…';
-          const res = await fetch(`/api/v1/texts/${id}/hindi-review/ai-queue?${params}`);
+          const res = await fetch(`/api/v1/texts/${id}/review/ai-queue?${params}`);
           if (!res.ok) throw new Error((await res.json()).message ?? 'Could not load eligible occurrences');
           batch = await res.json();
         }
         for (const [i, check] of batch.entries()) {
           if (stopping) break;
           message = progress + `Checking ${i + 1} of ${batch.length}…`;
-          const res = await fetch(`/api/v1/tokens/${check.id}/hindi-context/ai?version=${check.version}`, { method: 'POST' });
+          const res = await fetch(`/api/v1/tokens/${check.id}/context/ai?version=${check.version}`, { method: 'POST' });
           // A word can disappear or acquire a saved choice while a longer batch runs.
           if (res.status === 204 || (all && (res.status === 404 || res.status === 409))) {
             skipped++;
@@ -245,7 +246,7 @@
       ? `AI checks send the passages and candidate definitions to ${data.aiModel}.`
       : 'Set OPENAI_API_KEY to enable AI checks.'}</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    {#each rows as { token, textId, chapterIdx, context, surface, status, key, sourceEnd, spanEntries, reason } (key)}
+    {#each rows as { token, textId, chapterIdx, context, surface, status, key, sourceEnd, spanEntries, reason, canMergeNext } (key)}
       {@const candidates = [token, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
       <article>
         <header>
@@ -259,6 +260,9 @@
         {/if}
         <p class="sentence" lang={language}>{context.before}<mark>{context.match}</mark>{context.after}</p>
         {#if reason}<p class="review-note"><strong>Saved review note</strong> {reason}</p>{/if}
+        {#if canMergeNext}
+          <WordMergeButtons {language} chapterId={token.chapterId} first={token.idx} disabled={busy || reprocessing} onSaved={invalidateAll} />
+        {/if}
         {#if status === 'unparsed' || candidates.length === 0}
           <Button href={`/dictionary/${language}?view=review&textId=${textId}&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>
         {:else}
@@ -267,7 +271,13 @@
             <div><strong lang={language}>{candidate.headword}</strong> <small>{candidate.pos} {grammarLabel(candidate)}</small>
               {#if candidate.glossDefault}<p>{candidate.glossDefault}</p>{/if}
             </div>
-            <ContextChoiceButton {token} {sourceEnd} {spanEntries} lemmaId={candidate.lemmaId} label={`${candidate.headword} ${candidate.pos}`} selectedBy={candidate.selectedBy} />
+            {#if token.confirmedMerge}
+              {#if token.canVerifyContext}
+                <WordMergeButtons {language} chapterId={token.chapterId} confirmed={token.confirmedMerge} disabled={busy || reprocessing} onSaved={invalidateAll} />
+              {/if}
+            {:else}
+              <ContextChoiceButton {token} {sourceEnd} {spanEntries} lemmaId={candidate.lemmaId} label={`${candidate.headword} ${candidate.pos}`} selectedBy={candidate.selectedBy} />
+            {/if}
           </div>{/if}
         {/each}
         {/if}

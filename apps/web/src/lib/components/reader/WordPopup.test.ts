@@ -2384,7 +2384,7 @@ describe('Mobile word definitions', () => {
     view.getByRole('button', { name: 'Choose definition' }).click();
     const alternative = await view.findByRole('button', { name: /adj only/i });
     alternative.click();
-    await waitFor(() => expect(view.request).toHaveBeenCalledWith('/api/v1/tokens/t1/hindi-context', {
+    await waitFor(() => expect(view.request).toHaveBeenCalledWith('/api/v1/tokens/t1/context', {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ selectedLemmaIds: ['only'], expectedVersion: 'v1' }),
     }));

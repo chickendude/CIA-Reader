@@ -1,4 +1,4 @@
-import { supportsContextReview } from '$lib/dictionary/context-review';
+import { supportsContextReview, type ReviewLanguage } from '$lib/dictionary/context-review';
 import { createHash } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { and, between, eq, inArray, sql } from 'drizzle-orm';
@@ -7,30 +7,28 @@ import {
   applyHindiStutters,
   chapterStutters,
   detectStutters,
-  projectStutters,
 } from './hindi-stutters.js';
 import {
   coveredStutters,
   fragmentReading,
-  hindiMergeStats,
+  wordMergeStats,
   mergeOriginals,
   originalForMerge,
-  projectHindiMerges,
+  projectWordMerges,
   sameMerge,
-  storedHindiMerges,
-  type MergeSelection,
-} from './hindi-merge-projection.js';
-import { hindiMergeEntries } from './hindi-merges.js';
+  storedWordMerges,
+} from './word-merge-projection.js';
+import { matchWordMerges } from './word-merges.js';
 import { canReadText } from '../auth/can-read.js';
 import { isCuratorOrAdmin } from '../dictionary/permissions.js';
 import type { User } from '../db/schema.js';
-import { hindiSyllableRuns, matchHindiMerges } from '$lib/dictionary/hindi-merge';
+import type { MergeSelection } from '$lib/dictionary/word-merge';
 import { nlpClient, type DictionaryAnalysis, type NlpToken, type OcrBBox } from '../nlp-client.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type StoredToken = NlpToken & { bbox?: OcrBBox | null };
 
-async function lockChapter(tx: Tx, chapterId: string) {
+export async function lockChapter(tx: Tx, chapterId: string) {
   const [chapter] = await tx
     .select()
     .from(schema.textChapters)
@@ -50,7 +48,7 @@ export async function persistDictionaryTokens(
   chapterId: string,
   tokens: StoredToken[],
   analysis: DictionaryAnalysis,
-  language: 'hi' | 'ru' = 'hi',
+  language: ReviewLanguage = 'hi',
 ) {
   return db.transaction(async (tx) => {
     const { chapter, hash, spans, analysis: previous } = await lockChapter(tx, chapterId);
@@ -58,36 +56,23 @@ export async function persistDictionaryTokens(
       .from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, language)).for('share');
     if (!state || state.revision !== analysis.revision)
       throw new Error('The dictionary changed during processing. Reprocess this text.');
-    if (language === 'ru') {
-      if (tokens.map(t => t.surface).join('') !== chapter.body)
-        error(409, 'The chapter changed during processing.');
-      return writeDictionaryTokens(tx, chapterId, tokens, analysis);
-    }
-    const hasHyphen = /[-‐‑]/u.test(chapter.body);
-    if (hasHyphen) {
+    if (language !== 'hi' || /[-‐‑]/u.test(chapter.body)) {
       if (tokens.map((t) => t.surface).join('') !== chapter.body)
         error(409, 'The chapter changed during processing.');
       const reviewed =
         previous?.stats.stutter_text_hash === hash
           ? [...spans, ...coveredStutters(previous.stats)]
           : spans;
-      const result = applyHindiStutters(tokens, analysis, reviewed, hash);
+      const result = language === 'hi'
+        ? applyHindiStutters(tokens, analysis, reviewed, hash)
+        : { tokens, analysis };
       const saved =
-        previous?.stats.stutter_text_hash === hash ? storedHindiMerges(previous.stats) : [];
+        previous?.stats.stutter_text_hash === hash ? storedWordMerges(previous.stats) : [];
       if (!saved.length) return writeDictionaryTokens(tx, chapterId, result.tokens, result.analysis);
-      const entries = await hindiMergeEntries(
-        tx,
-        inArray(
-          sql`l.id`,
-          saved.map((m) => m.lemmaId),
-        ),
-      );
-      const options = matchHindiMerges(
-        hindiSyllableRuns(result.tokens.map((t) => ({ ...t, isWord: t.is_word }))),
-        entries,
-      );
+      const words = result.tokens.map(t => ({ idx: t.idx, surface: t.surface, isWord: t.is_word }));
+      const options = await matchWordMerges(tx, language, words, saved);
       const valid = options.filter((m) => saved.some((s) => sameMerge(s, m)));
-      const projected = projectHindiMerges(
+      const projected = projectWordMerges(
         result.tokens,
         result.analysis.occurrences,
         result.analysis.stats,
@@ -96,7 +81,7 @@ export async function persistDictionaryTokens(
       );
       return writeDictionaryTokens(tx, chapterId, projected.tokens, {
         ...result.analysis,
-        stats: projected.stats,
+        stats: { ...projected.stats, stutter_text_hash: hash },
         occurrences: projected.occurrences,
       });
     }
@@ -141,8 +126,13 @@ async function editableChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id'
 
 async function mergeChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 'role'>) {
   const { chapter, hash, analysis, language } = await editableChapter(tx, chapterId, actor);
-  if (language !== 'hi') error(404, 'Book not found');
   if (!analysis) error(409, 'Process the chapter before merging its words.');
+  if (language === 'ru') {
+    const [state] = await tx.select().from(schema.hindiDictionaryState)
+      .where(eq(schema.hindiDictionaryState.language, language)).for('share');
+    if (state?.revision !== analysis.revision)
+      error(409, 'Reprocess this book before changing its words.');
+  }
   const tokens = await tx
     .select({
       idx: schema.textTokens.idx,
@@ -159,7 +149,7 @@ async function mergeChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id' | 
     .orderBy(schema.textTokens.idx);
   if (tokens.map((t) => t.surface).join('') !== chapter.body)
     error(409, 'The chapter text changed.');
-  return { chapter, hash, analysis, tokens };
+  return { chapter, hash, analysis, tokens, language };
 }
 
 function chapterOccurrences(tx: Tx, chapterId: string) {
@@ -215,22 +205,21 @@ async function writeMergeStats(tx: Tx, chapterId: string, stats: DictionaryAnaly
     .where(eq(schema.textChapters.id, chapterId));
 }
 
-export async function confirmHindiMerge(
+export async function confirmWordMerge(
   chapterId: string,
   selection: MergeSelection,
   actor: Pick<User, 'id' | 'role'>,
 ) {
   await db.transaction(async (tx) => {
-    const { hash, analysis, tokens } = await mergeChapter(tx, chapterId, actor);
-    const saved = storedHindiMerges(analysis.stats);
+    const { hash, analysis, tokens, language } = await mergeChapter(tx, chapterId, actor);
+    const saved = storedWordMerges(analysis.stats);
     if (saved.some((m) => sameMerge(m, selection))) return;
-    const entries = await hindiMergeEntries(tx, sql`l.id=${selection.lemmaId}`, true);
-    const options = matchHindiMerges(hindiSyllableRuns(tokens), entries);
+    const options = await matchWordMerges(tx, language, tokens, [selection], true);
     const match = options.find((m) => sameMerge(m, selection));
     if (!match || saved.some((m) => m.first <= match.last && match.first <= m.last))
       error(409, 'This dictionary match changed. Reopen the chapter.');
     const occurrences = await chapterOccurrences(tx, chapterId);
-    const projected = projectHindiMerges(
+    const projected = projectWordMerges(
       tokens.map((t) => ({
         idx: t.idx,
         surface: t.surface,
@@ -258,7 +247,7 @@ export async function confirmHindiMerge(
   });
 }
 
-export async function undoHindiMerge(
+export async function undoWordMerge(
   chapterId: string,
   selection: MergeSelection,
   actor: Pick<User, 'id' | 'role'>,
@@ -266,8 +255,8 @@ export async function undoHindiMerge(
   type Parse = Awaited<ReturnType<typeof nlpClient.process>>;
   const restore = (fresh?: { body: string; parse: Parse }) =>
     db.transaction(async (tx) => {
-      const { chapter, hash, analysis, tokens } = await mergeChapter(tx, chapterId, actor);
-      const saved = storedHindiMerges(analysis.stats);
+      const { chapter, hash, analysis, tokens, language } = await mergeChapter(tx, chapterId, actor);
+      const saved = storedWordMerges(analysis.stats);
       const merge = saved.find((m) => sameMerge(m, selection));
       if (!merge) {
         if (saved.some((m) => m.first <= selection.last && selection.first <= m.last))
@@ -279,7 +268,7 @@ export async function undoHindiMerge(
       let original = originals[merge.first];
       if (fresh) {
         const { parse } = fresh;
-        const [dict] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi')).for('share');
+        const [dict] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, language)).for('share');
         if (
           fresh.body !== chapter.body ||
           !parse.hindi_analysis ||
@@ -290,11 +279,11 @@ export async function undoHindiMerge(
           )
         )
           error(409, 'The chapter or dictionary changed. Reopen the word and try again.');
-        const stutters = detectStutters(
+        const stutters = language === 'hi' ? detectStutters(
           parse.tokens,
           parse.hindi_analysis.occurrences,
           chapterStutters(analysis.stats),
-        );
+        ) : [];
         original = originalForMerge(
           merge,
           parse.tokens.map(fragmentReading),
@@ -320,7 +309,7 @@ export async function undoHindiMerge(
         }
       }
       // Older merges have no saved fragment readings. Parse outside the chapter lock.
-      if (!original) return chapter.body;
+      if (!original) return { body: chapter.body, language };
       const restored = new Map(original.tokens.map((t) => [t.idx, t]));
       if (
         restored.size !== merge.last - merge.first + 1 ||
@@ -347,7 +336,7 @@ export async function undoHindiMerge(
         const reading = restored.get(t.idx) ?? t;
         return { idx: t.idx, surface: t.surface, is_word: reading.isWord, is_oov: reading.isOov };
       });
-      const stats = hindiMergeStats(
+      const stats = wordMergeStats(
         words,
         await chapterOccurrences(tx, chapterId),
         {
@@ -359,92 +348,11 @@ export async function undoHindiMerge(
       );
       await writeMergeStats(tx, chapterId, stats);
     });
-  const body = await restore();
-  if (body !== undefined) {
-    const parse = await nlpClient.process('hi', body);
-    await restore({ body, parse });
+  const source = await restore();
+  if (source) {
+    const parse = await nlpClient.process(source.language, source.body);
+    await restore({ body: source.body, parse });
   }
-}
-
-export async function reviewHindiStutter(
-  actor: string,
-  chapterId: string,
-  start: number,
-  surface: string,
-  hash: string,
-  confirm: boolean,
-) {
-  await db.transaction(async (tx) => {
-    const locked = await lockChapter(tx, chapterId);
-    const [book] = await tx.execute(sql`SELECT id FROM texts WHERE id=${locked.chapter.textId}
-      AND language='hi' AND (owner_id=${actor} OR visibility='official') FOR SHARE`);
-    if (!book) error(404, 'Book not found');
-    const span = locked.spans.find((s) => s.start === start && s.surface === surface);
-    if (locked.hash !== hash || span?.status !== 'pending')
-      error(409, 'This occurrence changed. Refresh Book review.');
-    const analysis = locked.analysis!;
-    span.status = confirm ? 'confirmed' : 'separate';
-    if (!confirm) {
-      await tx
-        .update(schema.hindiChapterAnalyses)
-        .set({ stats: { ...analysis.stats, stutters: locked.spans } })
-        .where(eq(schema.hindiChapterAnalyses.chapterId, chapterId));
-      return;
-    }
-    const tokens = await tx
-      .select({
-        idx: schema.textTokens.idx,
-        surface: schema.textTokens.surface,
-        is_word: schema.textTokens.isWord,
-        is_oov: schema.textTokens.isOov,
-      })
-      .from(schema.textTokens)
-      .where(eq(schema.textTokens.chapterId, chapterId))
-      .orderBy(schema.textTokens.idx);
-    if (
-      tokens
-        .slice(span.first, span.word + 1)
-        .map((t) => t.surface)
-        .join('') !== span.surface
-    )
-      error(409, 'The stored words changed. Refresh Book review.');
-    const occurrences = await tx
-      .select({
-        start_idx: schema.hindiOccurrences.startIdx,
-        end_idx: schema.hindiOccurrences.endIdx,
-        lemma_id: schema.hindiOccurrences.lemmaId,
-      })
-      .from(schema.hindiOccurrences)
-      .where(eq(schema.hindiOccurrences.chapterId, chapterId));
-    const { stats } = projectStutters(
-      tokens,
-      occurrences,
-      {
-        ...analysis.stats,
-        source_words: analysis.sourceWords,
-        unresolved_occurrences: analysis.unresolvedWords,
-      },
-      locked.spans,
-      hash,
-    );
-    await tx.execute(sql`UPDATE text_tokens SET is_word=false, is_oov=false, lemma_id=NULL,
-      lemma_candidates='[]', features='{}', is_ambiguous=false
-      WHERE chapter_id=${chapterId} AND idx>=${span.first} AND idx<${span.word}`);
-    await tx.execute(sql`DELETE FROM hindi_occurrences
-      WHERE chapter_id=${chapterId} AND start_idx>=${span.first} AND start_idx<${span.word}`);
-    await tx
-      .update(schema.hindiChapterAnalyses)
-      .set({
-        stats,
-        sourceWords: stats.source_words,
-        unresolvedWords: stats.unresolved_occurrences,
-      })
-      .where(eq(schema.hindiChapterAnalyses.chapterId, chapterId));
-    await tx
-      .update(schema.textChapters)
-      .set({ tokenCount: stats.source_words })
-      .where(eq(schema.textChapters.id, chapterId));
-  });
 }
 
 async function writeDictionaryTokens(

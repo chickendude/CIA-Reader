@@ -1,5 +1,5 @@
 import type { DictionaryAnalysis, NlpToken } from '../nlp-client';
-import type { HindiMerge } from '$lib/dictionary/hindi-merge';
+import type { MergeSelection, WordMerge } from '$lib/dictionary/word-merge';
 import type { TextToken } from '../db/schema';
 import type { HindiStutter } from './hindi-stutters';
 
@@ -62,11 +62,10 @@ export function originalForMerge(
   };
 }
 
-export function storedHindiMerges(stats?: Record<string, unknown>) {
-  return (stats?.syllable_merges ?? []) as HindiMerge[];
+// Keep the original storage keys so older imports and saved merges remain readable.
+export function storedWordMerges(stats?: Record<string, unknown>) {
+  return (stats?.syllable_merges ?? []) as WordMerge[];
 }
-
-export type MergeSelection = Pick<HindiMerge, 'first' | 'last' | 'lemmaId' | 'surface'>;
 
 export function sameMerge(a: MergeSelection, b: MergeSelection) {
   return (
@@ -75,22 +74,24 @@ export function sameMerge(a: MergeSelection, b: MergeSelection) {
 }
 
 /** A merged reading keeps the first token ID. Every source token keeps its spelling and index. */
-export function projectHindiMerges<T extends Word>(
+export function projectWordMerges<T extends Word>(
   tokens: T[],
   occurrences: Occurrence[],
   stats: DictionaryAnalysis['stats'],
-  merges: HindiMerge[],
+  merges: WordMerge[],
   reading: (token: T) => FragmentReading,
 ) {
   if (!merges.length) return { tokens, occurrences, stats };
-  const all = [...storedHindiMerges(stats), ...merges];
+  // Lookup descriptions belong to the dictionary and can change after a merge.
+  const all = [...storedWordMerges(stats), ...merges.map(({ first, last, surface, joined, lemmaId, headword, pos }) =>
+    ({ first, last, surface, ...(joined && { joined }), lemmaId, headword, pos }))];
   const originals = { ...mergeOriginals(stats) };
   const stutters = (stats.stutters ?? []) as HindiStutter[];
   const readings = tokens
     .filter((t) => merges.some((m) => m.first <= t.idx && t.idx <= m.last))
     .map(reading);
   for (const m of merges) originals[m.first] = originalForMerge(m, readings, occurrences, stutters);
-  const parts = new Map<number, HindiMerge>();
+  const parts = new Map<number, WordMerge>();
   for (const m of merges) for (let i = m.first; i <= m.last; i++) parts.set(i, m);
   const kept = occurrences.filter((o) => !parts.has(o.start_idx));
   let offset = 0;
@@ -122,7 +123,7 @@ export function projectHindiMerges<T extends Word>(
   return {
     tokens: projected,
     occurrences: kept,
-    stats: hindiMergeStats(
+    stats: wordMergeStats(
       projected,
       kept,
       {
@@ -135,13 +136,13 @@ export function projectHindiMerges<T extends Word>(
   };
 }
 
-export function hindiMergeStats(
+export function wordMergeStats(
   tokens: Word[],
   occurrences: Occurrence[],
   stats: Record<string, unknown>,
-  merges: HindiMerge[],
+  merges: WordMerge[],
 ) {
-  const heads = new Map(merges.map((m) => [m.first, m.headword]));
+  const heads = new Map(merges.map((m) => [m.first, m.joined ?? m.headword]));
   const words = tokens.filter((t) => t.is_word);
   const excluded = stats.excluded as Record<string, number> | undefined;
   const letters = words.length + (excluded?.foreign ?? 0);

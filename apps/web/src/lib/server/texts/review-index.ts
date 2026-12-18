@@ -51,18 +51,25 @@ async function loadReviewIndex(connection: ReviewConnection, textId: string, cha
         count(DISTINCT coalesce(h.group_id,r.lemma_id::text)) AS choices
       FROM readings r LEFT JOIN entry_groups h ON h.lemma_id=r.lemma_id
       GROUP BY r.chapter_id,r.start,r.stop
+    ), merges AS MATERIALIZED (
+      SELECT a.chapter_id,m.first,m.surface,m.joined,t.start,t.start+char_length(m.surface) AS stop
+      FROM chapters ch JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
+      CROSS JOIN LATERAL jsonb_to_recordset(a.stats->'syllable_merges') m(first int,surface text,joined text)
+      JOIN tokens t ON t.chapter_id=ch.id AND t.idx=m.first
     ), saved AS MATERIALIZED (
       SELECT c.chapter_id,c.source_start AS start,c.source_end AS stop,
         ${currentChoiceStatus(sql`coalesce(s.ids,'[]')`, sql`ch.body_hash`)} AS status
       FROM chapters ch JOIN hindi_context_choices c ON c.chapter_id=ch.id
       LEFT JOIN spans s ON s.chapter_id=c.chapter_id AND s.start=c.source_start AND s.stop=c.source_end
+      -- Keep the fragments' review history for undo, but review only the joined word.
+      WHERE NOT EXISTS (SELECT FROM merges m WHERE m.joined IS NOT NULL AND m.chapter_id=c.chapter_id
+        AND c.source_start>=m.start AND c.source_start<m.stop)
+      UNION ALL
+      SELECT chapter_id,start,stop,'confirmed' FROM merges WHERE joined IS NOT NULL
     ), decisions AS MATERIALIZED (
       SELECT DISTINCT ON (chapter_id,start,stop) chapter_id,start,stop,status FROM saved WHERE status IS NOT NULL
       ORDER BY chapter_id,start,stop,array_position(
         ARRAY['confirmed','ai_suggested','needs_review','uncertain','none_fit','unconfirmed'],status)
-    ), merges AS (
-      SELECT a.chapter_id,m.first,m.surface FROM chapters ch JOIN hindi_chapter_analyses a ON a.chapter_id=ch.id
-      CROSS JOIN LATERAL jsonb_to_recordset(a.stats->'syllable_merges') m(first int,surface text)
     ), compound_tokens AS (
       -- Include the neighboring words so the reader can check hyphen boundaries.
       SELECT o.chapter_id,part.idx,bool_or(part.idx BETWEEN o.start_idx AND o.end_idx-1) AS covered
@@ -134,6 +141,7 @@ async function reviewStates(connection: Pick<DB, 'execute'>, textIds: string[], 
     SELECT b.id AS text_id,coalesce(e.ignored,'{}') AS ignored,
       e.version IS NULL AND b.language='ru' AND bool_and(
       ch.dictionary_splits='[]' AND a.parser_version='dictionary-ru' AND a.revision=d.revision AND a.chapter_id IS NOT NULL
+      AND coalesce(a.stats->'syllable_merges','[]')='[]'
       AND NOT EXISTS (SELECT FROM hindi_context_choices c WHERE c.chapter_id=ch.id)
     ) AND NOT EXISTS (SELECT FROM hindi_review_ignored WHERE text_id=b.id) AS simple,
     jsonb_build_array(d.revision,e.version,
@@ -149,7 +157,8 @@ async function reviewStates(connection: Pick<DB, 'execute'>, textIds: string[], 
     GROUP BY b.id,d.revision,e.ignored,e.version
     HAVING true
       ${query ? sql`AND bool_or(strpos(lower(ch.body),lower(${query}))>0)` : sql``}
-      ${savedOnly ? sql`AND bool_or(EXISTS (SELECT FROM hindi_context_choices c WHERE c.chapter_id=ch.id))` : sql``}`);
+      ${savedOnly ? sql`AND bool_or(EXISTS (SELECT FROM hindi_context_choices c WHERE c.chapter_id=ch.id)
+        OR coalesce(a.stats->'syllable_merges','[]')<>'[]')` : sql``}`);
 }
 
 // A common word can occur in hundreds of episodes without ever being

@@ -25,8 +25,9 @@ import { lemmaBookFrequencies } from './book-frequency.js';
 import type { HindiStutter } from './hindi-stutters.js';
 import { russianOrdinalSpans } from './russian-ordinals';
 import { joinReaderSpans } from '$lib/components/reader/joined-tokens.js';
-import { findHindiMerges } from './hindi-merges.js';
-import type { HindiMerge } from '$lib/dictionary/hindi-merge';
+import { findHindiMerges } from './hindi-syllables.js';
+import { russianPair } from './russian-merges.js';
+import type { WordMerge } from '$lib/dictionary/word-merge';
 import { loadContextChoices, canVerifyContextChoice, contextVersion } from './context-choices.js';
 
 /**
@@ -84,8 +85,9 @@ export type RenderedNumberForms = {
 
 export type RenderedToken = LemmaGrammar & {
   ignoredHere?: boolean;
-  mergeOptions?: HindiMerge[];
-  confirmedMerge?: HindiMerge;
+  mergeOptions?: WordMerge[];
+  canMergeNext?: boolean;
+  confirmedMerge?: WordMerge;
   /** Exclusive source-token end for each multiword dictionary reading starting here. */
   dictionarySpanEnds?: Record<string, number>;
   dictionaryGroup?: { last: number; surface: string; separated: boolean };
@@ -208,7 +210,7 @@ export async function loadChapterTokens(
     stale: sql<boolean>`${schema.hindiChapterAnalyses.revision} IS DISTINCT FROM
       (SELECT revision FROM hindi_dictionary_state WHERE language=${schema.texts.language}::text)`,
     hasAnalysis: sql<boolean>`${schema.hindiChapterAnalyses.chapterId} IS NOT NULL`,
-    merges: sql<HindiMerge[] | null>`${schema.hindiChapterAnalyses.stats}->'syllable_merges'`,
+    merges: sql<WordMerge[] | null>`${schema.hindiChapterAnalyses.stats}->'syllable_merges'`,
     stutters: sql<HindiStutter[] | null>`${schema.hindiChapterAnalyses.stats}->'stutters'`,
   })
     .from(schema.textChapters)
@@ -441,15 +443,17 @@ export async function loadChapterTokens(
   const canVerifyContext = !groupingConnection && analysis?.hasAnalysis && !analysis.stale && supportsContextReview(analysis.language)
     ? await canVerifyContextChoice(chapterId, viewerId) : false;
   const bookFrequencies = textId ? await lemmaBookFrequencies(textId, lemmaIds, viewerId ?? undefined) : undefined;
+  const joinedWords = new Map(analysis?.merges?.filter(m => m.joined).map(m => [m.first, m]));
   let sourceOffset = 0;
   const rendered = tokens.map<RenderedToken>((t) => {
-    const choice = liveMatches.has(t.id) ? undefined : choices.get(sourceStartsById?.get(t.id) ?? sourceOffset);
+    const merged = joinedWords.get(t.idx);
+    const choice = merged || liveMatches.has(t.id) ? undefined : choices.get(sourceStartsById?.get(t.id) ?? sourceOffset);
     sourceOffset += [...t.surface].length;
     const selected = choice?.selectedLemmaIds.find((id: string) => t.lemmaCandidates.some((candidate) => candidate.lemmaId === id));
     // Apply the viewer's persistent correction here so the
     // chosen lemma drives every downstream concern (status colour,
     // gloss tooltip, candidate list).
-    const correction = correctionsByTokenId.get(t.id) ?? null;
+    const correction = merged ? null : correctionsByTokenId.get(t.id) ?? null;
     const correctedLemmaId =
       correction && correction.chosenLemmaId
         ? correction.chosenLemmaId
@@ -547,8 +551,9 @@ export async function loadChapterTokens(
       ...(viewerId && t.isWord && { ignoredHere: t.ignoredHere }),
       canVerifyContext: canVerifyContext && !liveMatches.has(t.id),
       contextVersion: groupingConnection ? undefined : contextVersion(t.lemmaCandidates.flatMap(c=>c.lemmaId?[c.lemmaId]:[]),choice),
-      selectedBy: effectiveLemmaId ? choice?.selectedOrigins[effectiveLemmaId] : undefined,
-      selectionStatus: choice?.status,
+      ...(merged && { confirmedMerge: merged }),
+      selectedBy: merged ? 'human' : effectiveLemmaId ? choice?.selectedOrigins[effectiveLemmaId] : undefined,
+      selectionStatus: merged ? 'confirmed' : choice?.status,
       id: t.id,
       idx: t.idx,
       chapterId,
@@ -599,6 +604,11 @@ export async function loadChapterTokens(
       (anchor.dictionarySpanEnds ??= {})[match.lemma_id] = match.end_idx;
       const split = splits.get(match.source_start + '/' + match.source_end);
       if (split) anchor.dictionaryGroup = { last: match.end_idx - 1, surface: split.surface, separated: true };
+    }
+  }
+  if (canVerifyContext && analysis?.language === 'ru') {
+    for (const [i, token] of grouped.entries()) {
+      if (!token.ignoredHere && token.canVerifyContext && russianPair(grouped, i)) token.canMergeNext = true;
     }
   }
   if (canVerifyContext && analysis?.language === 'hi') {
