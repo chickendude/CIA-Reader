@@ -639,10 +639,16 @@ export async function mergeWorkshopWords(
   await tx.execute(sql`DELETE FROM hindi_occurrences a USING hindi_occurrences b WHERE a.lemma_id=${id} AND b.lemma_id=${target}
     AND a.chapter_id=b.chapter_id AND a.start_idx=b.start_idx AND a.end_idx=b.end_idx`);
   await tx.execute(sql`UPDATE hindi_occurrences SET lemma_id=${target} WHERE lemma_id=${id}`);
+  // Test the original pair before replacing the source ID. Keep the AI note
+  // in the history without treating the remaining reading as human-confirmed.
   for (const column of [sql`selected_lemma_ids`, sql`candidate_lemma_ids`]) {
-    await tx.execute(sql`UPDATE hindi_context_choices SET ${column}=(SELECT jsonb_agg(val ORDER BY n)
-      FROM (SELECT CASE WHEN v=${id} THEN ${target} ELSE v END val,min(n) n
-        FROM jsonb_array_elements_text(${column}) WITH ORDINALITY a(v,n) GROUP BY 1) merged)
+    await tx.execute(sql`UPDATE hindi_context_choices SET
+      status=CASE WHEN origin='ai' AND status IN ('uncertain','none_fit')
+        AND selected_lemma_ids='[]' AND jsonb_array_length(candidate_lemma_ids)=2
+        AND candidate_lemma_ids ? ${target} THEN 'unconfirmed' ELSE status END,
+      ${column}=(SELECT jsonb_agg(val ORDER BY n)
+        FROM (SELECT CASE WHEN v=${id} THEN ${target} ELSE v END val,min(n) n
+          FROM jsonb_array_elements_text(${column}) WITH ORDINALITY a(v,n) GROUP BY 1) merged)
       WHERE ${column} ? ${id}`);
   }
   await tx.execute(sql`SET LOCAL parhiba.dictionary_merge = 'off'`);

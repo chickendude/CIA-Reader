@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest';
 import type { DB } from '../db/index';
 import * as schema from '../db/schema';
 import { suggestContext } from '../context-ai';
+import { mergeWorkshopWords } from '../dictionary/workshop';
 import { workshopQueue } from '../dictionary/workshop-queue';
 import { lemmaBookFrequency } from './book-frequency';
 import { libraryBookStats } from './book-stats';
@@ -30,6 +31,74 @@ vi.mock('../db/index.js', async () => ({
 }));
 
 const url = process.env.DICTIONARY_TEST_DATABASE_URL;
+
+it.skipIf(!url)('retires AI abstentions only where a workshop merge resolves the last alternative', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback Russian merge fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const actor = { id: randomUUID(), role: 'admin' as const };
+      const textId = randomUUID(), chapterId = randomUUID();
+      const source = randomUUID(), target = randomUUID(), other = randomUUID();
+      const entries = [{ id: source, pos: 'PART' }, { id: target, pos: 'INTJ' }, { id: other, pos: 'ADV' }];
+      await tx.insert(schema.users).values({ ...actor, email: actor.id + '@example.invalid' });
+      await tx.insert(schema.texts).values({ id: textId, ownerId: actor.id, language: 'ru', title: 'Test', sourceType: 'paste' });
+      await tx.insert(schema.lemmas).values(entries.map(e => ({
+        ...e, headword: 'вот', language: 'ru' as const, script: 'Cyrl', source: 'curator' as const,
+      })));
+      await tx.insert(schema.dictionaryEntries).values(entries.map(e => ({
+        lemmaId: e.id, externalId: e.id, entry: {},
+      })));
+      const pair = [source, target];
+      const cases = [
+        { status: 'none_fit', ids: pair },
+        { status: 'uncertain', ids: [target, source] },
+        { status: 'none_fit', ids: [...pair, other] },
+        { status: 'none_fit', ids: [source] },
+        { status: 'confirmed', ids: pair },
+      ];
+      const body = cases.map(() => 'вот').join(' ');
+      await tx.insert(schema.textChapters).values({ id: chapterId, textId, idx: 0, body });
+      await tx.insert(schema.hindiChapterAnalyses).values({
+        chapterId, revision: 1, parserVersion: 'test', sourceWords: cases.length, unresolvedWords: 0, stats: {},
+      });
+      for (const [i, { status, ids }] of cases.entries()) {
+        const start = i * 4, idx = i * 2;
+        if (i) await tx.insert(schema.textTokens).values({ chapterId, idx: idx - 1, surface: ' ', isWord: false });
+        await tx.insert(schema.textTokens).values({
+          chapterId, idx, surface: 'вот', lemmaId: ids[0], isAmbiguous: ids.length > 1,
+          lemmaCandidates: ids.map(lemmaId => ({ lemmaId, score: 1, features: {} })),
+        });
+        await tx.insert(schema.hindiOccurrences).values(ids.map(lemmaId => ({
+          chapterId, startIdx: idx, endIdx: idx + 1, sourceStart: start, sourceEnd: start + 3, lemmaId, rules: [],
+        })));
+        const human = status === 'confirmed';
+        await tx.insert(schema.hindiContextChoices).values({
+          chapterId, sourceOccurrenceId: String(i), sourceStart: start, sourceEnd: start + 3,
+          origin: human ? 'human' : 'ai', status, selectedLemmaIds: human ? [source] : [], candidateLemmaIds: ids,
+          metadata: { chapter_hash: createHash('md5').update(body).digest('hex'), context_reviews: [{ reason: 'Original note' }] },
+        });
+      }
+      const page = () => reviewPage(textId, actor, 0, '', 'uncertain', 'ru');
+      expect((await page()).total).toBe(4);
+      await mergeWorkshopWords('ru', tx, source, target, actor.id);
+      expect((await page()).occurrences.map(row => row.sourceEnd)).toEqual([11, 15]);
+      expect(await reviewAiQueue(textId, actor, '', 'uncertain')).toEqual([]);
+      const rows = await tx.select().from(schema.hindiContextChoices)
+        .where(eq(schema.hindiContextChoices.chapterId, chapterId)).orderBy(schema.hindiContextChoices.sourceStart);
+      expect(rows.map(row => row.status)).toEqual(['unconfirmed', 'unconfirmed', 'none_fit', 'none_fit', 'confirmed']);
+      expect(rows[0]!.metadata.context_reviews).toEqual([{ reason: 'Original note' }]);
+      expect(rows[4]!.selectedLemmaIds).toEqual([target]);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
+
 it.skipIf(!url)('keeps Russian context choices, counts and revisions independent', async () => {
   if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
     throw new Error('Use a local test database');
