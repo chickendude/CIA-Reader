@@ -1,4 +1,3 @@
-import { mediaFilter } from '$lib/library/media.js';
 import { redirect } from '@sveltejs/kit';
 
 import {
@@ -6,7 +5,7 @@ import {
   MAX_PAGE_SIZE,
   listOfficialBooks,
   listSeries,
-  catalogSort,
+  catalogParams,
   listPersonalLibrary,
   listPersonalCatalog,
   listSharedTexts,
@@ -51,9 +50,9 @@ export async function loadLibrary(
 
   const personal = tab === 'your' && !allBooks;
   const catalog = personal || tab === 'official';
-  const filters = catalog ? mediaFilter(url) : {};
-  const query = allBooks ? (url.searchParams.get('q') ?? '').trim() : filters.query ?? '';
-  const grouped = catalog && !filters.series && url.searchParams.get('view') === 'series';
+  const userId = locals.user?.id;
+  const { filters, grouped, sort, direction } = catalogParams(url, userId);
+  const query = catalog || allBooks ? filters.query ?? '' : '';
   const defaultLimit = allBooks ? 10 : DEFAULT_PAGE_SIZE;
   const limit = Math.min(Math.max(readInt(url, 'limit', defaultLimit), 1), MAX_PAGE_SIZE);
   const offset = Math.max(readInt(url, 'offset', 0), 0);
@@ -78,8 +77,6 @@ export async function loadLibrary(
     canReprocess: boolean;
   };
   let collections: CollectionCard[] = [];
-  const userId = locals.user?.id;
-  const sort = catalogSort(url.searchParams.get('sort'), userId);
   let collectionsPage = {
     totalCount: 0,
     limit,
@@ -87,10 +84,10 @@ export async function loadLibrary(
   };
   let stats: Record<string, BookWordStats | null> = {};
 
-  const options = { ...filters, language: language ?? undefined, limit, offset, sort };
+  const options = { ...filters, language: language ?? undefined, limit, offset, sort, direction };
   const [recent, seriesPage, titles] = await Promise.all([
     personal ? listPersonalLibrary({ id: userId! }, { language: options.language, limit: 10, offset: 0 }) : null,
-    grouped ? listSeries({ ...options, userId }, personal ? { ownerId: userId! } : 'official') : null,
+    catalog && grouped ? listSeries({ ...options, userId }, personal ? { ownerId: userId! } : 'official') : null,
     !catalog || grouped ? null : personal
       ? listPersonalCatalog(userId!, options)
       : listOfficialBooks({ ...options, userId }),
@@ -183,6 +180,7 @@ export async function loadLibrary(
     progress,
     collections,
     sort,
+    direction,
     collectionsPage,
     language,
     isAuthenticated: Boolean(locals.user),

@@ -95,7 +95,7 @@ describe('/library loader', () => {
       recentCards: [{ id: 't1' }],
     });
     expect(listPersonalCatalog).toHaveBeenCalledWith(USER.id, {
-      language: 'hi', sort: 'reading', limit: 20, offset: 0,
+      language: 'hi', sort: 'reading', direction: 'desc', limit: 20, offset: 0,
     });
     expect(listPersonalLibrary).toHaveBeenCalledWith(
       { id: USER.id }, expect.objectContaining({ limit: 10, offset: 0 }),
@@ -105,14 +105,14 @@ describe('/library loader', () => {
   it('filters only the personal catalog and leaves recent books on the first page', async () => {
     listPersonalLibrary.mockResolvedValue({ cards: [{ id: 'recent', progressPct: 37 }] });
     listPersonalCatalog.mockResolvedValue({ cards: [{ id: 'match', stats: { words: 3 } }], totalCount: 4, limit: 2, offset: 2 });
-    const url = 'http://x/library?tab=your&media=movie&q=Test+Movie&sort=unique&limit=2&offset=2';
+    const url = 'http://x/library?tab=your&media=movie&q=Test+Movie&sort=unique&dir=asc&limit=2&offset=2';
     expect(await callLoad(url)).toMatchObject({
       recentCards: [{ id: 'recent' }], progress: { recent: 37 },
       page: { cards: [{ id: 'match' }] }, stats: { match: { words: 3 } },
     });
     expect(listPersonalLibrary).toHaveBeenCalledWith({ id: USER.id }, { language: 'hi', limit: 10, offset: 0 });
     expect(listPersonalCatalog).toHaveBeenCalledWith(USER.id, {
-      language: 'hi', mediaType: 'movie', query: 'Test Movie', sort: 'unique', limit: 2, offset: 2,
+      language: 'hi', mediaType: 'movie', query: 'Test Movie', sort: 'unique', direction: 'asc', limit: 2, offset: 2,
     });
     expect(listOfficialBooks).not.toHaveBeenCalled();
   });
@@ -166,7 +166,7 @@ describe('/library loader', () => {
       page: { cards: [{ id: 'book' }, { id: 'text' }], totalCount: 4 },
     });
     expect(listOfficialBooks).toHaveBeenCalledWith({
-      userId: USER.id, language: 'hi', sort: 'unique', limit: 2, offset: 0,
+      userId: USER.id, language: 'hi', sort: 'unique', direction: 'desc', limit: 2, offset: 0,
     });
   });
 

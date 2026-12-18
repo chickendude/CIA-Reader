@@ -1,10 +1,9 @@
-import { mediaFilter } from '$lib/library/media.js';
 import { error } from '@sveltejs/kit';
 
 import {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
-  catalogSort,
+  catalogParams,
   listOfficialBooks,
   listSeries,
 } from '$lib/server/texts/library.js';
@@ -31,26 +30,15 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   const limit = Math.min(Math.max(readInt(url, 'limit', DEFAULT_PAGE_SIZE), 1), MAX_PAGE_SIZE);
   const offset = Math.max(readInt(url, 'offset', 0), 0);
 
-  const sort = catalogSort(url.searchParams.get('sort'), locals.user?.id);
-  const filters = mediaFilter(url);
-  const seriesPage =
-    !filters.series && url.searchParams.get('view') === 'series'
-      ? await listSeries({ ...filters, userId: locals.user?.id, language: language ?? undefined, limit, offset })
-      : null;
-  const page = seriesPage
-    ? { ...seriesPage, cards: [] }
-    : await listOfficialBooks({
-        ...filters,
-        userId: locals.user?.id,
-        sort,
-        limit,
-        offset,
-        language: language ?? undefined,
-      });
+  const { filters, grouped, sort, direction } = catalogParams(url, locals.user?.id);
+  const options = { ...filters, userId: locals.user?.id, language: language ?? undefined, limit, offset, sort, direction };
+  const seriesPage = grouped ? await listSeries(options) : null;
+  const page = seriesPage ? { ...seriesPage, cards: [] } : await listOfficialBooks(options);
 
   return {
     page,
     sort,
+    direction,
     filters,
     seriesPage,
     language,

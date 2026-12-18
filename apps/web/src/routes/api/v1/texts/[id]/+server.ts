@@ -1,6 +1,7 @@
 /**
  * DELETE /api/v1/texts/:id
  *
+ * Official originals require the separate staff action that deletes all copies.
  * Owner-or-admin only. Removes the text and cascades through every
  * dependent table (chapters, tokens, NLP jobs, shares, progress,
  * collection items, audio). Non-admins who don't own the row get the

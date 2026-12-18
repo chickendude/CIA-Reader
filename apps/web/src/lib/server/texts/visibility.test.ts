@@ -23,7 +23,7 @@ const fakeDb = {
 
 vi.mock('../db/index.js', () => ({
   db: fakeDb,
-  schema: { texts: { id: 'tx.id' } },
+  schema: { texts: { id: 'tx.id' }, officialTextCopies: { sourceTextId: 'source_text_id' } },
 }));
 
 const { setTextVisibility } = await import('./visibility.js');
@@ -90,6 +90,14 @@ describe('setTextVisibility', () => {
     });
     expect(r.visibility).toBe('official');
     expect(chain.set).toHaveBeenCalledWith(expect.objectContaining({ staffOnly: true }));
+  });
+
+  it('rejects publishing a personal copy of an existing official title', async () => {
+    chain.limit.mockReturnValueOnce([{ id: 'copy', ownerId: ADMIN.id, visibility: 'private' }]);
+    chain.limit.mockReturnValueOnce([{ id: 'original' }]);
+    await expect(setTextVisibility({ textId: 'copy', actor: ADMIN, next: 'official' }))
+      .rejects.toMatchObject({ status: 400, message: 'This title is already in the Official library.' });
+    expect(fakeDb.update).not.toHaveBeenCalled();
   });
 
   it('keeps withdrawn catalog imports accessible to the admin and frees the series position', async () => {

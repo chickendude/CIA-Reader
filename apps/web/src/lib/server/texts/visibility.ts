@@ -1,5 +1,5 @@
 /** Sharing a text with a reader or group can also change its visibility. */
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import type { Text, User } from '../db/schema.js';
@@ -51,6 +51,15 @@ export async function setTextVisibility(
   }
 
   if (text.visibility === input.next) return text;
+
+  if (input.next === 'official') {
+    const [copy] = await db.select({ id: schema.officialTextCopies.sourceTextId })
+      .from(schema.officialTextCopies)
+      .where(sql`text_id = ${input.textId} AND EXISTS (
+        SELECT FROM texts WHERE id = source_text_id AND visibility = 'official'
+      )`).limit(1);
+    if (copy) throw new TextVisibilityError('This title is already in the Official library.');
+  }
 
   const [updated] = await db
     .update(schema.texts)

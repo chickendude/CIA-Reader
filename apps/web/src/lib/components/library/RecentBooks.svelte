@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import type { Snippet } from 'svelte';
   import Button from '$lib/components/input/Button.svelte';
 
@@ -24,11 +25,13 @@
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" />
           </svg>
+          <Tooltip label="Previous recent books" />
         </Button>
         <Button aria-label="Next recent books" disabled={left >= step * (count - columns) - 1} onclick={() => move(1)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" />
           </svg>
+          <Tooltip label="Next recent books" />
         </Button>
       {/if}
       <Button href="/library/all" aria-label="View all books">View all<span>books</span></Button>

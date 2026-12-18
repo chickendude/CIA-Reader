@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import LibraryCatalog from '$lib/components/library/LibraryCatalog.svelte';
@@ -8,61 +9,15 @@
   import RecentBooks from '$lib/components/library/RecentBooks.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
   import '$lib/styles/entry-table.css';
-  import { invalidateAll } from '$app/navigation';
   import { coverForId } from '$lib/components/library/cover.js';
   import BookMetrics from '$lib/components/library/BookMetrics.svelte';
   import BookActions from '$lib/components/library/BookActions.svelte';
-  import Modal from '$lib/components/overlay/Modal.svelte';
   import type { Snippet } from 'svelte';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
 
-  // Shared confirm-delete modal for both text cards and
-  // chapter-book collection cards. Native browser confirm() doesn't
-  // match the rest of the app's visual language (see
-  // feedback_ui_contrast: filled accent surfaces, focus traps, etc.).
-  let pendingDelete = $state<{
-    kind: 'text' | 'collection';
-    id: string;
-    title: string;
-  } | null>(null);
-  let deleting = $state(false);
-  let deleteError = $state<string | null>(null);
-  function askDeleteText(id: string, title: string) {
-    pendingDelete = { kind: 'text', id, title };
-    deleteError = null;
-  }
-  function askDeleteCollection(id: string, title: string) {
-    pendingDelete = { kind: 'collection', id, title };
-    deleteError = null;
-  }
-  function closeDelete() {
-    if (deleting) return;
-    pendingDelete = null;
-    deleteError = null;
-  }
-  async function confirmDelete() {
-    if (!pendingDelete || deleting) return;
-    deleting = true;
-    deleteError = null;
-    try {
-      const url =
-        pendingDelete.kind === 'text'
-          ? `/api/v1/texts/${pendingDelete.id}`
-          : `/api/v1/collections/${pendingDelete.id}`;
-      const res = await fetch(url, { method: 'DELETE' });
-      if (!res.ok) {
-        deleteError = (await res.text().catch(() => '')) || `HTTP ${res.status}`;
-        return;
-      }
-      pendingDelete = null;
-      await invalidateAll();
-    } finally {
-      deleting = false;
-    }
-  }
-
+  const staff = $derived(data.user?.role === 'admin' || data.user?.role === 'curator');
   const personal = $derived(data.tab === 'your' && !data.allBooks);
   const activePage = $derived(data.tab === 'collections' ? data.collectionsPage : data.page);
 
@@ -144,7 +99,7 @@
                 <path d="m12 1 3 2 3.6.4 1.3 3.4 2.5 2.6-.9 3.6.2 3.6-3.1 1.9-2.3 2.8-3.6-.7-3.6.7-2.3-2.8-3.1-1.9.2-3.6L2 9.4l2.5-2.6 1.3-3.4 3.6-.4z" />
                 <path d="m8 11.5 2.8 2.8 5.2-5.6" fill="none" stroke="var(--paper)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-              <span class="official-tooltip" role="tooltip" id={`official-${id}`}>official</span>
+              <Tooltip id={`official-${id}`} label="Official" />
             </span>
           {/if}
         </a>
@@ -164,6 +119,7 @@
   {/snippet}
 
   {#snippet personalActions(card: PageData['page']['cards'][number], onMedia?: () => void)}
+    {@const official = card.visibility === 'official' ? card : card.officialSource}
     <BookActions
       {onMedia}
       id={card.id}
@@ -178,15 +134,14 @@
         ? undefined
         : card.visibility === 'official'
           ? 'remove'
-          : data.tab === 'your' && card.chapterCount == null && card.status === 'ready'
+          : data.tab === 'your' && !card.officialSource && card.chapterCount == null && card.status === 'ready'
             ? 'publish'
             : undefined}
-      onDelete={data.tab === 'your'
-        ? () =>
-            card.chapterCount != null
-              ? askDeleteCollection(card.id, card.title)
-              : askDeleteText(card.id, card.title)
-        : undefined}
+      copyId={data.tab === 'your' && card.officialSource && card.visibility !== 'official' ? card.id : undefined}
+      deleteTarget={data.tab !== 'your' || (official && !staff) ? undefined
+        : card.chapterCount != null ? { kind: 'collection', id: card.id, title: card.title }
+        : official ? { kind: 'official', id: official.id, title: official.title }
+        : { kind: 'text', id: card.id, title: card.title }}
     />
   {/snippet}
 
@@ -217,8 +172,8 @@
       <LibraryCatalog personalActions={personal ? personalActions : undefined}
         cards={data.page.cards} series={data.seriesPage?.cards}
         total={data.page.totalCount} limit={data.page.limit} offset={data.page.offset}
-        filters={data.filters} sort={data.sort} language={data.language} stats={data.stats}
-        admin={data.user?.role === 'admin'} signedIn={data.isAuthenticated} progress={data.progress} />
+        filters={data.filters} sort={data.sort} direction={data.direction} language={data.language} stats={data.stats}
+        role={data.user?.role} progress={data.progress} />
     {/key}
   {:else if data.allBooks}
     {#if data.page.cards.length}
@@ -306,35 +261,6 @@
   {/if}
 </section>
 
-<Modal
-  open={pendingDelete !== null}
-  onClose={closeDelete}
-  title={pendingDelete?.kind === 'collection' ? 'Delete chapter book' : 'Delete text'}
-  width={420}
->
-  {#if pendingDelete}
-    <p class="del-body">
-      Delete <strong>“{pendingDelete.title}”</strong>?
-      {#if pendingDelete.kind === 'collection'}
-        Every chapter, its tokens, audio, and progress goes with it.
-      {:else}
-        This removes the text, its chapters, tokens, audio, and progress.
-      {/if}
-      It can't be undone.
-    </p>
-    {#if deleteError}
-      <p class="del-err" role="alert">{deleteError}</p>
-    {/if}
-  {/if}
-  {#snippet footer()}
-    <button type="button" class="del-cancel" onclick={closeDelete} disabled={deleting}>
-      Cancel
-    </button>
-    <button type="button" class="del-confirm" onclick={confirmDelete} disabled={deleting}>
-      {deleting ? 'Deleting…' : 'Delete'}
-    </button>
-  {/snippet}
-</Modal>
 </PageLayout>
 
 <style>
@@ -435,40 +361,6 @@
     margin-inline-start: auto;
   }
 
-  .del-body {
-    margin: 0;
-    color: var(--ink, var(--color-fg));
-    line-height: 1.4;
-  }
-  .del-err {
-    margin: 0.6rem 0 0;
-    color: var(--err, #b94545);
-    font-size: 0.85rem;
-  }
-  .del-cancel,
-  .del-confirm {
-    min-height: 38px;
-    padding: 0 0.85rem;
-    border-radius: 6px;
-    font: inherit;
-    cursor: pointer;
-  }
-  .del-cancel {
-    background: transparent;
-    border: 1px solid var(--rule, var(--color-border));
-    color: var(--ink, var(--color-fg));
-  }
-  .del-confirm {
-    background: var(--err, #b94545);
-    color: #fff;
-    border: 0;
-  }
-  .del-cancel:disabled,
-  .del-confirm:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
   .card {
     background: var(--card, var(--color-bg));
     border: 1px solid var(--card-edge, var(--color-border));
@@ -542,20 +434,6 @@
     display: inline-flex;
     flex: none;
     color: var(--ink);
-  }
-  .official-tooltip {
-    display: none;
-    position: absolute;
-    inset: calc(100% + .2rem) 0 auto auto;
-    padding: .2rem .4rem;
-    border-radius: .25rem;
-    background: var(--ink);
-    color: var(--paper);
-    font: .75rem/1.4 var(--font-sans);
-  }
-  .official-icon:hover .official-tooltip,
-  .cover-title:focus-visible .official-tooltip {
-    display: block;
   }
   .reading-progress {
     position: relative;

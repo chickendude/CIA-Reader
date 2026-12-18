@@ -28,9 +28,9 @@
     offset={data.page.offset}
     filters={data.filters}
     sort={data.sort}
+    direction={data.direction}
     language={data.language}
     {stats}
-    admin={data.user?.role === 'admin'}
-    signedIn={!!data.user}
+    role={data.user?.role}
   />
 </PageLayout>

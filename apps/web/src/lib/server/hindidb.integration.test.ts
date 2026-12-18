@@ -963,6 +963,16 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           cards: [{ title: 'Standalone B', stats: { words: 6, uniqueWords: 3, knownPct: 33.3, learningPct: 100,
             knownWords: 2, learningWords: 4, knownHeadwords: 2, learningHeadwords: 1 } }],
         });
+        const first = { ...page, offset: 0 };
+        expect(await listOfficialBooks({ ...first, sort: 'reading', direction: 'asc' })).toMatchObject({
+          cards: [{ title: 'Chapter book', stats: { learningPct: 80 } }],
+        });
+        expect(await listOfficialBooks({ ...first, sort: 'unique', direction: 'asc' })).toMatchObject({
+          cards: [{ title: 'Chapter book', stats: { uniquePct: 33.3 } }],
+        });
+        expect(await listOfficialBooks({ ...first, sort: 'title', direction: 'desc', userId: undefined })).toMatchObject({
+          cards: [{ title: 'Standalone B' }],
+        });
         // Warm reads must still work with the source frequencies unavailable.
         await tx.execute(sql`ALTER TABLE book_word_frequencies RENAME COLUMN occurrences TO hidden_during_cached_read`);
         expect(await listOfficialBooks({ ...page, sort: 'unique' })).toMatchObject({

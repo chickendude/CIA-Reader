@@ -1,28 +1,65 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
+  import { on } from 'svelte/events';
   import { placeTooltip } from './tooltip-position.js';
 
   interface Props {
     label: string;
-    children: Snippet;
+    children?: Snippet;
+    id?: string;
     class?: string;
     [key: `data-${string}`]: string | undefined;
   }
 
-  const id = $props.id();
+  const generatedId = $props.id();
   // Like Button, this forwards attributes to a native control and is never a custom element.
   // svelte-ignore custom_element_props_identifier
-  let { label, children, ...attributes }: Props = $props();
-  let trigger: HTMLButtonElement;
+  let { label, children, id = generatedId, ...attributes }: Props = $props();
   let tip: HTMLElement;
   let open = $state(false);
+  let frame: number | undefined;
+
+  function show() {
+    if (children) {
+      open = true;
+      return;
+    }
+    // Let the browser finish scrolling a newly focused control into view.
+    if (frame === undefined) frame = window.requestAnimationFrame(() => {
+      frame = undefined;
+      open = true;
+    });
+  }
 
   function close() {
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+    frame = undefined;
     open = false;
   }
 
+  // Without children the tooltip sits inside an existing control. A badge can
+  // have a smaller hover area than the link that receives keyboard focus.
+  onMount(() => {
+    const trigger = tip.parentElement!;
+    const control = trigger.closest('a, button') ?? trigger;
+    const listeners = [
+      on(trigger, 'pointerenter', (event) => { if (event.pointerType !== 'touch') show(); }),
+      on(trigger, 'pointerleave', (event) => { if (event.pointerType !== 'touch') close(); }),
+      on(control, 'focus', () => { if (control.matches(':focus-visible')) show(); }),
+      on(control, 'blur', close),
+    ];
+    if (!children) listeners.push(on(control, 'click', close));
+    return () => {
+      close();
+      listeners.forEach((remove) => remove());
+    };
+  });
+
   $effect(() => {
     if (!open) return;
+    const trigger = tip.parentElement!;
+    const describe = !children && trigger.matches('button, a') && !trigger.hasAttribute('aria-describedby');
+    if (describe) trigger.setAttribute('aria-describedby', id);
     // Use the top layer to avoid clipping inside scrollable panels.
     tip.showPopover?.();
     const button = trigger.getBoundingClientRect();
@@ -53,6 +90,7 @@
     window.addEventListener('scroll', close, true);
     window.addEventListener('resize', close);
     return () => {
+      if (describe) trigger.removeAttribute('aria-describedby');
       tip.hidePopover?.();
       document.removeEventListener('keydown', escape, true);
       document.removeEventListener('pointerdown', outside, true);
@@ -62,21 +100,24 @@
   });
 </script>
 
-<button
-  bind:this={trigger}
-  type="button"
-  {...attributes}
-  aria-describedby={open ? id : undefined}
-  aria-label={label}
-  onpointerenter={(event) => { if (event.pointerType !== 'touch') open = true; }}
-  onpointerleave={(event) => { if (event.pointerType !== 'touch') close(); }}
-  onfocus={() => { if (trigger.matches(':focus-visible')) open = true; }}
-  onblur={close}
-  onclick={() => open = true}
->
-  {@render children()}
+{#snippet popup()}
   <span bind:this={tip} {id} role="tooltip" popover="manual" hidden={!open}>{label}</span>
-</button>
+{/snippet}
+
+{#if children}
+  <button
+    type="button"
+    {...attributes}
+    aria-describedby={open ? id : undefined}
+    aria-label={label}
+    onclick={() => open = true}
+  >
+    {@render children()}
+    {@render popup()}
+  </button>
+{:else}
+  {@render popup()}
+{/if}
 
 <style>
   button {

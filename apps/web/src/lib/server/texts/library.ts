@@ -1,8 +1,8 @@
-import type { Media, MediaFilter, MediaType } from '../../library/media.js';
+import { mediaFilter, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
 import { catalogTitles, catalogEntries, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
 import { groupWordStats, scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import type { Text, User } from '../db/schema.js';
@@ -95,8 +95,24 @@ function clampPage(opts: { limit?: number; offset?: number }): {
 
 export type LibraryGridCard = Pick<LibraryCard,
   'id' | 'title' | 'language' | 'sourceType' | 'status' | 'visibility'
-> & Partial<Media> & { englishTitle?: string | null; romanizedTitle?: string | null; chapterCount?: number | null; progressPct?: number; isOwner?: boolean };
+> & Partial<Media> & {
+  englishTitle?: string | null;
+  romanizedTitle?: string | null;
+  chapterCount?: number | null;
+  progressPct?: number;
+  isOwner?: boolean;
+  personalTextId?: string | null;
+  officialSource?: { id: string; title: string } | null;
+};
 
+// A personal copy can be renamed independently of the published title.
+function officialSource(textId: SQL, userId: string) {
+  return sql`(
+    SELECT jsonb_build_object('id', source.id, 'title', source.title)
+    FROM official_text_copies copy JOIN texts source ON source.id = copy.source_text_id
+    WHERE copy.text_id = ${textId} AND copy.user_id = ${userId} AND source.visibility = 'official'
+  )`;
+}
 
 function titleMatches(query: string) {
   return sql`(strpos(lower(title), lower(${query})) > 0
@@ -113,6 +129,8 @@ function mediaConditions(opts: MediaFilter) {
 }
 
 type SeriesOptions = MediaFilter & {
+  sort?: CoverageSort;
+  direction?: SortDirection;
   language?: LanguageCode; limit: number; offset: number; userId?: string;
 };
 
@@ -146,6 +164,9 @@ export type SeriesCard = Omit<Group, 'parts'> & {
 // selects the entire group, including volumes outside the current titles page.
 export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
   const { limit, offset } = clampPage(opts);
+  const direction = sortDirection(opts.sort ?? 'title', opts.direction);
+  const order = sql`${opts.sort === 'recent' ? sql`created_at ${direction},` : sql``}
+    lower("seriesTitle") ${direction}, language, "mediaType"`;
   const [result] = await db.execute<{ total: number; cards: Group[] }>(sql`
     WITH items AS MATERIALIZED (
       SELECT * FROM (${catalogTitles(scope, opts.language)}) catalog
@@ -153,12 +174,12 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
         ${opts.mediaType ? sql`AND "mediaType" = ${opts.mediaType}` : sql``}
         ${opts.series ? sql`AND lower("seriesTitle")=lower(${opts.series})` : sql``}
     ), grouped AS (
-      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType"
+      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType", max(created_at) AS created_at
       FROM items GROUP BY language, "mediaType", lower("seriesTitle")
       ${opts.query ? sql`HAVING bool_or(${titleMatches(opts.query)}
         OR strpos(lower("seriesTitle"),lower(${opts.query})) > 0)` : sql``}
     ), page AS (
-      SELECT * FROM grouped ORDER BY "seriesTitle", language, "mediaType" LIMIT ${limit} OFFSET ${offset}
+      SELECT * FROM grouped ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}
     ), expanded AS (
       SELECT p.*, jsonb_agg(jsonb_build_object(
         'id', i.id, 'title', i.title, 'position', i."seriesPosition",
@@ -176,10 +197,10 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
         WHERE i."chapterCount" IS NOT NULL AND ci.collection_id=i.id
           AND (t.visibility='official' ${scope !== 'official' ? sql`OR t.owner_id=${scope.ownerId}` : sql``})
       ) ch ON true
-      GROUP BY p."seriesTitle",p.language,p."mediaType"
+      GROUP BY p."seriesTitle",p.language,p."mediaType",p.created_at
     )
     SELECT (SELECT count(*)::int FROM grouped) AS total,
-      coalesce(jsonb_agg(expanded ORDER BY "seriesTitle",language,"mediaType"),'[]'::jsonb) AS cards FROM expanded
+      coalesce(jsonb_agg(to_jsonb(expanded) - 'created_at' ORDER BY ${order}),'[]'::jsonb) AS cards FROM expanded
   `);
   return { cards: result?.cards ?? [], totalCount: result?.total ?? 0, limit, offset };
 }
@@ -237,7 +258,8 @@ export async function listPersonalLibrary(
       LIMIT ${limit} OFFSET ${offset}
     )
     SELECT (SELECT count(*)::int FROM matches) AS total,
-      coalesce(jsonb_agg(to_jsonb(page) - 'opened' - 'created_at'
+      coalesce(jsonb_agg((to_jsonb(page) - 'opened' - 'created_at') ||
+        jsonb_build_object('officialSource', ${officialSource(sql`page.id`, viewer.id)})
         ORDER BY opened DESC NULLS LAST, created_at DESC, id), '[]'::jsonb) AS cards
     FROM page
   `);
@@ -393,16 +415,46 @@ export async function listOfficialTexts(
   };
 }
 
-export type CoverageSort = 'reading' | 'unique' | 'recent';
+export type CoverageSort = 'reading' | 'unique' | 'recent' | 'title' | 'position';
+export type SortDirection = 'asc' | 'desc';
 
-export function catalogSort(value: string | null, userId?: string): CoverageSort {
-  if (!userId || value === 'recent') return 'recent';
-  return value === 'unique' ? 'unique' : 'reading';
+function defaultDirection(sort: CoverageSort): SortDirection {
+  return sort === 'title' || sort === 'position' ? 'asc' : 'desc';
+}
+
+function sortDirection(sort: CoverageSort, direction = defaultDirection(sort)) {
+  return direction === 'asc' ? sql`ASC` : sql`DESC`;
+}
+
+export function catalogParams(url: URL, userId?: string) {
+  const filters = mediaFilter(url);
+  const grouped = !filters.series && url.searchParams.get('view') === 'series';
+  const requested = url.searchParams.get('sort');
+  let sort: CoverageSort;
+  if (requested === 'title' || requested === 'recent') sort = requested;
+  else if (grouped) sort = 'title';
+  else if (userId && (requested === 'reading' || requested === 'unique')) sort = requested;
+  else if (filters.series) sort = 'position';
+  else sort = userId ? 'reading' : 'recent';
+  const dir = url.searchParams.get('dir');
+  const direction = dir === 'asc' || dir === 'desc' ? dir : defaultDirection(sort);
+  return { filters, grouped, sort, direction };
 }
 
 type CatalogOptions = MediaFilter & {
-  language?: LanguageCode; sort: CoverageSort; limit: number; offset: number;
+  language?: LanguageCode; sort: CoverageSort; direction?: SortDirection; limit: number; offset: number;
 };
+
+function titleOrder({ sort, direction }: CatalogOptions) {
+  const order = sortDirection(sort, direction);
+  switch (sort) {
+    case 'position': return sql`"seriesPosition" ${order}, title, id`;
+    case 'title': return sql`lower(title) ${order}, id`;
+    case 'recent': return sql`created_at ${order}, lower(title), id`;
+    case 'reading': return sql`learning_ratio ${order} NULLS LAST, title, id`;
+    case 'unique': return sql`unique_ratio ${order} NULLS LAST, title, id`;
+  }
+}
 
 export function listOfficialBooks(opts: CatalogOptions & { userId?: string }) {
   return listCatalogBooks('official', opts, opts.userId);
@@ -415,9 +467,8 @@ export function listPersonalCatalog(ownerId: string, opts: CatalogOptions) {
 async function listCatalogBooks(scope: CatalogScope, opts: CatalogOptions, userId?: string) {
   type Card = LibraryGridCard & { stats: BookWordStats | null };
   const { limit, offset } = clampPage(opts);
-  const pageBeforeScoring = Boolean(opts.series) || opts.sort === 'recent';
-  const order = opts.series ? sql`"seriesPosition", title, id` : opts.sort === 'recent' ? sql`created_at DESC, id`
-    : sql`${opts.sort === 'unique' ? sql`unique_ratio` : sql`learning_ratio`} DESC NULLS LAST, title, id`;
+  const pageBeforeScoring = opts.sort !== 'reading' && opts.sort !== 'unique';
+  const order = titleOrder(opts);
   // Only published titles are in the shared coverage cache.
   const cached = scope === 'official' && userId;
   const hasIgnores = cached ? await ensureReaderCoverage(cached) : Boolean(userId);
@@ -450,7 +501,14 @@ async function listCatalogBooks(scope: CatalogScope, opts: CatalogOptions, userI
     SELECT (SELECT count(*)::int FROM catalog) AS total,
       coalesce(jsonb_agg(
         (to_jsonb(c) - 'created_at' - 'learning_ratio' - 'unique_ratio' - 'base_stats') ||
-        jsonb_build_object('stats', c.base_stats || jsonb_build_object('unparsedWords', coalesce(unparsed.n,0)))
+        jsonb_build_object(
+          'stats', c.base_stats || jsonb_build_object('unparsedWords', coalesce(unparsed.n,0))
+          ${scope !== 'official' ? sql`, 'officialSource', ${officialSource(sql`c.id`, scope.ownerId)}` : sql``}
+          ${cached ? sql`, 'personalTextId', coalesce(
+            (SELECT text_id FROM official_text_copies WHERE source_text_id=c.id AND user_id=${cached}),
+            CASE WHEN c."isOwner" THEN c.id END
+          )` : sql``}
+        )
         ORDER BY ${order}), '[]') AS cards
     FROM selected c LEFT JOIN unparsed USING (id)
   `);

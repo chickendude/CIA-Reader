@@ -17,15 +17,17 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 };
 
 export const actions: Actions = {
-  import: async ({ params, locals }) => {
+  import: async ({ params, locals, request }) => {
     if (!locals.user) throw redirect(303, `/login?next=${encodeURIComponent(`/library/${params.textId}`)}`);
     if (!bookIdPattern.test(params.textId)) throw error(404, 'Book not found');
+    const stayInCatalog = (await request.formData()).get('stayInCatalog') === 'true';
     let textId: string;
     try { textId = await importOfficialBook(params.textId, locals.user.id); }
     catch (e) {
       if (e instanceof OfficialBookError) return fail(e.status, { message: e.message });
       throw e;
     }
+    if (stayInCatalog) return { textId };
     throw redirect(303, `/reader/${textId}`);
   },
 };

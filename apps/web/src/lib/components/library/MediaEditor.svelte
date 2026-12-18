@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import { tick, untrack } from 'svelte';
   import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
   import {
@@ -28,7 +29,6 @@
       language: LanguageCode;
       mediaType: MediaType;
       seriesTitle?: string;
-      grouped: boolean;
       edit?: CatalogChoice;
     };
     onClose: () => void;
@@ -45,7 +45,7 @@
   ] as const;
   let language = $state(seed.language);
   let mediaType = $state(seed.mediaType);
-  let grouped = $state(seed.grouped);
+  let grouped = $state(!!seed.seriesTitle);
   let series = $state(seed.seriesTitle ?? '');
   let manualStart = $state<number | undefined>(seed.edit?.seriesPosition ?? undefined);
   let mode = $state<(typeof modes)[number]['value']>(seed.edit ? 'catalog' : 'files');
@@ -206,13 +206,7 @@
 
 <Modal
   open
-  title={seed.edit
-    ? 'Media and series'
-    : seed.seriesTitle
-      ? 'Add to series'
-      : seed.grouped
-        ? 'New series'
-        : 'Add media'}
+  title={seed.edit ? 'Media and series' : seed.seriesTitle ? 'Add to series' : 'Add media'}
   width={600}
   onClose={() => {
     if (!saving) onClose();
@@ -353,14 +347,14 @@
                 <Button
                   aria-label={`Move ${row.title} up`}
                   disabled={!i}
-                  onclick={() => move(i, -1)}>↑</Button
+                  onclick={() => move(i, -1)}>↑<Tooltip label="Move up" /></Button
                 >
                 <Button
                   aria-label={`Move ${row.title} down`}
                   disabled={i === count - 1}
-                  onclick={() => move(i, 1)}>↓</Button
+                  onclick={() => move(i, 1)}>↓<Tooltip label="Move down" /></Button
                 >
-                <Button aria-label={`Remove ${row.title}`} onclick={() => move(i, 0)}>×</Button>
+                <Button aria-label={`Remove ${row.title}`} onclick={() => move(i, 0)}>×<Tooltip label="Remove" /></Button>
               </div>
             {/each}
           </div>

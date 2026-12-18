@@ -20,8 +20,9 @@ test('drops books into a series and preserves the order of each EPUB and its cha
   const api = '/api/v1/library/media?scope=personal';
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/library', { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'New series' }).press('Enter');
-  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Add media' }).press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Add media' });
+  await dialog.getByRole('radio', { name: 'Series' }).check();
   await dialog.getByLabel('Series name').fill(series);
   const zone = dialog.getByRole('region', { name: 'File drop zone' });
   await expect(zone).toContainText('Drop files here');

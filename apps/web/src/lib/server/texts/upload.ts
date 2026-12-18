@@ -1,5 +1,5 @@
 import type { Media, MediaType } from '../../library/media.js';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -745,33 +745,20 @@ export async function getReadableText(
 /** @deprecated Use getReadableText, which also checks access to shared texts. */
 export const getOwnedText = getReadableText;
 
-/**
- * Delete a text. Owner-or-admin only; matches the policy on the
- * collection delete endpoint. Cascades through `text_chapters`,
- * `text_tokens`, `nlp_jobs`, `text_shares`, `text_group_shares`,
- * `user_text_progress`, `collection_items`, and `audio_files` —
- * every dependent table declares `onDelete: 'cascade'` on its
- * `text_id` FK, so a single DELETE on `texts` clears the lot.
- *
- * Throws `TextValidationError(404)` for a missing text, or for a
- * non-owner non-admin actor — same status code in both cases so we
- * don't leak existence to a viewer who isn't allowed to delete.
- */
+// A personal deletion must never remove a published original, even if
+// someone published it while the confirmation dialog was open.
 export async function deleteText(
   textId: string,
   actor: Pick<User, 'id' | 'role'>,
 ): Promise<void> {
-  const [row] = (await db
-    .select({ id: schema.texts.id, ownerId: schema.texts.ownerId })
-    .from(schema.texts)
-    .where(eq(schema.texts.id, textId))
-    .limit(1)) as Array<{ id: string; ownerId: string | null }>;
-  if (!row) throw new TextValidationError('Text not found', 404);
-  const isOwner = row.ownerId !== null && row.ownerId === actor.id;
-  if (!isOwner && actor.role !== 'admin') {
-    throw new TextValidationError('Text not found', 404);
-  }
-  await db.delete(schema.texts).where(eq(schema.texts.id, textId));
+  const [deleted] = await db.delete(schema.texts)
+    .where(and(
+      eq(schema.texts.id, textId),
+      ne(schema.texts.visibility, 'official'),
+      actor.role === 'admin' ? undefined : eq(schema.texts.ownerId, actor.id),
+    ))
+    .returning({ id: schema.texts.id });
+  if (!deleted) throw new TextValidationError('Text not found', 404);
 }
 
 /**

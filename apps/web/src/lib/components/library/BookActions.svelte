@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import { invalidateAll } from '$app/navigation';
   import { tick } from 'svelte';
+  import BookRemoval, { type RemovalTarget } from './BookRemoval.svelte';
   import CollectionTitles from './CollectionTitles.svelte';
   import Button from '$lib/components/input/Button.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
@@ -12,7 +14,7 @@
   const toastStore = getToastStore();
   const { pushToast } = toastStore;
 
-  let { id, title, englishTitle, romanizedTitle, collection = false, canRename = false, reparseSource, catalogAction, onDelete, onMedia }: {
+  let { id, title, englishTitle, romanizedTitle, collection = false, canRename = false, reparseSource, catalogAction, copyId, deleteTarget, onMedia }: {
     id: string;
     title: string;
     englishTitle?: string | null;
@@ -21,10 +23,12 @@
     canRename?: boolean;
     reparseSource?: string;
     catalogAction?: 'publish' | 'remove';
-    onDelete?: () => void;
+    copyId?: string;
+    deleteTarget?: RemovalTarget;
     onMedia?: () => void;
   } = $props();
 
+  let pendingRemoval = $state<RemovalTarget>();
   let open = $state(false);
   let busy = $state(false);
   let container = $state<HTMLDivElement>();
@@ -150,7 +154,7 @@
   }
 </script>
 
-{#if canRename || reparseSource || catalogAction || onDelete || onMedia}
+{#if canRename || reparseSource || catalogAction || copyId || deleteTarget || onMedia}
   <div class="book-actions" class:open bind:this={container}>
     <button type="button" class="trigger" bind:this={trigger} aria-label={`Actions for ${title}`}
       aria-expanded={open} disabled={busy} onclick={() => open = !open}>
@@ -159,6 +163,7 @@
         <circle cx="10" cy="10" r="1.7" />
         <circle cx="10" cy="16" r="1.7" />
       </svg>
+      {#if !open}<Tooltip label="Actions" />{/if}
     </button>
     {#if open}
       <div class="choices">
@@ -172,14 +177,24 @@
           <button type="button" onclick={reparse}>Reparse book</button>
         {/if}
         {#if catalogAction}
-          <button type="button" onclick={updateCatalog}>{catalogAction === 'publish' ? 'Publish to Official library' : 'Remove from Official library'}</button>
+          <button type="button" onclick={updateCatalog}>{catalogAction === 'publish' ? 'Publish to Official library' : 'Unpublish from Official'}</button>
         {/if}
-        {#if onDelete}
-          <button type="button" class="danger" onclick={() => { close(); onDelete?.(); }}>Delete</button>
+        {#if copyId}
+          <button type="button" onclick={() => {
+            close();
+            if (copyId) pendingRemoval = { kind: 'copy', id: copyId, title };
+          }}>Remove from library</button>
+        {/if}
+        {#if deleteTarget}
+          <button type="button" class="danger" onclick={() => { close(); pendingRemoval = deleteTarget; }}>Delete</button>
         {/if}
       </div>
     {/if}
   </div>
+{/if}
+
+{#if pendingRemoval}
+  <BookRemoval target={pendingRemoval} onClose={() => pendingRemoval = undefined} />
 {/if}
 
 {#if renaming}

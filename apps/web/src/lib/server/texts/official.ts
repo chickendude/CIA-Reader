@@ -1,3 +1,4 @@
+import { NOT_A_CHAPTER_BOOK_MEMBER } from './official-catalog.js';
 import { analysisStale } from './analysis-stale';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
@@ -74,6 +75,7 @@ export async function importOfficialBook(textId: string, userId: string): Promis
     if (source.status !== 'ready' || source.sourceType === 'pdf') throw new OfficialBookError('This book is not ready to import', 400);
     const copyId = randomUUID();
     await tx.insert(schema.texts).values({ id: copyId, ownerId: userId, language: source.language,
+      mediaType: source.mediaType, seriesTitle: source.seriesTitle, seriesPosition: source.seriesPosition,
       title: source.title, sourceType: source.sourceType, status: 'ready', visibility: 'private', staffOnly: source.staffOnly });
     const chapters = await tx.select().from(schema.textChapters).where(eq(schema.textChapters.textId, textId));
     for (const chapter of chapters) {
@@ -98,5 +100,27 @@ export async function importOfficialBook(textId: string, userId: string): Promis
     }
     await tx.insert(schema.officialTextCopies).values({ sourceTextId: textId, userId, textId: copyId });
     return copyId;
+  });
+}
+
+// Lock the original before reading its copies. Imports hold a shared lock on
+// the same row until the new copy and its link have both been saved.
+export async function deleteOfficialBook(textId: string, userId: string): Promise<void> {
+  if (!(await isStaffMember(userId))) throw new OfficialBookError('Staff access required', 403);
+  await db.transaction(async (tx) => {
+    const [source] = await tx.select({ id: schema.texts.id }).from(schema.texts)
+      .where(and(eq(schema.texts.id, textId), eq(schema.texts.visibility, 'official'), NOT_A_CHAPTER_BOOK_MEMBER))
+      .for('update');
+    if (!source) throw new OfficialBookError('Official book not found', 404);
+
+    // Older copies could themselves be published and copied again.
+    await tx.execute(sql`
+      WITH RECURSIVE books(id) AS (
+        SELECT ${source.id}::uuid
+        UNION
+        SELECT c.text_id FROM official_text_copies c JOIN books b ON b.id = c.source_text_id
+      )
+      DELETE FROM texts WHERE id IN (SELECT id FROM books)
+    `);
   });
 }

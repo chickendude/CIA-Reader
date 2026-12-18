@@ -83,9 +83,6 @@ vi.mock('../collections.js', () => ({
     createChapterBookCollectionMock(...a),
 }));
 
-// db.delete(...).where(...) — the deletion path used by `deleteText`.
-// Records the call so tests can assert it fired (or didn't). Resolves
-// to `undefined` to mirror the real builder.
 type DeleteCall = { table: unknown };
 const deleteCalls: DeleteCall[] = [];
 function makeDeleteChain() {
@@ -93,7 +90,7 @@ function makeDeleteChain() {
   deleteCalls.push(entry);
   const chain: Record<string, unknown> = {};
   chain.where = vi.fn(() => chain);
-  chain.then = (resolve: (v: unknown) => unknown) => resolve(undefined);
+  chain.returning = vi.fn(() => nextStaged());
   return chain;
 }
 const deleteFn = vi.fn((table: unknown) => {
@@ -970,7 +967,7 @@ describe('createChapterBookFromZip', () => {
 
 describe('deleteText', () => {
   it('deletes when the actor owns the text', async () => {
-    stage([{ id: 'text-1', ownerId: OWNER.id }]); // pre-check select
+    stage([{ id: 'text-1' }]);
     await deleteText('text-1', { id: OWNER.id, role: 'user' });
     expect(deleteCalls).toHaveLength(1);
   });
@@ -985,25 +982,23 @@ describe('deleteText', () => {
   });
 
   it('throws 404 when the text does not exist', async () => {
-    stage([]); // pre-check select returns no row
+    stage([]);
     await expect(
       deleteText('missing', { id: OWNER.id, role: 'user' }),
     ).rejects.toMatchObject({
       name: 'TextValidationError',
       status: 404,
     });
-    expect(deleteCalls).toHaveLength(0);
   });
 
   it('throws 404 (not 403) for a non-owner non-admin — no existence leak', async () => {
-    stage([{ id: 'text-1', ownerId: 'someone-else' }]);
+    stage([]);
     await expect(
       deleteText('text-1', { id: OWNER.id, role: 'user' }),
     ).rejects.toMatchObject({
       name: 'TextValidationError',
       status: 404,
     });
-    expect(deleteCalls).toHaveLength(0);
   });
 });
 

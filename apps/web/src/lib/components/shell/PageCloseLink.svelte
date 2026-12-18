@@ -1,8 +1,9 @@
 <script lang="ts">
+  import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   let { href, label }: { href: string; label: string } = $props();
 </script>
 
-<a {href} aria-label={label} title={label}>
+<a {href} aria-label={label}>
   <svg
     viewBox="0 0 24 24"
     width="14"
@@ -16,6 +17,7 @@
     <path d="M6 6l12 12" />
     <path d="M18 6L6 18" />
   </svg>
+  <Tooltip {label} />
 </a>
 
 <style>

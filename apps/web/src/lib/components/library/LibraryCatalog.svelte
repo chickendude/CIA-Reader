@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
+  import Tooltip from '$lib/components/overlay/Tooltip.svelte';
+  import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
-  import type { ComponentProps, Snippet } from 'svelte';
+  import { onDestroy, type ComponentProps, type Snippet } from 'svelte';
   import { LANGUAGES, isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
   import { seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
-  import type { CoverageSort, LibraryGridCard, SeriesCard } from '$lib/server/texts/library';
+  import type { User } from '$lib/server/db/schema';
+  import type { CoverageSort, LibraryGridCard, SeriesCard, SortDirection } from '$lib/server/texts/library';
   import type { BookWordStats } from '$lib/server/texts/book-stats';
   import Button from '$lib/components/input/Button.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
+  import AddToLibrary from './AddToLibrary.svelte';
   import DetailsLink from './DetailsLink.svelte';
   import VocabularySummary from './VocabularySummary.svelte';
   import MediaMark from './MediaMark.svelte';
@@ -26,8 +29,8 @@
     language,
     filters,
     sort,
-    admin,
-    signedIn,
+    direction,
+    role,
     stats,
     progress,
     personalActions,
@@ -40,15 +43,19 @@
     language: LanguageCode | null;
     filters: MediaFilter;
     sort: CoverageSort;
-    admin: boolean;
-    signedIn: boolean;
+    direction: SortDirection;
+    role?: User['role'];
     stats: Record<string, BookWordStats | null>;
     progress?: Record<string, number>;
     personalActions?: Snippet<[LibraryGridCard, (() => void) | undefined]>;
   } = $props();
   type Editor = ComponentProps<typeof MediaEditor>['initial'];
   let editor = $state<Editor>();
+  const signedIn = $derived(!!role);
+  const admin = $derived(role === 'admin');
+  const staff = $derived(admin || role === 'curator');
   const personal = $derived(!!personalActions);
+  const directionLabel = $derived(direction === 'asc' ? 'Sort descending' : 'Sort ascending');
   const publicPage = $derived(page.url.pathname === '/official');
 
   // NLP jobs finish after the upload. Refresh while the visible titles
@@ -64,10 +71,25 @@
     return () => clearTimeout(timer);
   });
 
+  let draft = $state<string | null>(null);
+  const query = $derived(draft ?? filters.query ?? '');
+  let timer: ReturnType<typeof setTimeout>;
+  let composing = false;
+  beforeNavigate(({ type }) => {
+    clearTimeout(timer);
+    if (type === 'link' || type === 'popstate') draft = null;
+  });
+  onDestroy(() => clearTimeout(timer));
+
   function href(changes: Record<string, string | undefined>) {
     const url = new URL(page.url);
     if (personal) url.searchParams.set('tab', 'your');
     url.searchParams.delete('offset');
+    // Include edits even when another filter is used before the search timer fires.
+    if (draft !== null) changes = { q: draft.trim(), ...changes };
+    if (sort === 'position' && 'series' in changes && !changes.series) {
+      changes = { sort: undefined, dir: undefined, ...changes };
+    }
     for (const [key, value] of Object.entries(changes)) {
       if (value) url.searchParams.set(key, value);
       else url.searchParams.delete(key);
@@ -81,6 +103,8 @@
     }
     return href({
       series: name,
+      sort: undefined,
+      dir: undefined,
       media: type,
       view: undefined,
       q: undefined,
@@ -88,12 +112,11 @@
     });
   }
 
-  function add(grouped: boolean) {
+  function add() {
     editor = {
       language: language ?? 'hi',
       mediaType: filters.mediaType ?? 'book',
       seriesTitle: filters.series,
-      grouped,
     };
   }
 
@@ -103,7 +126,6 @@
     editor = {
       language: card.language,
       mediaType,
-      grouped: Boolean(card.seriesTitle),
       seriesTitle: card.seriesTitle ?? undefined,
       edit: {
         id: card.id,
@@ -128,15 +150,25 @@
             series: undefined,
             q: undefined,
             sort: 'recent',
+            dir: undefined,
             ...(publicPage && { language: code }),
           });
     await goto(dest, { invalidateAll: true, noScroll: true });
   }
 
-  function search(e: SubmitEvent & { currentTarget: HTMLFormElement }) {
-    e.preventDefault();
-    const value = String(new FormData(e.currentTarget).get('q') ?? '').trim();
-    void goto(href({ q: value }), { keepFocus: true, noScroll: true });
+  async function updateFilters(changes: Record<string, string | undefined>, replaceState = false) {
+    clearTimeout(timer);
+    const text = draft;
+    await goto(href(changes), { keepFocus: true, noScroll: true, replaceState });
+    if (text !== null && draft === text && text === (filters.query ?? '')) draft = null;
+  }
+
+  function search(value: string) {
+    draft = value;
+    clearTimeout(timer);
+    if (composing) return;
+    if (!value.trim()) void updateFilters({}, true);
+    else timer = setTimeout(() => void updateFilters({}, true), 250);
   }
 </script>
 
@@ -154,19 +186,23 @@
       >
     {/each}
   {/each}
+  {#if personal || admin}
+    <Button variant="primary" onclick={add}>{filters.series ? 'Add to series' : 'Add media'}</Button>
+  {/if}
 </nav>
 
 <div class="tools">
-  <form onsubmit={search} role="search">
-    {#key filters.query}
-      <TextField
-        type="search"
-        name="q"
-        value={filters.query ?? ''}
-        placeholder="Search titles and series"
-        aria-label="Search titles and series"
-      />
-    {/key}
+  <form onsubmit={(event) => { event.preventDefault(); void updateFilters({ q: query.trim() }); }} role="search">
+    <TextField
+      type="search"
+      name="q"
+      value={query}
+      placeholder="Search titles and series"
+      aria-label="Search titles and series"
+      oninput={(event) => search(event.currentTarget.value)}
+      oncompositionstart={() => { composing = true; clearTimeout(timer); }}
+      oncompositionend={(event) => { composing = false; search(event.currentTarget.value); }}
+    />
     <Button type="submit" aria-label="Search">
       <svg
         width="17"
@@ -179,30 +215,46 @@
       >
         <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
       </svg>
+      <Tooltip label="Search" />
     </Button>
   </form>
   {#if publicPage}
     <select
       aria-label="Language"
       value={language ?? ''}
-      onchange={(e) => goto(href({ language: e.currentTarget.value, series: undefined }))}
+      onchange={(e) => updateFilters({ language: e.currentTarget.value, series: undefined })}
     >
       <option value="">All languages</option>
       {#each Object.values(LANGUAGES) as lang}<option value={lang.code}>{lang.displayName}</option
         >{/each}
     </select>
   {/if}
-  {#if signedIn && !series && !filters.series}
+  <div class="sorting">
     <select
-      aria-label="Sort titles by"
+      aria-label={series ? 'Sort series by' : 'Sort titles by'}
       value={sort}
-      onchange={(e) => goto(href({ sort: e.currentTarget.value }), { noScroll: true })}
+      onchange={(e) => updateFilters({ sort: e.currentTarget.value, dir: undefined })}
     >
-      <option value="reading">coverage</option>
-      <option value="unique">unique</option>
-      <option value="recent">date added</option>
+      {#if filters.series}<option value="position">Position</option>{/if}
+      {#if signedIn && !series}
+        <option value="reading">Coverage</option>
+        <option value="unique">Unique coverage</option>
+      {/if}
+      <option value="recent">Date added</option>
+      <option value="title">Title</option>
     </select>
-  {/if}
+    <Button
+      aria-label={directionLabel}
+      onclick={() => updateFilters({ dir: direction === 'asc' ? 'desc' : 'asc' })}
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 4v16" />
+        <path d={direction === 'asc' ? 'm2 8 4-4 4 4M13 6h2m-2 6h5m-5 6h8' : 'm2 16 4 4 4-4M13 6h8m-8 6h5m-5 6h2'} />
+      </svg>
+      <Tooltip label={directionLabel} />
+    </Button>
+  </div>
   <SegmentedControl
     label="Catalog view"
     value={series ? 'series' : 'titles'}
@@ -210,30 +262,23 @@
       { value: 'titles', label: 'Titles' },
       { value: 'series', label: 'Series' },
     ]}
-    onChange={(v) => goto(href({ view: v === 'series' ? v : undefined, series: undefined }), { noScroll: true })}
+    onChange={(v) => updateFilters({
+      view: v === 'series' ? v : undefined, series: undefined,
+      ...(sort !== 'title' && sort !== 'recent' && { sort: undefined, dir: undefined }),
+    })}
   />
 </div>
 
-<div class="summary">
-  <div class="count">
-    {#if filters.series}
-      <h2 dir="auto">{filters.series}</h2>
-      {#if filters.mediaType && language}
-        <DetailsLink href={seriesDetailsHref(filters.series, filters.mediaType, language, personal)} title={filters.series} />
-      {/if}
-      <a href={href({ series: undefined, view: 'series', q: undefined })}>All series</a>
+<div class="count">
+  {#if filters.series}
+    <h2 dir="auto">{filters.series}</h2>
+    {#if filters.mediaType && language}
+      <DetailsLink href={seriesDetailsHref(filters.series, filters.mediaType, language, personal)} title={filters.series} />
     {/if}
-    <span>{total.toLocaleString('en')} {series ? 'series' : total === 1 ? 'title' : 'titles'}</span>
-    {#if filters.query}<a href={href({ q: undefined })}>Clear search</a>{/if}
-  </div>
-  {#if personal || admin}
-    <div class="actions">
-      {#if !filters.series}<Button onclick={() => add(true)}>New series</Button>{/if}
-      <Button variant="primary" onclick={() => add(!!filters.series)}
-        >{filters.series ? 'Add to series' : 'Add media'}</Button
-      >
-    </div>
+    <a href={href({ series: undefined, view: 'series', q: undefined })}>All series</a>
   {/if}
+  <span>{total.toLocaleString('en')} {series ? 'series' : total === 1 ? 'title' : 'titles'}</span>
+  {#if filters.query}<a href={href({ q: undefined })}>Clear search</a>{/if}
 </div>
 
 {#if series}
@@ -269,7 +314,9 @@
       {@const media = card.mediaType ?? 'book'}
       {@const path = card.chapterCount != null ? '/collections/' + card.id
         : personal ? '/reader/' + card.id : '/library/' + card.id}
-      <article class="title-card">
+      {@const showLibraryShortcut = !personal && staff && card.chapterCount == null
+        && (!!card.personalTextId || (card.status === 'ready' && card.sourceType !== 'pdf'))}
+      <article class="title-card" class:stacked={showLibraryShortcut}>
         <div class="info">
           <h2><a href={path} dir="auto">{card.title}</a></h2>
           <div class="meta">
@@ -293,16 +340,23 @@
           <BookMetrics stats={stats[card.id]} {signedIn} showUniqueCoverage={sort === 'unique'} />
         {/if}
         <div class="shortcuts">
-          <DetailsLink href={titleDetailsHref(card.id, card.chapterCount != null, card.visibility)} title={card.title} />
+          <div class="title-links">
+            <DetailsLink href={titleDetailsHref(card.id, card.chapterCount != null, card.visibility)} title={card.title} />
+            {#if showLibraryShortcut}
+              <AddToLibrary id={card.id} title={card.title} personalTextId={card.personalTextId} />
+            {/if}
+          </div>
         {#if personalActions}
           {@render personalActions(card, card.visibility === 'official' ? undefined : () => edit(card))}
-        {:else if admin || card.isOwner}
+        {:else if admin || card.isOwner || (staff && card.chapterCount == null)}
           <BookActions
             id={card.id}
             title={card.title}
             englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
             collection={card.chapterCount != null}
-            reparseSource={card.status !== 'processing' ? card.sourceType : undefined}
+            reparseSource={(admin || card.isOwner) && card.status !== 'processing' ? card.sourceType : undefined}
+            copyId={card.personalTextId && card.personalTextId !== card.id ? card.personalTextId : undefined}
+            deleteTarget={staff && card.chapterCount == null ? { kind: 'official', id: card.id, title: card.title } : undefined}
             canRename={admin}
             catalogAction={admin ? 'remove' : undefined}
             onMedia={admin ? () => edit(card) : undefined}
@@ -326,8 +380,6 @@
 <style>
   .types,
   .tools,
-  .actions,
-  .summary,
   .meta,
   .count,
   form {
@@ -339,13 +391,20 @@
   .types {
     --spacing: 1.2rem;
     gap: 0 var(--spacing);
+    align-items: stretch;
     /* Hide dividers at the start of a wrapped row, leaving room for focus outlines. */
     overflow: clip;
     overflow-clip-margin: 4px;
     border-bottom: 1px solid var(--rule);
     margin-bottom: 1rem;
   }
+  .types :global(button) {
+    margin-inline-start: auto;
+    margin-block: 0.25rem;
+  }
   .types a {
+    display: flex;
+    align-items: center;
     text-decoration: none;
     color: var(--ink-2);
     padding: 0.6rem 0.1rem;
@@ -374,12 +433,20 @@
     font-weight: 650;
   }
   .tools,
-  select,
-  .actions {
+  select {
     font-size: 0.85rem;
   }
   .tools {
     align-items: stretch;
+  }
+  .sorting {
+    display: flex;
+    gap: 0.35rem;
+    min-width: 0;
+  }
+  .sorting :global(button) {
+    width: 2.25rem;
+    padding: 0;
   }
   form {
     flex: 1 1 17rem;
@@ -395,9 +462,8 @@
     color: var(--ink);
     background: var(--card);
   }
-  .summary {
+  .count {
     margin: 1rem 0 0.7rem;
-    justify-content: space-between;
   }
   .count,
   small,
@@ -444,8 +510,9 @@
     top: .45rem;
     right: .45rem;
     z-index: 2;
-    align-items: center;
+    align-items: flex-start;
   }
+  .title-links { display: grid; justify-items: center; }
   .shortcuts :global(.book-actions) { position: relative; inset: auto; }
   .identity { display: flex; gap: 1rem; align-items: center; min-width: 0; }
   .identity > :global(div:first-child) { flex: none; }
@@ -548,11 +615,20 @@
     .title-card .info {
       padding-inline-end: 4.9rem;
     }
+    .title-card.stacked .info {
+      min-height: calc(2 * var(--touch-target) - .55rem);
+    }
     form {
       flex-basis: 100%;
     }
     .types {
       --spacing: 1rem;
     }
+  }
+  @media (max-width: 350px) {
+    .types { --spacing: 0.625rem; }
+    .tools { column-gap: 0.35rem; }
+    select { padding-inline: 0.25rem; }
+    .tools :global(.segments span) { padding-inline: 0.3rem; }
   }
 </style>
