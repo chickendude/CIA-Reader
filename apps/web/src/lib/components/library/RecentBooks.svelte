@@ -8,11 +8,14 @@
   let width = $state(0);
   let left = $state(0);
   const gap = 12;
-  const columns = $derived(Math.max(1, Math.floor((width + gap) / (200 + gap))));
-  const step = $derived((width + gap) / columns);
+  let maxScroll = $state(0);
+
+  $effect(() => {
+    maxScroll = row && width && count ? row.scrollWidth - width : 0;
+  });
 
   function move(direction: number) {
-    row?.scrollBy({ left: direction * step * columns });
+    row?.scrollBy({ left: direction * (width + gap) });
   }
 </script>
 
@@ -20,14 +23,14 @@
   <header>
     <h2>Recent books</h2>
     {#if count}
-      {#if width && count > columns}
+      {#if maxScroll > 1}
         <Button aria-label="Previous recent books" disabled={left < 1} onclick={() => move(-1)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" />
           </svg>
           <Tooltip label="Previous recent books" />
         </Button>
-        <Button aria-label="Next recent books" disabled={left >= step * (count - columns) - 1} onclick={() => move(1)}>
+        <Button aria-label="Next recent books" disabled={left >= maxScroll - 1} onclick={() => move(1)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" />
           </svg>
@@ -41,7 +44,7 @@
   </header>
   {#if count}
     <div class="row" bind:this={row} bind:clientWidth={width}
-      style:--columns={columns} style:--gap={gap + 'px'}
+      style:--gap={gap + 'px'}
       onscroll={(event) => { left = event.currentTarget.scrollLeft; }}>
       {@render children()}
     </div>
@@ -49,7 +52,7 @@
 </section>
 
 <style>
-  section { margin-bottom: var(--space-4); }
+  section { container-type: inline-size; margin-bottom: var(--space-4); }
   header {
     display: flex;
     align-items: center;
@@ -59,6 +62,7 @@
   h2 { margin: 0 auto 0 0; font-size: 1.05rem; }
   header :global(button) { padding: 0; width: 2.25rem; }
   .row {
+    --columns: 1;
     display: grid;
     grid-auto-flow: column;
     gap: var(--gap);
@@ -69,6 +73,13 @@
     scrollbar-width: thin;
   }
   .row > :global(*) { scroll-snap-align: start; }
+
+  /* Fit whole cards on the first paint. Each needs 200px plus a 12px gap between cards. */
+  @container (width >= 412px) { .row { --columns: 2; } }
+  @container (width >= 624px) { .row { --columns: 3; } }
+  @container (width >= 836px) { .row { --columns: 4; } }
+  @container (width >= 1048px) { .row { --columns: 5; } }
+  @container (width >= 1260px) { .row { --columns: 6; } }
   @media (prefers-reduced-motion: no-preference) {
     .row { scroll-behavior: smooth; }
   }

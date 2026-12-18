@@ -3,6 +3,25 @@ import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
+test('recent cards keep their desktop width on refresh before JavaScript starts', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/library', { waitUntil: 'networkidle' });
+  const recent = page.getByRole('region', { name: 'Recent books' });
+  const card = recent.locator('.lib-card-wrap').first();
+  const width = async () => card.evaluate(el => el.getBoundingClientRect().width);
+  const initial = await width();
+  expect(initial).toBeGreaterThanOrEqual(200);
+  expect(initial).toBeLessThan(260);
+
+  await page.route('**/*', route =>
+    route.request().resourceType() === 'script' ? route.abort() : route.continue(),
+  );
+  await page.reload();
+  expect(await width()).toBeCloseTo(initial, 0);
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(await width()).toBeCloseTo((await recent.boundingBox())!.width, 0);
+});
+
 test('a chapter book has one linked cover title and can be renamed with the keyboard', async ({
   page, request,
 }) => {
