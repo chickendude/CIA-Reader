@@ -23,6 +23,7 @@ import { db, schema } from '../db/index.js';
 import type { TextToken, TokenCorrection, UserKnownLemma } from '../db/schema.js';
 import { lemmaBookFrequencies } from './book-frequency.js';
 import type { HindiStutter } from './hindi-stutters.js';
+import { russianOrdinalSpans } from './russian-ordinals';
 import { joinReaderSpans } from '$lib/components/reader/joined-tokens.js';
 import { findHindiMerges } from './hindi-merges.js';
 import type { HindiMerge } from '$lib/dictionary/hindi-merge';
@@ -579,6 +580,7 @@ export async function loadChapterTokens(
   });
   if (!joinStutters) return rendered;
   const grouped = joinReaderSpans(rendered, [
+    ...(analysis?.language === 'ru' ? russianOrdinalSpans(rendered) : []),
     ...(analysis?.merges ?? []).map(m => ({ ...m, anchor: m.first })),
     ...(analysis?.stutters ?? []).filter(s => s.status === 'auto' || s.status === 'confirmed')
       .map(s => ({ first: s.first, last: s.word, anchor: s.word, surface: s.surface })),

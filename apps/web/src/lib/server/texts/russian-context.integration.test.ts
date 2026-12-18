@@ -347,3 +347,70 @@ it.skipIf(!url)('reviews the displayed Russian phrase once and keeps standalone 
     await client.end();
   }
 });
+
+it.skipIf(!url)('joins stored Russian ordinals and skips their endings in review, including old AI notes', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback Russian ordinals');
+  vi.mocked(suggestContext).mockClear();
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const [owner] = await tx.insert(schema.users).values({
+        email: randomUUID() + '@example.invalid', role: 'admin',
+      }).returning();
+      const actor = owner!;
+      const [book] = await tx.insert(schema.texts).values({
+        title: 'Years', ownerId: actor.id, language: 'ru', sourceType: 'paste',
+      }).returning();
+      const textId = book!.id;
+      const parts = ['2018', '-', 'й', ' ', '2010', '-', 'м', ' ', '10', ' ', 'м'];
+      const body = parts.join('');
+      const [chapter] = await tx.insert(schema.textChapters).values({ textId, idx: 0, body }).returning();
+      const chapterId = chapter!.id;
+      const entries = await tx.insert(schema.lemmas).values(['метр', 'метро'].map(headword => ({
+        language: 'ru' as const, headword, script: 'Cyrl', pos: 'NOUN', source: 'curator' as const,
+      }))).returning();
+      const [dictionary] = await tx.select().from(schema.hindiDictionaryState)
+        .where(eq(schema.hindiDictionaryState.language, 'ru'));
+      const tokens = parts.map((surface, idx) => ({
+        surface, idx, is_word: /[а-я]/u.test(surface), is_oov: surface === 'й',
+        is_ambiguous: surface === 'м', romanization: null, number_forms: null,
+        candidates: surface === 'м' ? entries.map(e => ({
+          dictionary_id: e.id, lemma: e.headword, pos: e.pos, score: 1, features: {},
+        })) : [],
+      }));
+      await persistTokens({ chapterId, language: 'ru', tokens, analysis: {
+        revision: dictionary!.revision, parser_version: 'dictionary-ru',
+        stats: { source_words: 3, unresolved_occurrences: 1 },
+        occurrences: tokens.flatMap(t => t.candidates.map(c => {
+          const start = parts.slice(0, t.idx).join('').length;
+          return { start_idx: t.idx, end_idx: t.idx + 1, lemma_id: c.dictionary_id,
+            source_start: start, source_end: start + 1, rules: [] };
+        })),
+      } });
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const read = (await loadChapterTokens(chapterId, actor.id))!;
+      expect(read.map(t => t.surface)).toEqual(['2018-й', ' ', '2010-м', ' ', '10', ' ', 'м']);
+      expect(read[2]).toMatchObject({ idx: 4, lastTokenIdx: 6, isWord: false });
+      const counts = () => seriesReviewCounts([textId], actor.id, '');
+      expect(await counts()).toMatchObject({ uncertain: 1, attention: 0 });
+      const page = () => reviewPage(textId, actor, 0, '', 'uncertain', 'ru');
+      const initial = await page();
+      expect(initial).toMatchObject({ total: 1, occurrences: [{ surface: 'м', token: { idx: 10 } }] });
+      expect(await reviewAiQueue(textId, actor, '', 'uncertain')).toEqual([{ id: read.at(-1)!.id,
+        version: read.at(-1)!.contextVersion }]);
+      const stale = (await loadChapterTokens(chapterId, actor.id, undefined, false))![6]!;
+      expect(await reviewTokenWithAi(stale.id, actor, stale.contextVersion)).toBeNull();
+      expect(suggestContext).not.toHaveBeenCalled();
+      await saveContextChoice(stale.id, [], stale.contextVersion!, actor,
+        { model: 'test', reason: 'No fitting dictionary entry for the year.', outcome: 'none_fit' });
+      expect(await reviewPage(textId, actor, 0, '', 'none_fit', 'ru')).toMatchObject({ total: 0 });
+      expect(await counts()).toMatchObject({ uncertain: 1, attention: 0 });
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});

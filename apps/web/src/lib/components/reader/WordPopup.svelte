@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { russianNumberReading } from '$lib/text/russian-numbers';
   import { supportsContextReview } from '$lib/dictionary/context-review';
   import RelatedWords from '$lib/components/dictionary/RelatedWords.svelte';
   import type { RelatedWord } from '$lib/dictionary/relations';
@@ -972,7 +973,12 @@
   const compactFallback = $derived(payload?.lemma.glossDefault ?? (displayedLemmaId === token?.lemmaId ? token?.glossDefault : null) ??
     payload?.translations.community.find((row) => !row.hidden && isDefLangVisible(row.targetLanguage))?.body);
 
-  const numberDisplay = $derived((): NumberDisplay | null => {
+  const numberTitle = $derived(language === 'ru' ? token?.surface : token?.numberForms?.digitsLatin);
+  const numberDisplay = $derived.by<NumberDisplay | null>(() => {
+    if (token && language === 'ru' && isNumberToken) {
+      const spelled = russianNumberReading(token.surface, token.numberForms?.value);
+      return spelled ? { label: 'Russian', nativeDigits: token.surface, spelled, romanized: '' } : null;
+    }
     if (!token?.numberForms) return null;
     if (language === 'eu') {
       // Basque: Latin-script, so the native digits are the Latin digits
@@ -1631,13 +1637,13 @@
           if (previous) void showEntry(previous);
         }}>Back to {relationHistory.at(-1)?.headword}</Button>
       {/if}
-      {#if token.numberForms}
+      {#if token.numberForms || (language === 'ru' && isNumberToken)}
         <h2 class="sp-word num-title">
-          <span>{token.numberForms.digitsLatin}</span>
-          {#if numberDisplay() && numberDisplay()?.nativeDigits !== token.numberForms.digitsLatin}
+          <span>{numberTitle}</span>
+          {#if numberDisplay && numberDisplay.nativeDigits !== numberTitle}
             <!-- Latin-script languages (Basque) repeat the Latin digits;
                  only show a second copy for non-Latin scripts. -->
-            <span class="num-native">{numberDisplay()?.nativeDigits}</span>
+            <span class="num-native">{numberDisplay.nativeDigits}</span>
           {/if}
         </h2>
       {:else}
@@ -1840,25 +1846,20 @@
     <div data-testid="word-popup">
     {#if isDesktop}{@render wordHeader()}{/if}
     <div class="sp-details">
-      {#if token.numberForms && !numberDisplay()}
-        <p class="muted small">Number</p>
-      {:else if token.numberForms}
-        <!-- digit-only NUM token. Show the Latin digits beside
-             the text language's native-script digits, then the
-             language-specific spelled-out form + ISO 15919 romanization.
-             The lemma / translation / status panes are skipped —
-             numbers aren't lemmas to learn. -->
+      {#if numberDisplay}
         <div class="num-block" data-testid="number-forms">
           <div class="num-entry">
-            <span class="num-lang">{numberDisplay()?.label}</span>
-            <span class="num-spelled">{numberDisplay()?.spelled}</span>
-            {#if numberDisplay()?.romanized}
+            <span class="num-lang">{numberDisplay.label}</span>
+            <span class="num-spelled">{numberDisplay.spelled}</span>
+            {#if numberDisplay.romanized}
               <!-- Latin-script languages (Basque) have no separate
                    romanization; the spelled-out form is the reading. -->
-              <span class="num-roman">{numberDisplay()?.romanized}</span>
+              <span class="num-roman">{numberDisplay.romanized}</span>
             {/if}
           </div>
         </div>
+      {:else if token.numberForms || (language === 'ru' && isNumberToken)}
+        <p class="muted small">Number</p>
       {:else if isNumberToken}
         <!-- Older chapters can contain numerals without saved readings. -->
         <p class="muted small" data-testid="number-needs-reprocess">

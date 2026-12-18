@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { russianNumberReading } from '$lib/text/russian-numbers';
   import { supportsContextReview } from '$lib/dictionary/context-review';
   import { lemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
@@ -12,7 +13,7 @@
     type ServerNumberLanguageForm,
   } from './types.js';
   import { portal } from '$lib/components/overlay/portal.js';
-  import { placeTooltip, type AnchorRect } from '$lib/components/overlay/tooltip-position.js';
+  import { placeWordPreview, type AnchorRect } from '$lib/components/overlay/tooltip-position.js';
 
   interface Props {
     token: ServerToken;
@@ -42,6 +43,10 @@
   });
 
   const numberForm = $derived.by<ServerNumberLanguageForm | null>(() => {
+    if (language === 'ru' && (token.numberForms || looksLikeNumberToken(token.surface))) {
+      const spelled = russianNumberReading(token.surface, token.numberForms?.value);
+      return spelled ? { spelled, romanized: '' } : null;
+    }
     if (!token.numberForms) return null;
 
     switch (language) {
@@ -100,58 +105,68 @@
     ? token.romanization || (shownWord === dictionaryWord ? headwordReading : null)
     : headwordReading);
 
-  let tipEl: HTMLDivElement | null = $state(null);
-  let measured = $state<{ w: number; h: number } | null>(null);
+  let content: HTMLDivElement | null = $state(null);
+  let measured = $state({ width: 240, height: 80, scrollable: false });
+  let viewport = $state({ width: 1024, height: 768 });
+  const placement = $derived(placeWordPreview(anchorRect, measured.width, measured.height, viewport));
 
-  // Placement is derived from the anchor + measured dimensions so it
-  // re-runs whenever the parent rebinds the tooltip to a new word.
-  // Defaults seed the first paint near the word; the $effect below
-  // refines once we measure for real.
-  // When the soft keyboard is up, `window.visualViewport.height`
-  // shrinks. Using it as the placement viewport keeps the tooltip
-  // visible above the keyboard instead of slipping behind it.
-  const placement = $derived.by(() => {
-    const w = measured?.w ?? 240;
-    const h = measured?.h ?? 80;
-    const vw =
-      typeof window !== 'undefined'
-        ? window.visualViewport?.width ?? window.innerWidth
-        : 1024;
-    const vh =
-      typeof window !== 'undefined'
-        ? window.visualViewport?.height ?? window.innerHeight
-        : 768;
-    return placeTooltip(anchorRect, w, h, { width: vw, height: vh });
+  $effect(() => {
+    if (!content) return;
+    const node = content;
+    const measure = () => {
+      // The visible height may already be capped by the previous placement.
+      measured = {
+        width: node.offsetWidth,
+        height: node.scrollHeight,
+        scrollable: node.scrollHeight > node.clientHeight,
+      };
+    };
+    const resize = () => {
+      viewport = {
+        width: window.visualViewport?.width ?? window.innerWidth,
+        height: window.visualViewport?.height ?? window.innerHeight,
+      };
+    };
+    resize();
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(node);
+    window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize', resize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
+    };
   });
 
   $effect(() => {
-    if (!tipEl) return;
-    const node = tipEl;
-    const measure = () => {
-      measured = { w: node.offsetWidth || 240, h: node.offsetHeight || 80 };
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    // Moving directly between words can reuse the same scroll container.
+    if (content && token.id) content.scrollTop = 0;
   });
 </script>
 
 <div
-  bind:this={tipEl}
   class="tip"
   class:below={placement.flipped}
   data-word-preview
+  role="presentation"
   data-tooltip-boundary
-  role="group"
-  aria-label="Word preview"
   onpointerleave={(event) => { if (event.pointerType !== 'touch') onClose?.(); }}
   use:portal
-  style:top="{placement.top}px"
+  style:top="{placement.edge}px"
   style:left="{placement.left}px"
 >
-  <div class="tip-content">
+  <!-- Only overflowing previews need a tab stop for keyboard scrolling. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    role="group"
+    aria-label="Word preview"
+    bind:this={content}
+    class="tip-content"
+    style:max-height="min(70vh, {placement.maxHeight}px)"
+    tabindex={measured.scrollable ? 0 : undefined}
+  >
     <div class="tip-title">
       <div class="tip-head">
         {#if canToggleForm}
@@ -175,10 +190,6 @@
       {/if}
     </div>
     {#if numberForm}
-      <!-- digit-only NUM token. Show the spelled-out form for
-           the reading language + its romanization (the click panel has
-           more). Latin-script languages (Basque) carry no separate
-           romanization, so the stripe is suppressed when it's empty. -->
       <div class="tip-def">
         {numberForm.spelled}
         {#if numberForm.romanized}
@@ -221,6 +232,9 @@
      * sits — which is most of the right half of the reader. */
     z-index: 50;
   }
+  .tip:not(.below) {
+    transform: translateY(-100%);
+  }
   /* Keep the pointer in the preview while it crosses the gap from the word. */
   .tip::after {
     content: '';
@@ -240,8 +254,9 @@
     font-size: 0.78rem;
     font-family: var(--font-sans, system-ui, sans-serif);
     max-width: min(28rem, calc(100vw - 24px));
-    max-height: 70vh;
+    box-sizing: border-box;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     pointer-events: auto;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
     line-height: 1.4;

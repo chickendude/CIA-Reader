@@ -16,6 +16,30 @@ export interface TooltipPlacement {
 
 const MARGIN = 8;
 
+function centeredLeft(anchor: AnchorRect, width: number, viewportWidth: number) {
+  const left = anchor.left + (anchor.width - width) / 2;
+  return Math.max(MARGIN, Math.min(left, viewportWidth - MARGIN - width));
+}
+
+// Pin the edge nearest the word so a growing definition cannot cover it.
+// Keep short previews above the word and give long ones the roomier side.
+export function placeWordPreview(
+  anchor: AnchorRect,
+  tipWidth: number,
+  contentHeight: number,
+  viewport: { width: number; height: number },
+) {
+  const above = Math.max(0, anchor.top - 2 * MARGIN);
+  const below = Math.max(0, viewport.height - anchor.bottom - 2 * MARGIN);
+  const flipped = contentHeight > above && below > above;
+  return {
+    left: centeredLeft(anchor, tipWidth, viewport.width),
+    edge: flipped ? anchor.bottom + MARGIN : anchor.top - MARGIN,
+    maxHeight: flipped ? below : above,
+    flipped,
+  };
+}
+
 /** Center the tooltip on its trigger, flipping or shifting it to stay in the viewport. */
 export function placeTooltip(
   anchor: AnchorRect,
@@ -23,12 +47,7 @@ export function placeTooltip(
   tipHeight: number,
   viewport: { width: number; height: number },
 ): TooltipPlacement {
-  const center = anchor.left + anchor.width / 2;
-  let left = center - tipWidth / 2;
-  if (left < MARGIN) left = MARGIN;
-  if (left + tipWidth > viewport.width - MARGIN) {
-    left = viewport.width - MARGIN - tipWidth;
-  }
+  const left = centeredLeft(anchor, tipWidth, viewport.width);
 
   // Prefer above. If above clips, fall through to below.
   let top = anchor.top - tipHeight - MARGIN;

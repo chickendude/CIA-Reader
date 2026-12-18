@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 
 import WordTooltip from './WordTooltip.svelte';
 import type { ServerToken } from './types.js';
@@ -51,6 +51,29 @@ afterEach(() => {
 // WordTooltip portals its DOM to <body>, so we query the
 // document body rather than the testing-library `container`.
 describe('WordTooltip gloss display', () => {
+  it('limits a long preview to one side of the word and resets scrolling on the next word', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1200);
+    try {
+      const token = makeToken({ glossDefault: 'A long definition. '.repeat(100) });
+      const view = render(WordTooltip, { token, language: 'ru', anchorRect: ANCHOR });
+      const preview = view.getByRole('group', { name: 'Word preview' });
+      const tip = preview.closest<HTMLElement>('[data-word-preview]')!;
+      expect(tip.classList.contains('below')).toBe(true);
+      expect(tip.style.top).toBe(ANCHOR.bottom + 8 + 'px');
+      expect(preview.style.maxHeight).toContain(window.innerHeight - ANCHOR.bottom - 16 + 'px');
+      expect(preview.tabIndex).toBe(0);
+      preview.scrollTop = 120;
+      await view.rerender({ token: { ...token, id: 'next' },
+        anchorRect: { ...ANCHOR, top: 500, bottom: 524 } });
+      expect(preview.scrollTop).toBe(0);
+      expect(tip.classList.contains('below')).toBe(false);
+      expect(tip.style.top).toBe('492px');
+      expect(preview.style.maxHeight).toContain('484px');
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it('toggles between the dictionary and passage forms for the current word', async () => {
     const request = vi.fn(async () => Response.json({ headword: 'पंख', romanization: 'paṁkh' }));
     vi.stubGlobal('fetch', request);
@@ -259,6 +282,19 @@ describe('WordTooltip number tokens', () => {
       },
     });
   }
+
+  it.each([
+    ['2018-й', 'две тысячи восемнадцатый'],
+    ['2010-м', 'две тысячи десятом'],
+    ['2018', 'две тысячи восемнадцать'],
+  ])('shows the reading for Russian %s in the tooltip', (surface, reading) => {
+    render(WordTooltip, {
+      token: makeToken({ surface, isWord: false, lemmaId: null, headword: undefined }),
+      anchorRect: ANCHOR, language: 'ru',
+    });
+    expect(screen.getByText(surface)).toBeTruthy();
+    expect(screen.getByText(reading)).toBeTruthy();
+  });
 
   it('shows the spelled-out form + romanization for the reading language', () => {
     render(WordTooltip, {

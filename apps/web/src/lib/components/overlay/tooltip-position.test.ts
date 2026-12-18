@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeTooltip, type AnchorRect } from './tooltip-position.js';
+import { placeTooltip, placeWordPreview, type AnchorRect } from './tooltip-position.js';
 
 function rect(top: number, left: number, width = 60, height = 24): AnchorRect {
   return { top, left, width, height, bottom: top + height, right: left + width };
@@ -38,5 +38,29 @@ describe('placeTooltip', () => {
     const placement = placeTooltip(rect(10, 100, 40, 20), 200, 200, tinyVp);
     expect(placement.flipped).toBe(true);
     expect(placement.top).toBe(8); // clamped to top margin since neither above nor below fits
+  });
+});
+
+describe('placeWordPreview', () => {
+  it('keeps short entries above the word even when there is more room below', () => {
+    expect(placeWordPreview(rect(200, 400), 200, 80, VP))
+      .toEqual({ edge: 192, left: 330, maxHeight: 184, flipped: false });
+  });
+
+  it('fits a long entry below the word without moving it over the pointer', () => {
+    const word = rect(300, 400);
+    const preview = placeWordPreview(word, 448, 1200, VP);
+    expect(preview.flipped).toBe(true);
+    expect(preview.edge).toBe(word.bottom + 8);
+    expect(preview.edge + preview.maxHeight).toBe(VP.height - 8);
+  });
+
+  it('fits a long entry above the word when the lower side is smaller', () => {
+    const word = rect(420, 10);
+    const preview = placeWordPreview(word, 448, 1200, VP);
+    expect(preview.flipped).toBe(false);
+    expect(preview.edge).toBe(word.top - 8);
+    expect(preview.edge - preview.maxHeight).toBe(8);
+    expect(preview.left).toBe(8);
   });
 });

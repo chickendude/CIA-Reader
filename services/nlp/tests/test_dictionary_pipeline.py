@@ -140,6 +140,37 @@ def test_saved_forms_in_postgres(monkeypatch):
         )
 
 
+def test_russian_ordinals_are_numbers_without_dictionary_endings(monkeypatch):
+    text = "Сейчас 2018-й год, а я закончил университет в 2010-м году."
+
+    def lookup(language, words):
+        assert language == "ru"
+        assert words == ["сейчас", "год", "а", "я", "закончил", "университет", "в", "году"]
+        return [("году", "year", "год", "NOUN", {}, None, 1)], 42
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    result = get_pipeline("ru").process(text)
+    assert "".join(t.surface for t in result.tokens) == text
+    numbers = [t for t in result.tokens if t.number_forms]
+    assert [(t.surface, t.number_forms.value) for t in numbers] == [
+        ("2018-й", "2018"), ("2010-м", "2010")
+    ]
+    assert all(not t.is_word and not t.is_oov and not t.candidates for t in numbers)
+    assert result.hindi_analysis["stats"] == {"source_words": 8, "unresolved_occurrences": 7}
+    (year,) = result.hindi_analysis["occurrences"]
+    assert text[year["source_start"]:year["source_end"]] == "году"
+
+
+def test_only_join_russian_ordinal_endings():
+    text = "1-я 2‐го 3‑му 90-х 10 м 10-метровый 5-йод 123"
+    tokens = get_pipeline("ru").process(text).tokens
+    assert [t.surface for t in tokens if t.number_forms] == [
+        "1-я", "2‐го", "3‑му", "90-х", "10", "10", "5", "123"
+    ]
+    assert [t.surface for t in tokens if t.is_word] == ["м", "метровый", "йод"]
+    assert get_pipeline("eu").process("2018-й").tokens[0].surface == "2018"
+
+
 def test_russian_occurrences_and_unlisted_forms(monkeypatch):
     def lookup(language, spellings):
         assert language == "ru"

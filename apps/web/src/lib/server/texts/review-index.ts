@@ -1,3 +1,4 @@
+import { russianOrdinalSuffixes } from './russian-ordinals';
 import { createHash } from 'node:crypto';
 import { inArray, sql } from 'drizzle-orm';
 import { liveTokenMatches } from '../dictionary/live-matches';
@@ -22,7 +23,7 @@ async function loadReviewIndex(connection: ReviewConnection, textId: string, cha
         EXISTS (SELECT FROM hindi_chapter_analyses a WHERE a.chapter_id=ch.id) AS analyzed
       FROM text_chapters ch
       WHERE ${inArray(sql`id`, chapterIds)}
-    ), tokens AS MATERIALIZED (
+    ), ordinal_suffixes AS MATERIALIZED (${russianOrdinalSuffixes()}), tokens AS MATERIALIZED (
       SELECT ch.id AS chapter_id,ch.idx AS chapter_idx,ch.analyzed,t.* FROM chapters ch
       CROSS JOIN LATERAL (
         SELECT t.id,t.idx,t.surface,t.is_word,t.is_oov,
@@ -93,7 +94,7 @@ async function loadReviewIndex(connection: ReviewConnection, textId: string, cha
       CASE WHEN c.stop=c.start+char_length(c.surface) THEN c.surface
         ELSE substr(ch.body,c.start+1,c.stop-c.start) END AS surface
     FROM classified c JOIN text_chapters ch ON ch.id=c.chapter_id
-    WHERE c.status IS NOT NULL
+    WHERE c.status IS NOT NULL AND (c.chapter_id,c.idx) NOT IN (SELECT * FROM ordinal_suffixes)
     UNION ALL
     SELECT t.id,t.chapter_id,t.chapter_idx,t.idx,t.start,NULL,NULL,NULL,NULL
     FROM compound_tokens p JOIN tokens t USING (chapter_id,idx)`);

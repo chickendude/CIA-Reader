@@ -1,3 +1,4 @@
+import { isRussianOrdinal } from '$lib/text/russian-numbers';
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import type { HindiMerge } from '$lib/dictionary/hindi-merge';
 /** One alternate-meaning entry the popup expands when
@@ -49,7 +50,7 @@ export function looksLikeNumberToken(surface: string): boolean {
   // for a regex run.
   if (body.startsWith(',') || body.endsWith(',')) return false;
   if (body.includes(',,')) return false;
-  return _NUMBER_RE.test(surface);
+  return _NUMBER_RE.test(surface) || isRussianOrdinal(surface);
 }
 
 /** Spelled-out form and ISO 15919 romanization for a

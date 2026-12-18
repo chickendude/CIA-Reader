@@ -257,15 +257,19 @@ describe('WordPopup number-only token block', () => {
     expect(block?.textContent).toContain('ऋण तीन दशमलव एक चार');
   });
 
-  it('keeps Russian numerals in digits without a Hindi reading', () => {
+  it.each([
+    ['123', '123', 'сто двадцать три'],
+    ['2018-й', '2018', 'две тысячи восемнадцатый'],
+    ['2010-м', '2010', 'две тысячи десятом'],
+  ])('reads Russian %s with its printed ending', (surface, value, reading) => {
     render(WordPopup, {
-      token: makeToken({ numberForms: makeNumberForms() }),
+      token: makeToken({ surface, numberForms: makeNumberForms({ value, digitsLatin: value }) }),
       language: 'ru',
       isOwner: true,
       onClose: vi.fn(),
     });
-    expect(document.body.querySelector('.num-title')?.textContent?.trim()).toBe('123');
-    expect(screen.queryByTestId('number-forms')).toBeNull();
+    expect(document.body.querySelector('.num-title')?.textContent?.trim()).toBe(surface);
+    expect(screen.getByTestId('number-forms').textContent).toContain(reading);
     expect(screen.queryByTestId('number-needs-reprocess')).toBeNull();
   });
 
