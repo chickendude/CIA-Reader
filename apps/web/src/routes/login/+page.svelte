@@ -1,24 +1,23 @@
 <script lang="ts">
-  import ActionConfirmation from '$lib/components/toast/ActionConfirmation.svelte';
-  import PageLayout from '$lib/components/shell/PageLayout.svelte';
-  import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import { enhance } from '$app/forms';
   import { untrack } from 'svelte';
+  import Button from '$lib/components/input/Button.svelte';
+  import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
+  import TextField from '$lib/components/input/TextField.svelte';
+  import PageLayout from '$lib/components/shell/PageLayout.svelte';
+  import PageTitle from '$lib/components/shell/PageTitle.svelte';
+  import ActionConfirmation from '$lib/components/toast/ActionConfirmation.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
 
+  const methods = [
+    { value: 'signin', label: 'Password' },
+    { value: 'magic', label: 'Email link' },
+  ] as const;
+  const next = $derived(encodeURIComponent(data.next));
+  let method = $state(untrack(() => form?.section ?? (data.authError ? 'magic' : 'signin')));
   let email = $state(untrack(() => form?.values?.email ?? ''));
-  let password = $state('');
-
-  const passwordError = $derived(
-    form && !form.ok && 'section' in form && form.section === 'signin'
-      ? form.message
-      : null,
-  );
-  const magicResult = $derived(
-    form && 'section' in form && form.section === 'magic' ? form : null,
-  );
 </script>
 
 <svelte:head>
@@ -30,153 +29,116 @@
 {/snippet}
 
 <PageLayout {heading}>
-<div class="page page-auth">
-  {#if data.alreadySignedIn && data.authError}
-    <!-- Signed-in user landed here via a stale magic-link redirect.
-         Skip the sign-in forms entirely — they're redundant. Just
-         show the error and a way back to the app. -->
-    <header>
-      {@render heading()}
-    </header>
-    <p class="err" role="alert">{data.authError}</p>
-    <p class="sub">
-      Go to the <a href="/library">library</a> or request a new link.
-    </p>
-  {:else}
-  <header>
-    {@render heading()}
-    <p class="sub">
-      New to CIA Reader? <a href={`/register?next=${encodeURIComponent(data.next)}`}>
-        Create an account
-      </a>.
-    </p>
-  </header>
+  <div class="page-auth">
+    <header>{@render heading()}</header>
 
-  {#if data.authError}
-    <p class="err" role="alert">{data.authError}</p>
-  {/if}
-
-  {#if passwordError}
-    <p class="err" role="alert">{passwordError}</p>
-  {/if}
-
-  <form method="post" action="?/signin" use:enhance class="stack">
-    <label>
-      Email
-      <input
-        name="email"
-        type="email"
-        autocomplete="email"
-        required
-        bind:value={email}
-      />
-    </label>
-    <label>
-      Password
-      <input
-        name="password"
-        type="password"
-        autocomplete="current-password"
-        required
-        bind:value={password}
-      />
-    </label>
-    <button type="submit">Sign in</button>
-  </form>
-
-  <hr class="divider" />
-
-  <section class="magic">
-    <h2>Or sign in with a one-time link</h2>
-    <p class="sub">
-      We'll email you a link that signs you in instantly — no password needed.
-    </p>
-
-    {#if magicResult?.ok}
-      <ActionConfirmation result={magicResult} message={magicResult.message} />
-    {:else if magicResult}
-      <p class="err" role="alert">{magicResult.message}</p>
+    {#if data.authError}
+      <p role="alert">{data.authError}</p>
     {/if}
+    {#if data.alreadySignedIn}
+      <Button href="/library">Go to library</Button>
+    {:else}
+      <div class="panel">
+        <div class="methods">
+          <SegmentedControl
+            label="Sign-in method"
+            options={methods}
+            value={method}
+            onChange={(value) => (method = value)}
+          />
+        </div>
 
-    <form method="post" action="?/magic" use:enhance class="stack">
-      <label>
-        Email
-        <input
-          name="email"
-          type="email"
-          autocomplete="email"
-          required
-          bind:value={email}
-        />
-      </label>
-      <button type="submit" class="secondary">Email me a link</button>
-    </form>
-  </section>
-  {/if}
-</div>
+        {#each methods as option (option.value)}
+          <form
+            method="post"
+            action={`?/${option.value}&next=${next}`}
+            class:inactive={method !== option.value}
+            use:enhance
+          >
+            <label>
+              Email
+              <TextField type="email" name="email" autocomplete="email" required bind:value={email} />
+            </label>
+            {#if option.value === 'signin'}
+              <label>
+                Password
+                <TextField type="password" name="password" autocomplete="current-password" required />
+              </label>
+            {/if}
+            {#if form?.section === option.value && !form.ok}
+              <p role="alert">{form.message}</p>
+            {/if}
+            <Button type="submit" variant="primary">
+              {option.value === 'signin' ? 'Sign in' : 'Email me a link'}
+            </Button>
+          </form>
+        {/each}
+
+        <footer>
+          <span>New to Parhiba?</span>
+          <Button href={`/register?next=${next}`}>Create an account</Button>
+        </footer>
+      </div>
+
+      {#if form?.ok}
+        <ActionConfirmation result={form} message={form.message} />
+      {/if}
+    {/if}
+  </div>
 </PageLayout>
 
 <style>
-  .sub {
-    color: var(--color-fg-muted);
-    margin: 0 0 1rem;
-    font-size: 0.9rem;
+  .page-auth {
+    font-size: var(--font-size-sm);
   }
-  .sub a {
-    color: var(--color-accent);
+  .panel, form, label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
   }
-  form label {
-    display: block;
-    margin-bottom: 0.75rem;
-    font-size: 0.9rem;
+  .panel {
+    padding: clamp(var(--space-4), 3vw, var(--space-6));
+    background: var(--card);
+    border: 1px solid var(--card-edge);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-1);
   }
-  form input {
-    display: block;
-    width: 100%;
-    margin-top: 0.25rem;
-    padding: 0.5rem 0.6rem;
-    font: inherit;
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    background: var(--color-bg);
-    color: var(--color-fg);
-    min-height: 44px;
+  @media (min-width: 960px) {
+    header { margin-bottom: var(--space-5); }
   }
-  .stack > * {
-    margin-bottom: 0.75rem;
+  label {
+    gap: var(--space-2);
+    font-weight: 500;
   }
-  form button {
-    min-height: 44px;
-    width: 100%;
-    padding: 0 1rem;
-    background: var(--color-accent);
-    color: var(--color-accent-fg, #fff);
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    font: inherit;
+  label :global(input) { font-weight: 400; }
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--rule);
+    color: var(--ink-2);
   }
-  form button.secondary {
-    background: transparent;
-    color: var(--color-fg);
-    border: 1px solid var(--color-border);
+  [role='alert'] {
+    margin: 0;
+    color: var(--rose);
+    overflow-wrap: anywhere;
   }
-  .divider {
-    border: 0;
-    border-top: 1px solid var(--color-border);
-    margin: 2rem 0 1.5rem;
+  .page-auth > [role='alert'] { margin-bottom: var(--space-4); }
+  .inactive { display: none; }
+  /* Without scripting, both forms work independently of the method switch. */
+  @media (scripting: none) {
+    .methods { display: none; }
+    .inactive { display: grid; }
   }
-  .magic h2 {
-    font-size: 1.05rem;
-    margin: 0 0 0.4rem;
+  @media (width < 960px) {
+    label :global(input) { font-size: var(--font-size-md); }
+    .panel :global(:is(input, button, a)) { min-height: var(--touch-target); }
+    .methods :global(span) { padding-block: var(--space-3); }
   }
-  .err {
-    color: #b03131;
-    background: color-mix(in srgb, #b03131 8%, transparent);
-    border: 1px solid color-mix(in srgb, #b03131 30%, transparent);
-    border-radius: 8px;
-    padding: 0.65rem 0.85rem;
-    margin: 0 0 1rem;
-    font-size: 0.9rem;
+  @media (width < 380px) {
+    footer { flex-direction: column; align-items: stretch; text-align: center; }
   }
 </style>

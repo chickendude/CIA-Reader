@@ -10,6 +10,8 @@
  * functions from browser event handlers only.
  */
 
+import type { MediaType } from '../library/media.js';
+
 /** One run from the PDF text layer, normalized to 0..1, top-left origin.
  *  Mirrors the server-side `BornDigitalItem`. */
 export interface BornDigitalItem {
@@ -347,25 +349,35 @@ export async function importLoadedPdf(
   opts: {
     title: string;
     language: string;
+    mediaType?: MediaType;
     useTextLayer: boolean;
+    resume?: { id: string; done: number };
+    onBegin?: (id: string) => void;
     onProgress?: (p: ImportProgress) => void;
     signal?: AbortSignal;
   },
 ): Promise<{ id: string }> {
-  const beginRes = await fetch('/api/v1/texts/pdf/begin', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      language: opts.language,
-      title: opts.title,
-      pageCount: loaded.numPages,
-    }),
-    signal: opts.signal,
-  });
-  if (!beginRes.ok) throw new Error(await errorText(beginRes));
-  const { id } = (await beginRes.json()) as { id: string };
+  // A retry should finish the same text, including after a page upload fails.
+  let id = opts.resume?.id;
+  if (!id) {
+    const beginRes = await fetch('/api/v1/texts/pdf/begin', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        language: opts.language,
+        mediaType: opts.mediaType,
+        title: opts.title,
+        pageCount: loaded.numPages,
+      }),
+      signal: opts.signal,
+    });
+    if (!beginRes.ok) throw new Error(await errorText(beginRes));
+    const result = (await beginRes.json()) as { id: string };
+    id = result.id;
+    opts.onBegin?.(id);
+  }
 
-  for (let p = 1; p <= loaded.numPages; p += 1) {
+  for (let p = (opts.resume?.done ?? 0) + 1; p <= loaded.numPages; p += 1) {
     if (opts.signal?.aborted) throw new Error('cancelled');
     const rendered = await renderPage(loaded.doc, p, opts.useTextLayer);
     // Server page index is 0-based; pdf.js pages are 1-based.
@@ -374,4 +386,35 @@ export async function importLoadedPdf(
   }
   await loaded.doc.cleanup();
   return { id };
+}
+
+export type PdfUpload = {
+  file: File;
+  title: string;
+  useTextLayer?: boolean;
+  pdf?: ImportProgress & { id: string };
+};
+
+export async function uploadPdfFile(
+  entry: PdfUpload,
+  language: string,
+  mediaType: MediaType,
+  preview?: LoadedPdf | null,
+) {
+  // Keep just one document open, even for a large batch of PDFs.
+  if (!entry.pdf || entry.pdf.done < entry.pdf.total) {
+    const pdf = preview ?? await loadPdf(entry.file);
+    try {
+      await importLoadedPdf(pdf, {
+        title: entry.title.trim(), language, mediaType,
+        useTextLayer: entry.useTextLayer ?? (pdf.hasTextLayer && !pdf.isScanned),
+        resume: entry.pdf,
+        onBegin: (id) => { entry.pdf = { id, done: 0, total: pdf.numPages }; },
+        onProgress: ({ done }) => { entry.pdf!.done = done; },
+      });
+    } finally {
+      if (!preview) await pdf.doc.loadingTask.destroy();
+    }
+  }
+  return entry.pdf!.id;
 }

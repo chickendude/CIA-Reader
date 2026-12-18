@@ -60,3 +60,62 @@ test('a chapter book has one linked cover title and can be renamed with the keyb
     await expect(await request.delete(`/api/v1/collections/${collection.id}`)).toBeOK();
   }
 });
+
+test('personal catalog filters independently of a single row of recent books', async ({ page, request }) => {
+  const series = 'Personal ' + randomUUID();
+  const api = '/api/v1/library/media?scope=personal';
+  const ids: string[] = [];
+  try {
+    for (const number of [1, 2]) {
+      const response = await request.post(api, { multipart: {
+        batch: JSON.stringify({
+          language: 'hi', mediaType: 'podcast', seriesTitle: series, start: number,
+          items: [{ kind: 'paste', title: series + ' ' + number }],
+        }),
+        body: 'यह एक कहानी है।',
+      } });
+      await expect(response).toBeOK();
+      const choices = await (await request.get(api + '&language=hi')).json();
+      ids.push(choices.find((choice: { title: string }) => choice.title === series + ' ' + number).id);
+    }
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto('/library?limit=1', { waitUntil: 'networkidle' });
+    const row = page.getByRole('region', { name: 'Recent books' });
+    const links = row.getByRole('link').filter({ hasText: series });
+    await expect(links).toHaveCount(2);
+    const tops = await links.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+    expect(tops[0]).toBe(tops[1]);
+    await row.getByRole('button', { name: 'Next recent books' }).press('Enter');
+    await expect(links.nth(1)).toBeInViewport({ ratio: 0.95 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    const media = page.getByRole('navigation', { name: 'Media type' });
+    await media.getByRole('link', { name: 'Podcasts' }).press('Enter');
+    await expect(page).toHaveURL(/media=podcast/);
+    const search = page.getByRole('searchbox', { name: 'Search titles and series' });
+    await search.fill(series);
+    await search.press('Enter');
+    await expect(page.getByText('2 titles', { exact: true })).toBeVisible();
+    await page.getByLabel('Sort titles by').selectOption('recent');
+    const result = page.getByRole('article');
+    await expect(result).toContainText(series + ' 2');
+    await page.getByRole('link', { name: 'Next', exact: true }).click();
+    await expect(result).toContainText(series + ' 1');
+    await media.getByRole('link', { name: 'Movies' }).click();
+    await expect(page.getByText('No matching titles.')).toBeVisible();
+    await expect(links).toHaveCount(2);
+    await media.getByRole('link', { name: 'All' }).click();
+    await page.getByRole('radio', { name: 'Series', exact: true }).check();
+    await page.getByRole('link', { name: /View series/ }).click();
+    await expect(page.getByRole('heading', { name: series, exact: true })).toBeVisible();
+    await expect(result).toContainText(series + ' 1');
+    await expect(page).toHaveURL(/\/library\?.*tab=your/);
+    await page.getByRole('button', { name: 'Add to series' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByLabel('Series name')).toHaveValue(series);
+    await expect(dialog.getByLabel('Position')).toHaveValue('3');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  } finally {
+    for (const id of ids) await expect(await request.delete('/api/v1/texts/' + id)).toBeOK();
+  }
+});

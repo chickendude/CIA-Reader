@@ -20,7 +20,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const patchSchema = z
   .object({
-    title: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(200),
+    englishTitle: z.string().trim().max(200).nullish(),
+    romanizedTitle: z.string().trim().max(200).nullish(),
     description: z.string().max(2000).nullable(),
     coverUrl: z.string().url().max(500).nullable(),
     kind: z.enum(['chapter_book', 'course', 'anthology']),
@@ -109,7 +111,10 @@ export const GET: RequestHandler = async (event) => {
       ownerId: c.ownerId,
       language: c.language,
       kind: c.kind,
+      mediaType: c.mediaType,
       title: c.title,
+      englishTitle: c.englishTitle,
+      romanizedTitle: c.romanizedTitle,
       description: c.description,
       coverUrl: c.coverUrl,
       visibility: c.visibility,
@@ -125,6 +130,7 @@ export const GET: RequestHandler = async (event) => {
         title: item.text.title,
         language: item.text.language,
         sourceType: item.text.sourceType,
+        mediaType: item.text.mediaType,
         status: item.text.status,
         visibility: item.text.visibility,
         createdAt: item.text.createdAt,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
+  import Button from '$lib/components/input/Button.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import { invalidateAll, goto } from '$app/navigation';
   import Modal from '$lib/components/overlay/Modal.svelte';
@@ -258,7 +259,8 @@
     <div class="collection-heading">
       {@render heading()}
       {#if data.user?.role === 'admin' || (data.isOwner && data.collection.visibility !== 'official')}
-        <BookActions id={data.collection.id} title={data.collection.title} collection canRename />
+        <BookActions id={data.collection.id} title={data.collection.title} collection canRename
+          englishTitle={data.collection.englishTitle} romanizedTitle={data.collection.romanizedTitle} />
       {/if}
     </div>
     <p class="cd-meta">
@@ -268,6 +270,9 @@
       <span class="cd-pill">{data.collection.language}</span>
       <span class="cd-pill">{data.collection.visibility}</span>
       <span class="cd-pill">{data.items.length} {data.items.length === 1 ? 'text' : 'texts'}</span>
+      {#if data.isOwner}
+        <Button href={`/upload?collection=${data.collection.id}`}>Upload files</Button>
+      {/if}
       {#if data.isOwner && data.items.length > 0}
         <button
           type="button"
@@ -464,6 +469,7 @@
   .collection-heading { position: relative; }
   .collection-heading:has(:global(.book-actions)) { padding-right: 3.5rem; min-height: 3.25rem; }
   .cd-meta {
+    align-items: center;
     display: flex;
     gap: 0.4rem;
     flex-wrap: wrap;

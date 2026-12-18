@@ -263,6 +263,33 @@ describe('createChapterBookCollection', () => {
     }
   });
 
+  it('rejects an unavailable destination before inserting any chapters', async () => {
+    queue.push([]);
+    await expect(createChapterBookCollection({
+      collectionId: baseCollection.id, ownerId: STRANGER.id, language: 'hi',
+      title: 'Book', sourceType: 'zip', chapters: [draft(0, 'One')],
+    })).rejects.toMatchObject({ status: 404 });
+    expect(fakeDb.insert).not.toHaveBeenCalled();
+  });
+
+  it('appends archive chapters after existing items, keeping section titles', async () => {
+    queue.push([baseCollection], [{ position: 4 }]);
+    for (const id of ['first', 'second']) {
+      queue.push([{ id }], [{ id: 'chapter' }], [{ textId: id }], [{ id: 'job' }]);
+    }
+    await createChapterBookCollection({
+      collectionId: baseCollection.id, ownerId: OWNER.id, language: 'hi',
+      title: 'Book', sourceType: 'epub',
+      chapters: [draft(0, 'One'), { ...draft(1, 'Two'), section: 'Part two' }],
+    });
+    expect(chain.values).toHaveBeenCalledWith(expect.objectContaining({
+      collectionId: baseCollection.id, textId: 'first', position: 4, sectionTitle: 'Book',
+    }));
+    expect(chain.values).toHaveBeenCalledWith(expect.objectContaining({
+      collectionId: baseCollection.id, textId: 'second', position: 5, sectionTitle: 'Part two',
+    }));
+  });
+
   it('creates collection + N texts + N items + N nlp jobs in one transaction', async () => {
     // Queue stages: collection insert, then per chapter (text, textChapter,
     // collectionItem, nlpJob) × 2 = 9 entries.

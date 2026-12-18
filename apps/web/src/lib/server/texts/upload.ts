@@ -1,4 +1,4 @@
-import type { Media } from '../../library/media.js';
+import type { Media, MediaType } from '../../library/media.js';
 import { eq } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -19,7 +19,7 @@ import { chapterBookTransaction } from './epub-images.js';
 import { parseEpub, EpubParseError, type EpubImage } from './epub.js';
 import { parseChapterZip, ZipParseError } from './zip.js';
 import { enqueueNlpJob } from './jobs.js';
-import { createChapterBookCollection } from '../collections.js';
+import { createChapterBookCollection, prepareCollectionAppend } from '../collections.js';
 
 export { EpubParseError, ZipParseError };
 
@@ -84,9 +84,14 @@ export const MIN_TITLE_LEN = 1;
 
 export type SourceType = 'paste' | 'txt' | 'epub' | 'zip';
 
-export type CreatePastedTextInput = {
+type UploadMetadata = {
   language: string;
   title: string;
+  mediaType?: MediaType;
+};
+
+export type CreatePastedTextInput = UploadMetadata & {
+  collectionId?: string;
   body: string;
 };
 
@@ -160,6 +165,8 @@ export function validateInput(
 export async function insertTextWithChapters(
   owner: Pick<User, 'id'>,
   args: {
+    collectionId?: string;
+    mediaType?: MediaType;
     sourceType: SourceType;
     language: LanguageCode;
     title: string;
@@ -171,60 +178,75 @@ export async function insertTextWithChapters(
     }>;
     now: Date;
   },
-  catalog?: { tx: Pick<typeof db, 'insert'>; media: Media },
+  catalog?: { tx: Pick<typeof db, 'insert'>; media: Media; target: 'official' | 'personal' },
 ): Promise<CreatedText> {
-  const conn = catalog?.tx ?? db;
-  const [text] = await conn
-    .insert(schema.texts)
-    .values({
-      // Direct catalog imports belong to the catalog. They should not
-      // populate the importing admin's personal library.
-      ownerId: catalog ? null : owner.id,
-      language: args.language,
-      title: args.title,
-      sourceType: args.sourceType,
-      status: 'pending',
-      visibility: catalog ? 'official' : 'private',
-      ...(catalog && { ...catalog.media, staffOnly: true }),
-      createdAt: args.now,
-      updatedAt: args.now,
-    })
-    .returning();
-  if (!text) throw new Error('Failed to insert text row');
-
-  const chapterRows = (await conn
-    .insert(schema.textChapters)
-    .values(
-      args.chapters.map((c) => ({
-        textId: (text as Text).id,
-        idx: c.idx,
-        title: c.title,
-        body: c.body,
-        tokenCount: c.tokenCount,
+  async function insertRows(conn: Pick<typeof db, 'insert'>): Promise<CreatedText> {
+    const official = catalog?.target === 'official';
+    const [text] = await conn
+      .insert(schema.texts)
+      .values({
+        ownerId: official ? null : owner.id,
+        language: args.language,
+        title: args.title,
+        sourceType: args.sourceType,
+        status: 'pending',
+        visibility: official ? 'official' : 'private',
+        staffOnly: official,
+        ...(catalog?.media ?? { mediaType: args.mediaType }),
         createdAt: args.now,
-      })),
-    )
-    .returning()) as TextChapter[];
-  if (chapterRows.length === 0) throw new Error('Failed to insert chapter rows');
+        updatedAt: args.now,
+      })
+      .returning();
+    if (!text) throw new Error('Failed to insert text row');
 
-  // Sort defensively — drizzle's `returning` doesn't guarantee insert
-  // order across drivers.
-  chapterRows.sort((a, b) => a.idx - b.idx);
+    const chapterRows = await conn
+      .insert(schema.textChapters)
+      .values(
+        args.chapters.map((c) => ({
+          textId: text.id,
+          idx: c.idx,
+          title: c.title,
+          body: c.body,
+          tokenCount: c.tokenCount,
+          createdAt: args.now,
+        })),
+      )
+      .returning();
+    if (chapterRows.length === 0) throw new Error('Failed to insert chapter rows');
 
-  // The catalog importer queues the entire batch once its transaction commits.
-  if (!catalog) {
-    await enqueueNlpJob({
-      textId: text.id,
-      chapterIds: chapterRows.map((c) => c.id),
-      now: args.now,
-    });
+    // Database drivers can return inserted chapters out of order.
+    chapterRows.sort((a, b) => a.idx - b.idx);
+
+    return { text, chapter: chapterRows[0]!, chapters: chapterRows };
   }
 
-  return {
-    text: text as Text,
-    chapter: chapterRows[0]!,
-    chapters: chapterRows,
-  };
+  // The catalog importer queues the entire batch once its transaction commits.
+  if (catalog) return insertRows(catalog.tx);
+
+  const result = await db.transaction(async (tx) => {
+    const destination = args.collectionId
+      ? await prepareCollectionAppend(tx, args.collectionId, owner.id, args.language)
+      : null;
+    const created = await insertRows(tx);
+    if (destination) {
+      await tx.insert(schema.collectionItems).values({
+        collectionId: destination.collection.id,
+        textId: created.text.id,
+        position: destination.position,
+      });
+    }
+    const { flush } = await enqueueNlpJob({
+      textId: created.text.id,
+      chapterIds: created.chapters.map((c) => c.id),
+      now: args.now,
+      tx,
+    });
+    return { created, flush };
+  });
+
+  // The worker reads through another connection and needs committed rows.
+  await result.flush?.();
+  return result.created;
 }
 
 /**
@@ -242,6 +264,8 @@ export async function createPastedText(
   const drafts = splitIntoChapters(body);
   return insertTextWithChapters(owner, {
     sourceType: 'paste',
+    collectionId: input.collectionId,
+    mediaType: input.mediaType,
     language,
     title,
     chapters: drafts,
@@ -264,6 +288,8 @@ export async function createTxtText(
   const drafts = splitIntoChapters(body);
   return insertTextWithChapters(owner, {
     sourceType: 'txt',
+    collectionId: input.collectionId,
+    mediaType: input.mediaType,
     language,
     title,
     chapters: drafts,
@@ -276,9 +302,7 @@ export async function createTxtText(
  *  bounding the up-front row insert and the per-page upload loop. */
 export const MAX_PDF_PAGES = 2000;
 
-export type CreatePdfTextInput = {
-  language: string;
-  title: string;
+export type CreatePdfTextInput = UploadMetadata & {
   /** Number of pages — the browser reads this from the PDF (pdf.js) and
    *  uploads page images one by one afterward. */
   pageCount: number;
@@ -326,6 +350,7 @@ export async function createPdfText(
       ownerId: owner.id,
       language,
       title,
+      mediaType: input.mediaType,
       sourceType: 'pdf',
       status: 'pending',
       visibility: 'private',
@@ -365,28 +390,19 @@ export async function createPdfText(
   };
 }
 
-export type CreateChapterBookFromEpubInput = {
-  language: string;
-  title: string;
+export type CreateChapterBookFromEpubInput = UploadMetadata & {
+  collectionId?: string;
   /** Raw EPUB archive bytes. */
   epubBytes: ArrayBuffer | Uint8Array;
 };
 
-export type CreateChapterBookFromZipInput = {
-  language: string;
-  title: string;
+export type CreateChapterBookFromZipInput = UploadMetadata & {
+  collectionId?: string;
   /** Raw ZIP archive bytes. */
   zipBytes: ArrayBuffer | Uint8Array;
 };
 
-/**
- * Result of the EPUB/ZIP chapter-book creators. Two shapes because
- * the single-chapter case falls back to a plain `texts` row (a 1-item
- * collection is awkward UX — the reader page goes straight there).
- *
- * Callers branch on `kind` to redirect the user to either
- * `/reader/<id>` (plain text) or `/collections/<id>` (chapter book).
- */
+// Only standalone, single-chapter imports go directly to the reader.
 export type ChapterBookResult =
   | { kind: 'text'; text: Text; chapter: TextChapter; chapters: TextChapter[] }
   | {
@@ -470,6 +486,7 @@ function buildChapterDrafts(
 async function createSingleChapterFallback(
   owner: Pick<User, 'id'>,
   args: {
+    mediaType?: MediaType;
     sourceType: 'epub' | 'zip';
     language: LanguageCode;
     title: string;
@@ -488,6 +505,7 @@ async function createSingleChapterFallback(
   );
   return insertTextWithChapters(owner, {
     sourceType: args.sourceType,
+    mediaType: args.mediaType,
     language: args.language,
     title: args.title,
     chapters: [{ ...args.draft, body, tokenCount }],
@@ -495,25 +513,8 @@ async function createSingleChapterFallback(
   });
 }
 
-/**
- * Create a chapter-book collection from an EPUB.
- *
- * Each imported section becomes its own `texts` row (so each gets its
- * own status, NLP job, progress %, audio binding) inside a
- * `collections` row of kind `chapter_book`. If the EPUB declares
- * `<dc:language>` and it disagrees with the user's selection, the
- * upload is rejected so we don't tokenize a Marathi book under the
- * Hindi pipeline.
- *
- * When only one readable chapter exists after parsing + chunking,
- * the result is a single `texts` row (kind `text`) — callers
- * redirect to `/reader/<id>` rather than a 1-item collection page.
- */
-export async function createChapterBookFromEpub(
-  owner: Pick<User, 'id'>,
-  input: CreateChapterBookFromEpubInput,
-  now: Date = new Date(),
-): Promise<ChapterBookResult> {
+// The upload form and the library editor share language checks and chapter order.
+export async function prepareEpub(input: CreateChapterBookFromEpubInput) {
   if (!isSupportedLanguage(input.language)) {
     throw new TextValidationError(
       `Unsupported language '${input.language}' (expected one of: ${SUPPORTED_LANGUAGE_CODES.join(', ')})`,
@@ -564,13 +565,34 @@ export async function createChapterBookFromEpub(
     throw new TextValidationError('EPUB has no readable chapters');
   }
 
-  if (drafts.length === 1) {
+  return { title, language, drafts };
+}
+
+/**
+ * Create a chapter-book collection from an EPUB.
+ *
+ * Each imported section becomes its own `texts` row (so each gets its
+ * own status, NLP job, progress %, audio binding) inside a
+ * `collections` row of kind `chapter_book`. If the EPUB declares
+ * `<dc:language>` and it disagrees with the user's selection, the
+ * upload is rejected so we don't tokenize a Marathi book under the
+ * Hindi pipeline.
+ *
+ * Without a destination, a single chapter opens directly in the reader.
+ */
+export async function createChapterBookFromEpub(
+  owner: Pick<User, 'id'>,
+  input: CreateChapterBookFromEpubInput,
+  now: Date = new Date(),
+): Promise<ChapterBookResult> {
+  const { title, language, drafts } = await prepareEpub(input);
+  if (drafts.length === 1 && !input.collectionId) {
     const draft = drafts[0]!;
     if (draft.images?.length) {
       const images = draft.images;
       return chapterBookTransaction(async (tx, writePages) => {
         const [text] = await tx.insert(schema.texts).values({
-          ownerId: owner.id, language, title, sourceType: 'epub', status: 'ready',
+          ownerId: owner.id, language, title, mediaType: input.mediaType, sourceType: 'epub', status: 'ready',
           visibility: 'private', createdAt: now, updatedAt: now,
         }).returning();
         if (!text) throw new Error('Failed to insert illustrated text');
@@ -580,6 +602,7 @@ export async function createChapterBookFromEpub(
       });
     }
     const single = await createSingleChapterFallback(owner, {
+      mediaType: input.mediaType,
       sourceType: 'epub',
       language,
       title,
@@ -595,6 +618,8 @@ export async function createChapterBookFromEpub(
   }
 
   const created = await createChapterBookCollection({
+    collectionId: input.collectionId,
+    mediaType: input.mediaType,
     ownerId: owner.id,
     language,
     title,
@@ -617,8 +642,7 @@ export async function createChapterBookFromEpub(
  * `.txt` extension is the chapter title. Unlike EPUB there's no
  * declared language tag; we trust the user's dropdown selection.
  *
- * Single-chapter fallback matches the EPUB path: one `.txt` file
- * lands as a plain `texts` row, not a 1-item collection.
+ * Without a destination, a single chapter opens directly in the reader.
  */
 export async function createChapterBookFromZip(
   owner: Pick<User, 'id'>,
@@ -654,8 +678,9 @@ export async function createChapterBookFromZip(
     throw new TextValidationError('ZIP has no readable chapters');
   }
 
-  if (drafts.length === 1) {
+  if (drafts.length === 1 && !input.collectionId) {
     const single = await createSingleChapterFallback(owner, {
+      mediaType: input.mediaType,
       sourceType: 'zip',
       language,
       title,
@@ -671,6 +696,8 @@ export async function createChapterBookFromZip(
   }
 
   const created = await createChapterBookCollection({
+    collectionId: input.collectionId,
+    mediaType: input.mediaType,
     ownerId: owner.id,
     language,
     title,

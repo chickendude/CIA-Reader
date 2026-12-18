@@ -28,10 +28,10 @@ export async function sendMail(mail: Mail): Promise<void> {
 export function buildMagicLinkEmail(email: string, url: string): Mail {
   return {
     to: email,
-    subject: 'Your CIA Reader sign-in link',
-    text: `Click this link to sign in to CIA Reader:\n\n${url}\n\nThe link is valid for 15 minutes and can only be used once. If you didn't request it, ignore this email.`,
+    subject: 'Your Parhiba sign-in link',
+    text: `Use this link to sign in to Parhiba.\n\n${url}\n\nThe link is valid for 15 minutes and can only be used once. If you didn't request it, ignore this email.`,
     html: `
-      <p>Click this link to sign in to CIA Reader:</p>
+      <p>Use this link to sign in to Parhiba.</p>
       <p><a href="${url}">${url}</a></p>
       <p>The link is valid for 15 minutes and can only be used once. If you didn't request it, ignore this email.</p>
     `,

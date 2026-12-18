@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
-  import type { ComponentProps } from 'svelte';
+  import type { ComponentProps, Snippet } from 'svelte';
   import { LANGUAGES, isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
   import { mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
   import type { CoverageSort, LibraryGridCard, SeriesCard } from '$lib/server/texts/library';
@@ -27,6 +27,7 @@
     signedIn,
     stats,
     progress,
+    personalActions,
   }: {
     cards: LibraryGridCard[];
     series?: SeriesCard[];
@@ -40,9 +41,11 @@
     signedIn: boolean;
     stats: Record<string, BookWordStats | null>;
     progress?: Record<string, number>;
+    personalActions?: Snippet<[LibraryGridCard, (() => void) | undefined]>;
   } = $props();
   type Editor = ComponentProps<typeof MediaEditor>['initial'];
   let editor = $state<Editor>();
+  const personal = $derived(!!personalActions);
   const publicPage = $derived(page.url.pathname === '/official');
 
   // NLP jobs finish after the upload. Refresh while the visible titles
@@ -60,6 +63,7 @@
 
   function href(changes: Record<string, string | undefined>) {
     const url = new URL(page.url);
+    if (personal) url.searchParams.set('tab', 'your');
     url.searchParams.delete('offset');
     for (const [key, value] of Object.entries(changes)) {
       if (value) url.searchParams.set(key, value);
@@ -69,7 +73,7 @@
   }
 
   function seriesHref(name: string, type: MediaType, code: string) {
-    if (!publicPage && code !== language) {
+    if (!personal && !publicPage && code !== language) {
       return '/official?' + new URLSearchParams({ language: code, media: type, series: name });
     }
     return href({
@@ -113,7 +117,7 @@
     editor = undefined;
     const dest = name
       ? seriesHref(name, type, code)
-      : !publicPage && code !== language
+      : !personal && !publicPage && code !== language
         ? '/official?' + new URLSearchParams({ language: code, media: type, sort: 'recent' })
         : href({
             media: type,
@@ -133,7 +137,7 @@
   }
 </script>
 
-<nav class="types" aria-label="Media type">
+<nav class="types" aria-label="Media type" data-sveltekit-noscroll>
   <a
     href={href({ media: undefined, series: undefined })}
     aria-current={!filters.mediaType ? 'page' : undefined}>All</a
@@ -189,7 +193,7 @@
     <select
       aria-label="Sort titles by"
       value={sort}
-      onchange={(e) => goto(href({ sort: e.currentTarget.value }))}
+      onchange={(e) => goto(href({ sort: e.currentTarget.value }), { noScroll: true })}
     >
       <option value="reading">coverage</option>
       <option value="unique">unique</option>
@@ -203,7 +207,7 @@
       { value: 'titles', label: 'Titles' },
       { value: 'series', label: 'Series' },
     ]}
-    onChange={(v) => goto(href({ view: v === 'series' ? v : undefined, series: undefined }))}
+    onChange={(v) => goto(href({ view: v === 'series' ? v : undefined, series: undefined }), { noScroll: true })}
   />
 </div>
 
@@ -216,7 +220,7 @@
     <span>{total.toLocaleString('en')} {series ? 'series' : total === 1 ? 'title' : 'titles'}</span>
     {#if filters.query}<a href={href({ q: undefined })}>Clear search</a>{/if}
   </div>
-  {#if admin}
+  {#if personal || admin}
     <div class="actions">
       {#if !filters.series}<Button onclick={() => add(true)}>New series</Button>{/if}
       <Button variant="primary" onclick={() => add(!!filters.series)}
@@ -249,8 +253,9 @@
   <div class="titles">
     {#each cards as card (card.id)}
       {@const media = card.mediaType ?? 'book'}
-      {@const path = card.chapterCount == null ? '/library/' + card.id : '/collections/' + card.id}
-      <article class:withMenu={admin || card.isOwner}>
+      {@const path = card.chapterCount != null ? '/collections/' + card.id
+        : personal ? '/reader/' + card.id : '/library/' + card.id}
+      <article class:withMenu={personal || admin || card.isOwner}>
         <div class="info">
           <h2><a href={path} dir="auto">{card.title}</a></h2>
           <div class="meta">
@@ -273,10 +278,13 @@
         {:else}
           <BookMetrics stats={stats[card.id]} {signedIn} showUniqueCoverage={sort === 'unique'} />
         {/if}
-        {#if admin || card.isOwner}
+        {#if personalActions}
+          {@render personalActions(card, card.visibility === 'official' ? undefined : () => edit(card))}
+        {:else if admin || card.isOwner}
           <BookActions
             id={card.id}
             title={card.title}
+            englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
             collection={card.chapterCount != null}
             reparseSource={card.status !== 'processing' ? card.sourceType : undefined}
             canRename={admin}
@@ -292,6 +300,7 @@
 <Pagination {total} {limit} {offset} hrefFor={(n) => href({ offset: n ? String(n) : undefined })} />
 
 {#if editor}<MediaEditor
+    {personal}
     initial={editor}
     onClose={() => (editor = undefined)}
     onSave={saved}
@@ -463,6 +472,9 @@
     position: relative;
     color: var(--accent-ink, var(--ink));
     font-size: 0.85rem;
+  }
+  :global([data-theme='dark']) :is(.series, .open, .count a) {
+    color: var(--accent);
   }
   .series {
     display: inline-block;

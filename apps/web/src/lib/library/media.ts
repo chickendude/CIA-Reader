@@ -49,5 +49,5 @@ export type CatalogChoice = Media & {
   collection: boolean;
 };
 
-export const maxBatch = 100;
+export const maxBatch = 500;
 export const maxBatchBytes = 50_000_000;

@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const listOwnedCollectionSummaries = vi.fn().mockResolvedValue([]);
+vi.mock('$lib/server/collections.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('$lib/server/collections.js')>(),
+  listOwnedCollectionSummaries,
+}));
+
 const createPastedText = vi.fn();
 const createTxtText = vi.fn();
 const createChapterBookFromEpub = vi.fn();
@@ -139,6 +145,27 @@ describe('/upload loader', () => {
     expect(res.location).toBe('/login?next=%2Fupload');
   });
 
+  it('offers owned collections in the active language and honors a collection link', async () => {
+    const owned = [
+      { collection: { id: 'one', language: 'hi', title: 'Stories' } },
+      { collection: { id: 'two', language: 'eu', title: 'Poems' } },
+    ];
+    listOwnedCollectionSummaries.mockResolvedValueOnce(owned).mockResolvedValueOnce(owned);
+    expect(await callLoad(USER)).toMatchObject({
+      collections: [{ id: 'one', title: 'Stories' }],
+    });
+    expect(listOwnedCollectionSummaries).toHaveBeenCalledWith(USER.id);
+    expect(await callLoad(USER, 'hi', 'http://x/upload?collection=two')).toMatchObject({
+      selectedLanguage: 'eu',
+      parentCollectionId: 'two',
+      collections: [{ id: 'two', title: 'Poems' }],
+    });
+  });
+
+  it('rejects links to unavailable collections', async () => {
+    expect(await callLoad(USER, 'hi', 'http://x/upload?collection=missing')).toMatchObject({ status: 404 });
+  });
+
   it('targets the current language', async () => {
     const data = (await callLoad(USER, 'eu')) as {
       selectedLanguage: string;
@@ -175,6 +202,30 @@ describe('/upload paste action', () => {
       { language: 'hi', title: 'My text', body: 'पाठ का मूल पाठ।' },
     );
     expect(createTxtText).not.toHaveBeenCalled();
+  });
+
+  it('passes the destination to the text writer and returns to the collection', async () => {
+    const collectionId = 'e4c1bada-2d89-4b1b-8872-2afbf2b6ad85';
+    createTxtText.mockResolvedValueOnce({ text: { id: 'text' } });
+    const fields = { collectionId, mediaType: 'cartoon', language: 'hi', body: 'Text', title: 'Part' };
+    expect(await callAction({ ...fields, sourceType: 'txt' })).toMatchObject({
+      status: 303, location: `/collections/${collectionId}`,
+    });
+    expect(createTxtText).toHaveBeenCalledWith({ id: USER.id }, fields);
+  });
+
+  it('rejects an unknown media type before inserting a text', async () => {
+    expect(await callAction({
+      mediaType: 'invalid', language: 'hi', body: 'Text', title: 'Part',
+    })).toMatchObject({ status: 400, data: { message: 'Invalid media type.' } });
+    expect(createPastedText).not.toHaveBeenCalled();
+  });
+
+  it('rejects a malformed destination before creating a text', async () => {
+    expect(await callAction({
+      collectionId: 'invalid', language: 'hi', body: 'Text', title: 'Part',
+    })).toMatchObject({ status: 400 });
+    expect(createPastedText).not.toHaveBeenCalled();
   });
 
   it('routes sourceType=txt through createTxtText', async () => {

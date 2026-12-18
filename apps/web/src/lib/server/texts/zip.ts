@@ -22,14 +22,8 @@
  * Future v2 might support a `manifest.json` for explicit titles and
  * order — left out for now per the implementation plan.
  */
-import JSZip from 'jszip';
-
-export class ZipParseError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ZipParseError';
-  }
-}
+import { textZipEntries, ZipParseError } from '../../library/text-zip.js';
+export { ZipParseError };
 
 export type ZipChapter = {
   title: string | null;
@@ -55,30 +49,7 @@ const BOM = '﻿';
 export async function parseChapterZip(
   zipBytes: ArrayBuffer | Uint8Array,
 ): Promise<ZipChapter[]> {
-  let zip: JSZip;
-  try {
-    zip = await JSZip.loadAsync(zipBytes);
-  } catch (e) {
-    throw new ZipParseError(
-      `Could not open ZIP archive: ${(e as Error).message}`,
-    );
-  }
-
-  // JSZip exposes both files and directory entries through `files`.
-  // We want top-level `.txt` files only — `name` containing a `/`
-  // means the entry is inside a folder, which we deliberately ignore.
-  const entries = Object.values(zip.files).filter((f) => {
-    if (f.dir) return false;
-    if (f.name.includes('/')) return false;
-    if (!f.name.toLowerCase().endsWith('.txt')) return false;
-    return true;
-  });
-
-  if (entries.length === 0) {
-    throw new ZipParseError(
-      'ZIP contains no top-level .txt files (chapters must sit at the root)',
-    );
-  }
+  const entries = await textZipEntries(zipBytes);
 
   // Lexicographic sort on filename. Locale-aware Intl.Collator would
   // surprise users who expect `01-foo.txt` to sort before `10-foo.txt`

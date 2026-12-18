@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { HTMLInputAttributes } from 'svelte/elements';
 
-  type Props = Omit<HTMLInputAttributes, 'type' | 'value'> & { type?: 'text' | 'search'; value?: string };
+  type Props = Omit<HTMLInputAttributes, 'type' | 'value'> & { type?: 'text' | 'search' | 'email' | 'password'; value?: string; element?: HTMLInputElement };
   // svelte-ignore custom_element_props_identifier
-  let { type = 'text', value = $bindable(''), ...attrs }: Props = $props();
+  let { type = 'text', value = $bindable(''), element = $bindable(), ...attrs }: Props = $props();
 </script>
 
-<input {...attrs} {type} bind:value />
+<input {...attrs} {type} bind:this={element} bind:value />
 
 <style>
   input {

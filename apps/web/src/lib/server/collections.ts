@@ -20,8 +20,9 @@ import type {
   User,
 } from './db/schema.js';
 import type { LanguageCode } from '@ciareader/shared-types';
+import type { Media, MediaType } from '../library/media.js';
 import type { EpubImage } from './texts/epub.js';
-import { chapterBookTransaction } from './texts/epub-images.js';
+import { chapterBookTransaction, type Transaction, type WritePages } from './texts/epub-images.js';
 import { enqueueNlpJob } from './texts/jobs.js';
 import { prependTitleToBody, type ChapterDraft } from './texts/chunking.js';
 import { estimatedComprehensionForCollections } from './learning-stats.js';
@@ -37,10 +38,13 @@ export class CollectionError extends Error {
 }
 
 export type CreateCollectionInput = {
+  mediaType?: MediaType;
   ownerId: string;
   language: LanguageCode;
   kind?: Collection['kind'];
   title: string;
+  englishTitle?: string | null;
+  romanizedTitle?: string | null;
   description?: string | null;
   coverUrl?: string | null;
 };
@@ -55,8 +59,11 @@ export async function createCollection(
     .values({
       ownerId: input.ownerId,
       language: input.language,
+      mediaType: input.mediaType,
       kind: input.kind ?? 'chapter_book',
       title,
+      englishTitle: input.englishTitle?.trim() || null,
+      romanizedTitle: input.romanizedTitle?.trim() || null,
       description: input.description?.trim() || null,
       coverUrl: input.coverUrl?.trim() || null,
     })
@@ -65,24 +72,42 @@ export async function createCollection(
   return row as Collection;
 }
 
+// Updating the collection locks it until the upload commits. Concurrent
+// uploads then see the previous file's last position before appending.
+export async function prepareCollectionAppend(
+  tx: Pick<typeof db, 'update' | 'select'>,
+  collectionId: string,
+  ownerId: string,
+  language: LanguageCode,
+) {
+  const [collection] = await tx
+    .update(schema.collections)
+    .set({ updatedAt: new Date() })
+    .where(and(
+      eq(schema.collections.id, collectionId),
+      eq(schema.collections.ownerId, ownerId),
+      eq(schema.collections.language, language),
+    ))
+    .returning();
+  if (!collection) throw new CollectionError('Collection unavailable for this language.', 404);
+  const [row] = await tx
+    .select({ position: sql<number>`COALESCE(MAX(position), -1)::int + 1` })
+    .from(schema.collectionItems)
+    .where(eq(schema.collectionItems.collectionId, collectionId));
+  return { collection, position: row!.position };
+}
+
 export type CreateChapterBookInput = {
+  mediaType?: MediaType;
+  collectionId?: string;
   ownerId: string;
   language: LanguageCode;
   title: string;
   /** `'epub'` or `'zip'` — surfaced on each child `texts` row so the
    *  library / admin views can tell where a chapter book came from. */
   sourceType: 'epub' | 'zip';
-  /** Per-chapter drafts in display order. `idx` on each draft is the
-   *  position within the collection (0-based, contiguous). Each draft
-   *  becomes its own `texts` row plus a single-chapter
-   *  `text_chapters` row, then a `collection_items` row linking the
-   *  text to the new collection at `position = draft.idx`.
-   *
-   *  Optional `section` is the parent-heading from the publisher's
-   *  TOC (EPUB nav doc) — when present we persist it on
-   *  `collection_items.section_title` so the detail page can group
-   *  chapters under their Part heading. ZIP uploads and flat EPUBs
-   *  leave it null. */
+  // Each draft becomes one collection item. Indices start at zero
+  // within this file, even when appending to an existing collection.
   chapters: Array<ChapterDraft & { section?: string | null; images?: EpubImage[] }>;
   now?: Date;
 };
@@ -94,28 +119,32 @@ export type ChapterBookCreated = {
 };
 
 /**
- * Create a chapter-book collection from EPUB / ZIP-style chapter
- * drafts in one transaction. Each draft becomes:
- *
- *   1. A `texts` row (single-chapter doc, `status='pending'`,
- *      `visibility='private'`). The chapter title is the draft's
- *      title, falling back to `Chapter N` when the source didn't
- *      provide one.
- *   2. A `text_chapters` row at `idx=0` holding the body.
- *   3. A `collection_items` row at `position = draft.idx` linking the
- *      text to the new collection.
- *
- * After the transaction commits, an NLP job is enqueued per child
- * text — same shape the paste / .txt path uses, so every chapter gets
- * its own status / progress / known-word coverage rather than being
- * lumped under the book-level row.
- *
- * Rolls back the whole thing if any insert (or the NLP enqueue)
- * throws — no orphan rows.
+ * Create a chapter book or append the archive to an owned collection.
+ * Save chapters, their membership and NLP jobs together so a bad chapter
+ * rolls back this file without affecting earlier uploads.
  */
 export async function createChapterBookCollection(
   input: CreateChapterBookInput,
 ): Promise<ChapterBookCreated> {
+  const flushes: Array<() => Promise<void>> = [];
+  const result = await chapterBookTransaction((tx, writePages) =>
+    insertChapterBook(tx, writePages, input, { flushes }),
+  );
+  // Workers use a separate connection and can only read committed chapters.
+  for (const flush of flushes) await flush();
+  return result;
+}
+
+// Series imports insert the whole batch in one transaction and queue jobs together.
+export async function insertChapterBook(
+  tx: Transaction,
+  writePages: WritePages,
+  input: CreateChapterBookInput,
+  options: { flushes: Array<() => Promise<void>>; catalog?: never }
+    | { catalog: Media & { official: boolean }; flushes?: never },
+): Promise<ChapterBookCreated> {
+  const { catalog } = options;
+  const official = catalog?.official ?? false;
   const title = input.title.trim();
   if (!title) throw new CollectionError('title required');
   if (input.chapters.length === 0) {
@@ -123,114 +152,107 @@ export async function createChapterBookCollection(
   }
   const now = input.now ?? new Date();
 
-  // Deferred dispatcher calls collected during the transaction —
-  // fired AFTER commit so the in-process worker sees rows the
-  // global `db` connection can read. Firing inside the tx makes
-  // `processTextNow`'s SELECT against `db` miss the not-yet-
-  // committed text and leave the chapter stuck at 'pending'.
-  const flushes: Array<() => Promise<void>> = [];
-
-  const result = await chapterBookTransaction(async (tx, writePages) => {
-    const [collection] = (await tx
+  let collection: Collection;
+  let startPosition = 0;
+  if (input.collectionId) {
+    ({ collection, position: startPosition } = await prepareCollectionAppend(
+      tx, input.collectionId, input.ownerId, input.language,
+    ));
+  } else {
+    const [created] = await tx
       .insert(schema.collections)
       .values({
-        ownerId: input.ownerId,
+        ownerId: official ? null : input.ownerId,
         language: input.language,
+        mediaType: input.mediaType,
+        ...(catalog && { seriesTitle: catalog.seriesTitle, seriesPosition: catalog.seriesPosition }),
         kind: 'chapter_book',
         title,
-        visibility: 'private',
+        visibility: official ? 'official' : 'private',
         createdAt: now,
         updatedAt: now,
       })
-      .returning()) as Collection[];
-    if (!collection) throw new CollectionError('collection insert returned no row');
-
-    const createdTexts: Text[] = [];
-    const createdItems: CollectionItem[] = [];
-
-    for (const draft of input.chapters) {
-      // "Untitled" rather than "Chapter N" because the chapter card
-      // and reader nav already surface the position number — a
-      // separate "Chapter N" prefix would just duplicate that. The
-      // fallback fires for EPUBs whose nav doc + chapter <title> are
-      // both junk auto-IDs (see `isJunkTitle` in epub.ts).
-      const chapterTitle = draft.title?.trim() || 'Untitled';
-      const [text] = (await tx
-        .insert(schema.texts)
-        .values({
-          ownerId: input.ownerId,
-          language: input.language,
-          title: chapterTitle,
-          sourceType: input.sourceType,
-          status: draft.images?.length ? 'ready' : 'pending',
-          visibility: 'private',
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()) as Text[];
-      if (!text) throw new CollectionError('text insert returned no row');
-
-      let chapterId: string | undefined;
-      if (draft.images?.length) {
-        await writePages(text.id, draft.images, chapterTitle, now);
-      } else {
-        // Include the title in the text that the reader can tokenize.
-        const { body: bodyWithTitle, tokenCount: tokenCountWithTitle } =
-          prependTitleToBody(chapterTitle, draft.body);
-        const [chapterRow] = (await tx
-          .insert(schema.textChapters)
-          .values({
-            textId: text.id,
-            idx: 0,
-            title: chapterTitle,
-            body: bodyWithTitle,
-            tokenCount: tokenCountWithTitle,
-            createdAt: now,
-          })
-          .returning()) as TextChapter[];
-        if (!chapterRow) {
-          throw new CollectionError('chapter insert returned no row');
-        }
-
-        chapterId = chapterRow.id;
-      }
-
-      const [item] = (await tx
-        .insert(schema.collectionItems)
-        .values({
-          collectionId: collection.id,
-          textId: text.id,
-          position: draft.idx,
-          sectionTitle: draft.section ?? null,
-          createdAt: now,
-        })
-        .returning()) as CollectionItem[];
-      if (!item) throw new CollectionError('item insert returned no row');
-
-      if (chapterId) {
-        const job = await enqueueNlpJob({ textId: text.id, chapterIds: [chapterId], now, tx });
-        if (job.flush) flushes.push(job.flush);
-      }
-      createdTexts.push(text);
-      createdItems.push(item);
-    }
-
-    return {
-      collection,
-      texts: createdTexts,
-      items: createdItems,
-    };
-  });
-
-  // Transaction committed — now safe to wake the worker for every
-  // chapter text. We fire sequentially so a thrown dispatcher (e.g.
-  // unreachable NLP service) surfaces predictably; the in-process
-  // dispatcher is fire-and-forget per text so this is cheap.
-  for (const flush of flushes) {
-    await flush();
+      .returning();
+    if (!created) throw new CollectionError('collection insert returned no row');
+    collection = created;
   }
 
-  return result;
+  const createdTexts: Text[] = [];
+  const createdItems: CollectionItem[] = [];
+
+  for (const draft of input.chapters) {
+    // A single item uses the title entered on the form. Longer archives
+    // keep chapter names and use the file title to group flat chapters.
+    const chapterTitle = input.collectionId && input.chapters.length === 1
+      ? title
+      : draft.title?.trim() || 'Untitled';
+    const [text] = (await tx
+      .insert(schema.texts)
+      .values({
+        ownerId: official ? null : input.ownerId,
+        language: input.language,
+        mediaType: input.mediaType,
+        title: chapterTitle,
+        sourceType: input.sourceType,
+        staffOnly: official,
+        status: draft.images?.length ? 'ready' : 'pending',
+        visibility: official ? 'official' : 'private',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()) as Text[];
+    if (!text) throw new CollectionError('text insert returned no row');
+
+    let chapterId: string | undefined;
+    if (draft.images?.length) {
+      await writePages(text.id, draft.images, chapterTitle, now);
+    } else {
+      // Include the title in the text that the reader can tokenize.
+      const { body: bodyWithTitle, tokenCount: tokenCountWithTitle } =
+        prependTitleToBody(chapterTitle, draft.body);
+      const [chapterRow] = (await tx
+        .insert(schema.textChapters)
+        .values({
+          textId: text.id,
+          idx: 0,
+          title: chapterTitle,
+          body: bodyWithTitle,
+          tokenCount: tokenCountWithTitle,
+          createdAt: now,
+        })
+        .returning()) as TextChapter[];
+      if (!chapterRow) {
+        throw new CollectionError('chapter insert returned no row');
+      }
+
+      chapterId = chapterRow.id;
+    }
+
+    const [item] = (await tx
+      .insert(schema.collectionItems)
+      .values({
+        collectionId: collection.id,
+        textId: text.id,
+        position: startPosition + draft.idx,
+        sectionTitle: draft.section ?? (input.collectionId && input.chapters.length > 1 ? title : null),
+        createdAt: now,
+      })
+      .returning()) as CollectionItem[];
+    if (!item) throw new CollectionError('item insert returned no row');
+
+    if (chapterId && options.flushes) {
+      const job = await enqueueNlpJob({ textId: text.id, chapterIds: [chapterId], now, tx });
+      if (job.flush) options.flushes.push(job.flush);
+    }
+    createdTexts.push(text);
+    createdItems.push(item);
+  }
+
+  return {
+    collection,
+    texts: createdTexts,
+    items: createdItems,
+  };
 }
 
 async function loadCollection(id: string): Promise<Collection | null> {
@@ -254,6 +276,8 @@ export type UpdateCollectionInput = {
   actor: Pick<User, 'id' | 'role'>;
   patch: Partial<{
     title: string;
+    englishTitle: string | null;
+    romanizedTitle: string | null;
     description: string | null;
     coverUrl: string | null;
     kind: Collection['kind'];
@@ -289,6 +313,8 @@ export async function updateCollection(
 
   const set: Record<string, unknown> = { updatedAt: new Date() };
   if (input.patch.title !== undefined) set.title = input.patch.title.trim();
+  if (input.patch.englishTitle !== undefined) set.englishTitle = input.patch.englishTitle?.trim() || null;
+  if (input.patch.romanizedTitle !== undefined) set.romanizedTitle = input.patch.romanizedTitle?.trim() || null;
   if (input.patch.description !== undefined)
     set.description = input.patch.description?.trim() || null;
   if (input.patch.coverUrl !== undefined)

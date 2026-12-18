@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [sveltekit()],
+    // Loading the ZIP reader on the first drop must not reload an open form.
+    optimizeDeps: { include: ['jszip'] },
     server: {
       host: '0.0.0.0',
       port,

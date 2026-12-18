@@ -1786,6 +1786,8 @@ export const collections = pgTable(
     language: language('language').notNull(),
     kind: collectionKind('kind').notNull().default('chapter_book'),
     title: text('title').notNull(),
+    englishTitle: text('english_title'),
+    romanizedTitle: text('romanized_title'),
     description: text('description'),
     coverUrl: text('cover_url'),
     visibility: collectionVisibility('visibility').notNull().default('private'),

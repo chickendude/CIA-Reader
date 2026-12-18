@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CollectionTitles from '$lib/components/library/CollectionTitles.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import { goto } from '$app/navigation';
@@ -8,6 +9,8 @@
   let { data }: PageProps = $props();
 
   let title = $state('');
+  let englishTitle = $state('');
+  let romanizedTitle = $state('');
   let language = $state(untrack(() => data.languages[0]?.code ?? 'hi'));
   let kind = $state<'chapter_book' | 'course' | 'anthology'>('chapter_book');
   let description = $state('');
@@ -29,6 +32,8 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           title,
+          englishTitle,
+          romanizedTitle,
           language,
           kind,
           description: description.trim() || null,
@@ -64,6 +69,7 @@
       <!-- dir=auto so RTL (Yiddish) titles/descriptions lay out correctly. -->
       <input id="nc-title" type="text" dir="auto" bind:value={title} maxlength="200" required />
     </label>
+    <CollectionTitles bind:englishTitle bind:romanizedTitle />
     <div class="nc-grid">
       <label class="nc-row">
         <span class="nc-l">Language</span>

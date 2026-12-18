@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invalidateAll } from '$app/navigation';
   import { tick } from 'svelte';
+  import CollectionTitles from './CollectionTitles.svelte';
   import Button from '$lib/components/input/Button.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
   import Modal from '$lib/components/overlay/Modal.svelte';
@@ -11,9 +12,11 @@
   const toastStore = getToastStore();
   const { pushToast } = toastStore;
 
-  let { id, title, collection = false, canRename = false, reparseSource, catalogAction, onDelete, onMedia }: {
+  let { id, title, englishTitle, romanizedTitle, collection = false, canRename = false, reparseSource, catalogAction, onDelete, onMedia }: {
     id: string;
     title: string;
+    englishTitle?: string | null;
+    romanizedTitle?: string | null;
     collection?: boolean;
     canRename?: boolean;
     reparseSource?: string;
@@ -28,12 +31,16 @@
   let trigger = $state<HTMLButtonElement>();
   let renaming = $state(false);
   let draft = $state('');
+  let englishDraft = $state('');
+  let romanizedDraft = $state('');
   let renameError = $state('');
   let form = $state<HTMLFormElement>();
 
   async function openRename() {
     close();
     draft = title;
+    englishDraft = englishTitle ?? '';
+    romanizedDraft = romanizedTitle ?? '';
     renameError = '';
     renaming = true;
     await tick();
@@ -50,7 +57,11 @@
       const response = await fetch(`/api/v1/${collection ? 'collections' : 'texts'}/${id}`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title: name }),
+        body: JSON.stringify({
+          title: name,
+          ...(collection && englishDraft !== (englishTitle ?? '') && { englishTitle: englishDraft }),
+          ...(collection && romanizedDraft !== (romanizedTitle ?? '') && { romanizedTitle: romanizedDraft }),
+        }),
       });
       if (!response.ok) {
         const error = await response.json().catch(() => null);
@@ -176,6 +187,9 @@
     <Modal open title="Rename book" width={420} onClose={() => { if (!busy) renaming = false; }}>
       <form bind:this={form} onsubmit={rename}>
         <label>Book title <TextField bind:value={draft} maxlength={200} required disabled={busy} /></label>
+        {#if collection}
+          <CollectionTitles bind:englishTitle={englishDraft} bind:romanizedTitle={romanizedDraft} disabled={busy} />
+        {/if}
         {#if renameError}<p role="alert">{renameError}</p>{/if}
         <div class="rename-actions">
           <Button disabled={busy} onclick={() => renaming = false}>Cancel</Button>
@@ -187,6 +201,7 @@
 {/if}
 
 <style>
+  form > label { display: grid; gap: var(--space-2); margin-bottom: var(--space-3); font-size: var(--font-size-sm); }
   .rename-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
   .book-actions {
     position: absolute;

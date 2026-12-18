@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const listPersonalLibrary = vi.fn();
+const listPersonalCatalog = vi.fn();
+const listSeries = vi.fn();
 const listSharedTexts = vi.fn();
 const listOfficialBooks = vi.fn();
 const listOwnedCollectionSummaries = vi.fn();
@@ -17,6 +19,8 @@ vi.mock('$lib/server/texts/library.js', async () => {
   return {
     ...actual,
     progressByText: (...a: unknown[]) => progressByText(...a),
+    listPersonalCatalog: (...a: unknown[]) => listPersonalCatalog(...a),
+    listSeries: (...a: unknown[]) => listSeries(...a),
     listPersonalLibrary: (...a: unknown[]) => listPersonalLibrary(...a),
     listSharedTexts: (...a: unknown[]) => listSharedTexts(...a),
     listOfficialBooks: (...a: unknown[]) => listOfficialBooks(...a),
@@ -60,6 +64,8 @@ async function callLoad(
 
 beforeEach(() => {
   listPersonalLibrary.mockReset();
+  listPersonalCatalog.mockReset().mockResolvedValue({ cards: [], totalCount: 0, limit: 20, offset: 0 });
+  listSeries.mockReset().mockResolvedValue({ cards: [], totalCount: 0, limit: 20, offset: 0 });
   listSharedTexts.mockReset();
   listOfficialBooks.mockReset();
   listOwnedCollectionSummaries.mockReset();
@@ -84,15 +90,41 @@ describe('/library loader', () => {
       limit: 20,
       offset: 0,
     });
-    const data = (await callLoad('http://x/library')) as {
-      tab: string;
-      page: { totalCount: number };
-    };
-    expect(data.tab).toBe('your');
-    expect(data.page.totalCount).toBe(1);
+    expect(await callLoad('http://x/library')).toMatchObject({
+      tab: 'your',
+      recentCards: [{ id: 't1' }],
+    });
+    expect(listPersonalCatalog).toHaveBeenCalledWith(USER.id, {
+      language: 'hi', sort: 'reading', limit: 20, offset: 0,
+    });
     expect(listPersonalLibrary).toHaveBeenCalledWith(
       { id: USER.id }, expect.objectContaining({ limit: 10, offset: 0 }),
     );
+  });
+
+  it('filters only the personal catalog and leaves recent books on the first page', async () => {
+    listPersonalLibrary.mockResolvedValue({ cards: [{ id: 'recent', progressPct: 37 }] });
+    listPersonalCatalog.mockResolvedValue({ cards: [{ id: 'match', stats: { words: 3 } }], totalCount: 4, limit: 2, offset: 2 });
+    const url = 'http://x/library?tab=your&media=movie&q=Test+Movie&sort=unique&limit=2&offset=2';
+    expect(await callLoad(url)).toMatchObject({
+      recentCards: [{ id: 'recent' }], progress: { recent: 37 },
+      page: { cards: [{ id: 'match' }] }, stats: { match: { words: 3 } },
+    });
+    expect(listPersonalLibrary).toHaveBeenCalledWith({ id: USER.id }, { language: 'hi', limit: 10, offset: 0 });
+    expect(listPersonalCatalog).toHaveBeenCalledWith(USER.id, {
+      language: 'hi', mediaType: 'movie', query: 'Test Movie', sort: 'unique', limit: 2, offset: 2,
+    });
+    expect(listOfficialBooks).not.toHaveBeenCalled();
+  });
+
+  it('limits series to the signed-in owner on Yours', async () => {
+    listPersonalLibrary.mockResolvedValue({ cards: [{ id: 'recent' }] });
+    expect(await callLoad('http://x/library?view=series&media=podcast')).toMatchObject({
+      recentCards: [{ id: 'recent' }], seriesPage: { cards: [] },
+    });
+    expect(listSeries).toHaveBeenCalledWith(expect.objectContaining({ mediaType: 'podcast' }), { ownerId: USER.id });
+    expect(listPersonalCatalog).not.toHaveBeenCalled();
+    expect(listOfficialBooks).not.toHaveBeenCalled();
   });
 
   it('searches all personal books in the current language before pagination', async () => {

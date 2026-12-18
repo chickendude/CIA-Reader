@@ -8,6 +8,7 @@ import {
   listSeries,
   catalogSort,
   listPersonalLibrary,
+  listPersonalCatalog,
   listSharedTexts,
   progressByText,
   type LibraryGridCard,
@@ -48,17 +49,12 @@ export async function loadLibrary(
   const { currentLanguage } = await parent();
   const language = (currentLanguage as LanguageCode | null) ?? null;
 
-  const recent = tab === 'your' && !allBooks;
-  if (recent && ['offset', 'limit', 'q'].some((key) => url.searchParams.has(key))) {
-    const params = new URLSearchParams(url.search);
-    params.delete('tab');
-    redirect(303, `/library/all?${params}`);
-  }
-  const canBrowse = allBooks || tab === 'official';
-  const filters = tab === 'official' ? mediaFilter(url) : {};
+  const personal = tab === 'your' && !allBooks;
+  const catalog = personal || tab === 'official';
+  const filters = catalog ? mediaFilter(url) : {};
   const query = allBooks ? (url.searchParams.get('q') ?? '').trim() : filters.query ?? '';
-  const grouped = tab === 'official' && !filters.series && url.searchParams.get('view') === 'series';
-  const defaultLimit = tab === 'your' ? 10 : DEFAULT_PAGE_SIZE;
+  const grouped = catalog && !filters.series && url.searchParams.get('view') === 'series';
+  const defaultLimit = allBooks ? 10 : DEFAULT_PAGE_SIZE;
   const limit = Math.min(Math.max(readInt(url, 'limit', defaultLimit), 1), MAX_PAGE_SIZE);
   const offset = Math.max(readInt(url, 'offset', 0), 0);
 
@@ -71,6 +67,8 @@ export async function loadLibrary(
   type CollectionCard = {
     id: string;
     title: string;
+    englishTitle: string | null;
+    romanizedTitle: string | null;
     kind: string;
     language: string;
     visibility: string;
@@ -80,7 +78,8 @@ export async function loadLibrary(
     canReprocess: boolean;
   };
   let collections: CollectionCard[] = [];
-  const sort = catalogSort(url.searchParams.get('sort'), locals.user?.id);
+  const userId = locals.user?.id;
+  const sort = catalogSort(url.searchParams.get('sort'), userId);
   let collectionsPage = {
     totalCount: 0,
     limit,
@@ -88,13 +87,21 @@ export async function loadLibrary(
   };
   let stats: Record<string, BookWordStats | null> = {};
 
-  const seriesPage = grouped ? await listSeries({
-    ...filters, language: language ?? undefined,
-    limit, offset,
-  }) : null;
+  const options = { ...filters, language: language ?? undefined, limit, offset, sort };
+  const [recent, seriesPage, titles] = await Promise.all([
+    personal ? listPersonalLibrary({ id: userId! }, { language: options.language, limit: 10, offset: 0 }) : null,
+    grouped ? listSeries(options, personal ? { ownerId: userId! } : 'official') : null,
+    !catalog || grouped ? null : personal
+      ? listPersonalCatalog(userId!, options)
+      : listOfficialBooks({ ...options, userId }),
+  ]);
+  const recentCards = recent?.cards ?? [];
   if (seriesPage) {
     page.totalCount = seriesPage.totalCount;
-  } else if (tab === 'your') {
+  } else if (titles) {
+    page = titles;
+    stats = Object.fromEntries(titles.cards.map(card => [card.id, card.stats]));
+  } else if (allBooks) {
     page = await listPersonalLibrary(
       { id: locals.user!.id },
       { limit, offset, language: language ?? undefined, query },
@@ -125,6 +132,8 @@ export async function loadLibrary(
     collections = paged.map((row) => ({
       id: row.collection.id,
       title: row.collection.title,
+      englishTitle: row.collection.englishTitle,
+      romanizedTitle: row.collection.romanizedTitle,
       kind: row.collection.kind,
       language: row.collection.language,
       visibility: row.collection.visibility,
@@ -134,15 +143,9 @@ export async function loadLibrary(
       canRename: locals.user?.role === 'admin' || Boolean(locals.user &&
         row.collection.ownerId === locals.user.id && row.collection.visibility !== 'official'),
     }));
-  } else {
-    const catalog = await listOfficialBooks({
-      limit, offset, language: language ?? undefined, userId: locals.user?.id, sort, ...filters,
-    });
-    page = catalog;
-    stats = Object.fromEntries(catalog.cards.map(card => [card.id, card.stats]));
   }
 
-  if (canBrowse && offset > 0 && offset >= page.totalCount) {
+  if ((catalog || allBooks) && offset > 0 && offset >= page.totalCount) {
     const params = new URLSearchParams(url.search);
     const last = Math.max(0, Math.floor((page.totalCount - 1) / limit) * limit);
     if (last) params.set('offset', String(last));
@@ -150,13 +153,16 @@ export async function loadLibrary(
     redirect(303, params.size ? `${url.pathname}?${params}` : url.pathname);
   }
 
-  const textCards = page.cards.filter(card => card.chapterCount == null);
-  const collectionIds = [...page.cards.filter(card => card.chapterCount != null), ...collections].map(card => card.id);
-  const userId = locals.user?.id;
+  // Recent titles can also appear on the current page. Read their metrics only once.
+  const visible = [...new Map([...page.cards, ...recentCards].map(card => [card.id, card])).values()];
+  const textCards = visible.filter(card => card.chapterCount == null);
+  const collectionIds = [...visible.filter(card => card.chapterCount != null), ...collections].map(card => card.id);
+  const missingTexts = textCards.filter(card => !(card.id in stats)).map(card => card.id);
+  const missingCollections = collectionIds.filter(id => !(id in stats));
   const [bookStats, positions, textProgress] = await Promise.all([
-    tab === 'official' ? stats : libraryBookStats(textCards.map(card => card.id), collectionIds, userId),
+    missingTexts.length || missingCollections.length ? libraryBookStats(missingTexts, missingCollections, userId) : {},
     userId ? collectionReadingPositions(userId, collectionIds) : undefined,
-    userId && tab === 'official' ? progressByText(userId, textCards.map(card => card.id)) : undefined,
+    userId && catalog ? progressByText(userId, page.cards.filter(card => card.chapterCount == null).map(card => card.id)) : undefined,
   ]);
   const progress: Record<string, number> = {};
   for (const card of textCards) progress[card.id] = Math.round(card.progressPct ?? textProgress?.get(card.id) ?? 0);
@@ -172,7 +178,8 @@ export async function loadLibrary(
     query,
     tab,
     page,
-    stats: bookStats,
+    recentCards,
+    stats: Object.assign(stats, bookStats),
     progress,
     collections,
     sort,

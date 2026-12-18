@@ -1,5 +1,8 @@
-import { fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
+import { mediaTypes } from '$lib/library/media.js';
+import { collectionSearchOptions } from '$lib/server/collection-titles.js';
+import { CollectionError, listOwnedCollectionSummaries } from '$lib/server/collections.js';
 
 import {
   createChapterBookFromEpub,
@@ -22,7 +25,7 @@ import {
   isSupportedLanguage,
   type LanguageCode,
 } from '@ciareader/shared-types';
-import type { Actions, PageServerLoad } from './$types';
+import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 // Source-type-aware schemas: paste keeps the tight 1MB cap, txt
 // allows up to 10MB. The body field comes from the same `<textarea>`
@@ -46,19 +49,24 @@ const formSchema = z.union([txtFormSchema, pasteFormSchema]);
 
 export const load: PageServerLoad = async ({ locals, url, parent }) => {
   if (!locals.user) {
-    throw redirect(303, `/login?next=${encodeURIComponent(url.pathname)}`);
+    throw redirect(303, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
   }
-  // The upload targets the current language, the site is split by
-  // language, so a text is imported into whichever language the rail
-  // switcher has active. Fall back to the first supported code in the
-  // (signed-in-but-no-language) edge case the resolver guards against.
   const { currentLanguage } = await parent();
-  const selectedLanguage: LanguageCode =
-    currentLanguage && isSupportedLanguage(currentLanguage)
-      ? (currentLanguage as LanguageCode)
-      : SUPPORTED_LANGUAGE_CODES[0]!;
+  const owned = await listOwnedCollectionSummaries(locals.user.id);
+  const requestedId = url.searchParams.get('collection');
+  const parentCollection = owned.find(({ collection }) => collection.id === requestedId)?.collection;
+  if (requestedId && !parentCollection) error(404, 'Collection not found');
+
+  // A link from a collection keeps its language even when the sidebar
+  // is set to another language.
+  const language = parentCollection?.language ?? currentLanguage;
+  const selectedLanguage = language && isSupportedLanguage(language)
+    ? language as LanguageCode
+    : SUPPORTED_LANGUAGE_CODES[0]!;
   return {
     selectedLanguage,
+    parentCollectionId: parentCollection?.id,
+    collections: await collectionSearchOptions(owned, selectedLanguage),
     selectedLanguageName: LANGUAGES[selectedLanguage].nativeName,
     selectedLanguageDisplay: LANGUAGES[selectedLanguage].displayName,
     limits: {
@@ -75,11 +83,15 @@ export const load: PageServerLoad = async ({ locals, url, parent }) => {
   };
 };
 
+function readUploadOptions(fd: FormData) {
+  const id = z.string().uuid().optional().safeParse(fd.get('collectionId') || undefined);
+  if (!id.success) throw new CollectionError('Invalid collection id.');
+  const media = z.enum(mediaTypes).optional().safeParse(fd.get('mediaType') ?? undefined);
+  if (!media.success) throw new TextValidationError('Invalid media type.');
+  return { collectionId: id.data, mediaType: media.data };
+}
+
 export const actions: Actions = {
-  // SvelteKit rule: a page either has a single `default` action OR a
-  // set of named actions, never both. The EPUB upload deserves its
-  // own named action (multipart, separate form) so the paste/.txt
-  // path is also named to keep them coexisting.
   paste: async ({ request, locals }) => {
     if (!locals.user) {
       throw redirect(303, '/login?next=/upload');
@@ -114,27 +126,13 @@ export const actions: Actions = {
       });
     }
     try {
-      const created =
-        parsed.data.sourceType === 'txt'
-          ? await createTxtText(
-              { id: locals.user.id },
-              {
-                language: parsed.data.language,
-                title: parsed.data.title,
-                body: parsed.data.body,
-              },
-            )
-          : await createPastedText(
-              { id: locals.user.id },
-              {
-                language: parsed.data.language,
-                title: parsed.data.title,
-                body: parsed.data.body,
-              },
-            );
-      throw redirect(303, `/reader/${created.text.id}?sp=0`);
+      const { collectionId, mediaType } = readUploadOptions(fd);
+      const { sourceType, ...input } = parsed.data;
+      const create = sourceType === 'txt' ? createTxtText : createPastedText;
+      const created = await create({ id: locals.user.id }, { ...input, collectionId, mediaType });
+      redirect(303, collectionId ? `/collections/${collectionId}` : `/reader/${created.text.id}?sp=0`);
     } catch (err) {
-      if (err instanceof TextValidationError) {
+      if (err instanceof TextValidationError || err instanceof CollectionError) {
         return fail(err.status, {
           ok: false,
           message: err.message,
@@ -145,181 +143,45 @@ export const actions: Actions = {
     }
   },
 
-  epub: async ({ request, locals }) => {
-    if (!locals.user) {
-      throw redirect(303, '/login?next=/upload');
-    }
-    if (!locals.user.emailVerifiedAt) {
-      return fail(403, {
-        ok: false,
-        section: 'epub',
-        message:
-          'Please verify your email before uploading. Check your inbox for the verification link.',
-      });
-    }
-    const fd = await request.formData();
-    const language = fd.get('language')?.toString() ?? '';
-    const titleRaw = fd.get('title')?.toString() ?? '';
-    const file = fd.get('file');
-    if (!isSupportedLanguage(language)) {
-      return fail(400, {
-        ok: false,
-        section: 'epub',
-        message: `Unsupported language '${language}'`,
-      });
-    }
-    if (!(file instanceof File)) {
-      return fail(400, {
-        ok: false,
-        section: 'epub',
-        message: 'Please select an .epub file to upload',
-      });
-    }
-    if (file.size === 0) {
-      return fail(400, {
-        ok: false,
-        section: 'epub',
-        message: 'EPUB file is empty',
-      });
-    }
-    if (file.size > MAX_EPUB_BYTES) {
-      return fail(400, {
-        ok: false,
-        section: 'epub',
-        message: `EPUB exceeds ${MAX_EPUB_BYTES.toLocaleString()} bytes`,
-      });
-    }
-    let title = titleRaw.trim();
-    if (title.length === 0) title = file.name.replace(/\.epub$/i, '').trim();
-    if (title.length < MIN_TITLE_LEN) {
-      return fail(400, {
-        ok: false,
-        section: 'epub',
-        message: 'title is required',
-      });
-    }
-    if (title.length > MAX_TITLE_LEN) {
-      return fail(400, {
-        ok: false,
-        section: 'epub',
-        message: `title exceeds ${MAX_TITLE_LEN} characters`,
-      });
-    }
-    const epubBytes = new Uint8Array(await file.arrayBuffer());
-    try {
-      const created = await createChapterBookFromEpub(
-        { id: locals.user.id },
-        { language, title, epubBytes },
-      );
-      if (created.kind === 'text') {
-        throw redirect(303, `/reader/${created.text.id}?sp=0`);
-      }
-      throw redirect(303, `/collections/${created.collection.id}`);
-    } catch (err) {
-      if (err instanceof TextValidationError) {
-        return fail(err.status, {
-          ok: false,
-          section: 'epub',
-          message: err.message,
-        });
-      }
-      if (err instanceof EpubParseError) {
-        return fail(400, {
-          ok: false,
-          section: 'epub',
-          message: err.message,
-        });
-      }
-      throw err;
-    }
-  },
-
-  zip: async ({ request, locals }) => {
-    if (!locals.user) {
-      throw redirect(303, '/login?next=/upload');
-    }
-    if (!locals.user.emailVerifiedAt) {
-      return fail(403, {
-        ok: false,
-        section: 'zip',
-        message:
-          'Please verify your email before uploading. Check your inbox for the verification link.',
-      });
-    }
-    const fd = await request.formData();
-    const language = fd.get('language')?.toString() ?? '';
-    const titleRaw = fd.get('title')?.toString() ?? '';
-    const file = fd.get('file');
-    if (!isSupportedLanguage(language)) {
-      return fail(400, {
-        ok: false,
-        section: 'zip',
-        message: `Unsupported language '${language}'`,
-      });
-    }
-    if (!(file instanceof File)) {
-      return fail(400, {
-        ok: false,
-        section: 'zip',
-        message: 'Please select a .zip file to upload',
-      });
-    }
-    if (file.size === 0) {
-      return fail(400, {
-        ok: false,
-        section: 'zip',
-        message: 'ZIP file is empty',
-      });
-    }
-    if (file.size > MAX_ZIP_BYTES) {
-      return fail(400, {
-        ok: false,
-        section: 'zip',
-        message: `ZIP exceeds ${MAX_ZIP_BYTES.toLocaleString()} bytes`,
-      });
-    }
-    let title = titleRaw.trim();
-    if (title.length === 0) title = file.name.replace(/\.zip$/i, '').trim();
-    if (title.length < MIN_TITLE_LEN) {
-      return fail(400, {
-        ok: false,
-        section: 'zip',
-        message: 'title is required',
-      });
-    }
-    if (title.length > MAX_TITLE_LEN) {
-      return fail(400, {
-        ok: false,
-        section: 'zip',
-        message: `title exceeds ${MAX_TITLE_LEN} characters`,
-      });
-    }
-    const zipBytes = new Uint8Array(await file.arrayBuffer());
-    try {
-      const created = await createChapterBookFromZip(
-        { id: locals.user.id },
-        { language, title, zipBytes },
-      );
-      if (created.kind === 'text') {
-        throw redirect(303, `/reader/${created.text.id}?sp=0`);
-      }
-      throw redirect(303, `/collections/${created.collection.id}`);
-    } catch (err) {
-      if (err instanceof TextValidationError) {
-        return fail(err.status, {
-          ok: false,
-          section: 'zip',
-          message: err.message,
-        });
-      }
-      if (err instanceof ZipParseError) {
-        return fail(400, {
-          ok: false,
-          section: 'zip',
-          message: err.message,
-        });
-      }
-      throw err;
-    }
-  },
+  epub: (event) => uploadArchive(event, 'epub'),
+  zip: (event) => uploadArchive(event, 'zip'),
 };
+
+async function uploadArchive({ request, locals }: RequestEvent, section: 'epub' | 'zip') {
+  if (!locals.user) redirect(303, '/login?next=/upload');
+  const reject = (message: string, status = 400) => fail(status, { ok: false, section, message });
+  if (!locals.user.emailVerifiedAt) {
+    return reject('Please verify your email before uploading. Check your inbox for the verification link.', 403);
+  }
+
+  const fd = await request.formData();
+  const language = fd.get('language')?.toString() ?? '';
+  const file = fd.get('file');
+  if (!isSupportedLanguage(language)) return reject(`Unsupported language '${language}'`);
+  if (!(file instanceof File)) return reject(`Please select a .${section} file to upload`);
+  const limit = section === 'epub' ? MAX_EPUB_BYTES : MAX_ZIP_BYTES;
+  if (!file.size) return reject(`${section.toUpperCase()} file is empty`);
+  if (file.size > limit) return reject(`${section.toUpperCase()} exceeds ${limit.toLocaleString()} bytes`);
+
+  const title = fd.get('title')?.toString().trim() || file.name.replace(/\.(epub|zip)$/i, '').trim();
+  if (title.length < MIN_TITLE_LEN) return reject('title is required');
+  if (title.length > MAX_TITLE_LEN) return reject(`title exceeds ${MAX_TITLE_LEN} characters`);
+
+  try {
+    const owner = { id: locals.user.id };
+    const input = { language, title, ...readUploadOptions(fd) };
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const created = section === 'epub'
+      ? await createChapterBookFromEpub(owner, { ...input, epubBytes: bytes })
+      : await createChapterBookFromZip(owner, { ...input, zipBytes: bytes });
+    redirect(303, created.kind === 'text'
+      ? `/reader/${created.text.id}?sp=0`
+      : `/collections/${created.collection.id}`);
+  } catch (err) {
+    if (err instanceof TextValidationError || err instanceof CollectionError) {
+      return reject(err.message, err.status);
+    }
+    if (err instanceof EpubParseError || err instanceof ZipParseError) return reject(err.message);
+    throw err;
+  }
+}

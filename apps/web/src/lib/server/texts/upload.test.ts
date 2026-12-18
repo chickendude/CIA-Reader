@@ -104,6 +104,7 @@ const deleteFn = vi.fn((table: unknown) => {
 
 vi.mock('../db/index.js', () => ({
   db: {
+    transaction: (run: (tx: unknown) => unknown) => run({ insert: insertFn }),
     select: () => selectFn(),
     insert: () => insertFn(),
     update: () => updateFn(),
@@ -465,6 +466,7 @@ describe('createPdfText', () => {
     const result = await createPdfText(OWNER, {
       language: 'eu',
       title: '  Scanned book  ',
+      mediaType: 'movie',
       pageCount: 2,
     });
     expect(result.text.id).toBe('text-1');
@@ -479,6 +481,7 @@ describe('createPdfText', () => {
       ownerId: OWNER.id,
       language: 'eu',
       title: 'Scanned book',
+      mediaType: 'movie',
       sourceType: 'pdf',
       status: 'pending',
       visibility: 'private',
@@ -617,6 +620,7 @@ describe('createChapterBookFromEpub', () => {
         ownerId: OWNER.id,
         language: 'hi',
         title: 'Imported novel',
+        mediaType: 'show',
         kind: 'chapter_book',
         visibility: 'private',
       },
@@ -648,6 +652,7 @@ describe('createChapterBookFromEpub', () => {
     const result = await createChapterBookFromEpub(OWNER, {
       language: 'hi',
       title: 'Imported novel',
+      mediaType: 'show',
       epubBytes,
     });
 
@@ -662,6 +667,7 @@ describe('createChapterBookFromEpub', () => {
       ownerId: OWNER.id,
       language: 'hi',
       title: 'Imported novel',
+      mediaType: 'show',
       sourceType: 'epub',
     });
     expect(args.chapters).toHaveLength(2);

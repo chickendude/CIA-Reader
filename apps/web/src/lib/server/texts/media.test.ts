@@ -20,7 +20,7 @@ vi.mock('../db/index.js', async () => ({
 }));
 
 import { catalogChoices, saveCatalogMedia, transcript } from './media';
-import { listOfficialBooks, listSeries } from './library';
+import { listOfficialBooks, listPersonalCatalog, listPersonalLibrary, listSeries } from './library';
 
 it('uses the media type and series together and trims a title search', () => {
   const url = new URL('https://example.com/official?media=movie&series=Orbit&q=+Return+');
@@ -77,7 +77,12 @@ it.skipIf(!url)(
             title,
             visibility: 'official' as const,
           };
-          const [book] = await tx.insert(schema.collections).values(defaults).returning();
+          const [book] = await tx
+            .insert(schema.collections)
+            .values({ ...defaults, englishTitle: 'Stories ' + title, romanizedTitle: 'Skazki ' + title })
+            .returning();
+          const personal = await listPersonalLibrary(actor, { query: 'stories ' + title });
+          expect(personal.cards).toMatchObject([{ id: book!.id, romanizedTitle: 'Skazki ' + title }]);
           const [chapter, hidden] = await tx
             .insert(schema.texts)
             .values([
@@ -125,6 +130,8 @@ it.skipIf(!url)(
           await save([catalog(book!.id, true)], 'book');
           await save([{ ...paste, title: 'Single ' + title }], 'movie', 1, null);
           const filter = { language: 'ru' as const, sort: 'recent' as const, limit: 10, offset: 0 };
+          const books = await listOfficialBooks({ ...filter, query: 'skazki ' + title });
+          expect(books.cards).toMatchObject([{ id: book!.id, englishTitle: 'Stories ' + title }]);
           const groups = await listSeries({ ...filter, query: series });
           expect(groups.totalCount).toBe(2);
           const found = await listSeries({ ...filter, query: paste.title });
@@ -151,6 +158,33 @@ it.skipIf(!url)(
           expect(
             (await listSeries({ ...filter, query: series, mediaType: 'podcast' })).cards[0]?.count,
           ).toBe(1);
+          const reader = { id: randomUUID(), role: 'user' as const };
+          await tx.insert(schema.users).values({ ...reader, email: reader.id + '@example.invalid' });
+          const personalBatch = (items: unknown[]) => {
+            const form = new FormData();
+            form.set('batch', JSON.stringify({
+              language: 'ru', mediaType: 'podcast', start: 1, seriesTitle: series, items,
+            }));
+            form.set('body', 'Мы читаем.');
+            return form;
+          };
+          await expect(saveCatalogMedia(reader, personalBatch([catalog(hidden!.id)]), 'personal'))
+            .rejects.toMatchObject({ status: 409 });
+          await expect(saveCatalogMedia(actor, personalBatch([catalog(book!.id, true)]), 'personal'))
+            .rejects.toMatchObject({ status: 409 });
+          await saveCatalogMedia(reader, personalBatch([paste]), 'personal');
+          const owned = await listPersonalCatalog(reader.id, { ...filter, sort: 'reading', query: series });
+          expect(owned.cards).toMatchObject([
+            { title: paste.title, visibility: 'private', mediaType: 'podcast', seriesPosition: 1 },
+          ]);
+          expect((await listPersonalCatalog(reader.id, { ...filter, mediaType: 'movie' })).totalCount).toBe(0);
+          expect((await listSeries(filter, { ownerId: reader.id })).cards).toMatchObject([
+            { seriesTitle: series, count: 1, titles: [paste.title] },
+          ]);
+          expect(await catalogChoices(reader, 'ru', 'personal')).toMatchObject([{ id: owned.cards[0]!.id }]);
+          expect((await listOfficialBooks({ ...filter, query: paste.title })).totalCount).toBe(1);
+          const [privateRow] = await tx.select().from(schema.texts).where(eq(schema.texts.id, owned.cards[0]!.id));
+          expect(privateRow).toMatchObject({ ownerId: reader.id, staffOnly: false, visibility: 'private' });
           throw rollback;
         }),
       ).rejects.toBe(rollback);

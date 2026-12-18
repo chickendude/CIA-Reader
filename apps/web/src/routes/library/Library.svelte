@@ -1,9 +1,9 @@
 <script lang="ts">
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
-  import OfficialCatalog from '$lib/components/library/OfficialCatalog.svelte';
+  import LibraryCatalog from '$lib/components/library/LibraryCatalog.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
-  import Button from '$lib/components/input/Button.svelte';
+  import RecentBooks from '$lib/components/library/RecentBooks.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
   import '$lib/styles/entry-table.css';
   import { invalidateAll } from '$app/navigation';
@@ -61,6 +61,7 @@
     }
   }
 
+  const personal = $derived(data.tab === 'your' && !data.allBooks);
   const activePage = $derived(data.tab === 'collections' ? data.collectionsPage : data.page);
 
   function pageHref(offset: number): string {
@@ -116,7 +117,7 @@
   {/if}
 
   {#snippet bookMetrics(id: string)}
-    <BookMetrics stats={data.stats[id]} signedIn={data.isAuthenticated} />
+    <BookMetrics stats={data.stats[id]} signedIn={data.isAuthenticated} compact={personal} />
   {/snippet}
 
   {#snippet readingProgress(id: string)}
@@ -157,10 +158,12 @@
     </div>
   {/snippet}
 
-  {#snippet personalActions(card: PageData['page']['cards'][number])}
+  {#snippet personalActions(card: PageData['page']['cards'][number], onMedia?: () => void)}
     <BookActions
+      {onMedia}
       id={card.id}
       title={card.title}
+      englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
       collection={card.chapterCount != null}
       reparseSource={(data.user?.role === 'admin' || data.tab === 'your' || card.isOwner) && card.status !== 'processing'
         ? card.sourceType : undefined}
@@ -182,11 +185,36 @@
     />
   {/snippet}
 
-  {#if data.tab === 'official'}
-    <OfficialCatalog cards={data.page.cards} series={data.seriesPage?.cards}
-      total={data.page.totalCount} limit={data.page.limit} offset={data.page.offset}
-      filters={data.filters} sort={data.sort} language={data.language} stats={data.stats}
-      admin={data.user?.role === 'admin'} signedIn={data.isAuthenticated} progress={data.progress} />
+  {#snippet bookCard(card: PageData['page']['cards'][number])}
+    <div class="lib-card-wrap">
+      <div class="card lib-card" class:recent={personal}>
+        {#snippet actions()}{@render personalActions(card)}{/snippet}
+        {@render cover(card.id, card.title, card.chapterCount != null ? `/collections/${card.id}`
+          : `/reader/${card.id}`, card.visibility, actions,
+          card.chapterCount == null && card.status !== 'ready' ? card.status : undefined)}
+        <div class="body">
+          {@render bookMetrics(card.id)}
+        </div>
+      </div>
+    </div>
+  {/snippet}
+
+  {#if personal}
+    <RecentBooks count={data.recentCards.length}>
+      {#each data.recentCards as card (card.id)}
+        {@render bookCard(card)}
+      {/each}
+    </RecentBooks>
+  {/if}
+
+  {#if data.tab === 'official' || personal}
+    {#key data.tab}
+      <LibraryCatalog personalActions={personal ? personalActions : undefined}
+        cards={data.page.cards} series={data.seriesPage?.cards}
+        total={data.page.totalCount} limit={data.page.limit} offset={data.page.offset}
+        filters={data.filters} sort={data.sort} language={data.language} stats={data.stats}
+        admin={data.user?.role === 'admin'} signedIn={data.isAuthenticated} progress={data.progress} />
+    {/key}
   {:else if data.allBooks}
     {#if data.page.cards.length}
       <div class="entry-table-wrap book-table">
@@ -210,12 +238,6 @@
       </div>
     {/if}
   {:else}
-    {#if data.tab === 'your'}
-      <div class="recent-heading">
-        <h2>Recent books</h2>
-        <Button href="/library/all">View all books</Button>
-      </div>
-    {/if}
     <div class="lib-grid">
       {#if data.tab === 'collections' && data.isAuthenticated}
         <a class="card upload-card" href="/collections/new">
@@ -233,6 +255,7 @@
             <div class="card lib-card">
               {#snippet actions()}
                 <BookActions id={col.id} title={col.title} collection canRename={col.canRename}
+                  englishTitle={col.englishTitle} romanizedTitle={col.romanizedTitle}
                   reparseSource={col.kind === 'chapter_book' && col.canReprocess ? 'book' : undefined}
                   catalogAction={data.user?.role === 'admin' && col.visibility === 'official' ? 'remove' : undefined} />
               {/snippet}
@@ -252,37 +275,16 @@
         {/each}
       {:else}
         {#each data.page.cards as card (card.id)}
-          <div class="lib-card-wrap">
-            <div class="card lib-card">
-              {#snippet actions()}{@render personalActions(card)}{/snippet}
-              {@render cover(card.id, card.title, card.chapterCount != null ? `/collections/${card.id}`
-                : `/reader/${card.id}`, card.visibility, actions,
-                card.chapterCount == null && card.status !== 'ready' ? card.status : undefined)}
-              <div class="body">
-                {@render bookMetrics(card.id)}
-              </div>
-            </div>
-          </div>
+          {@render bookCard(card)}
         {/each}
-      {/if}
-      {#if data.tab === 'your' && data.isAuthenticated}
-        <a class="card upload-card" href="/upload">
-          <div class="upload-card-body">
-            <div class="big" aria-hidden="true">+</div>
-            <div class="label">Add a text or EPUB</div>
-            <div class="sub">.txt, .epub, .html, paste from clipboard</div>
-          </div>
-        </a>
       {/if}
     </div>
   {/if}
 
-  {#if data.tab !== 'official' && data.tab !== 'collections' && data.page.cards.length === 0}
+  {#if (data.allBooks || data.tab === 'shared') && data.page.cards.length === 0}
     <p class="empty">
       {#if data.allBooks}
         {data.query ? 'No books match this search.' : 'No books yet.'}
-      {:else if data.tab === 'your'}
-        No books yet.
       {:else}
         No shared texts yet.
       {/if}
@@ -326,17 +328,6 @@
 </PageLayout>
 
 <style>
-  .recent-heading {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 1rem;
-    justify-content: space-between;
-  }
-  .recent-heading h2 {
-    margin: 0;
-    font-size: 1.05rem;
-  }
   .book-table {
     overflow: visible;
   }
@@ -592,6 +583,10 @@
     color: var(--accent-ink, #b07a31);
   }
 
+  :global([data-theme='dark']) :is(.cover-paper, .cover-plain) :is(.status-processing, .status-pending) {
+    color: var(--accent);
+  }
+
   .cover-saffron {
     background: radial-gradient(
       140% 80% at 30% 20%,
@@ -631,6 +626,9 @@
       oklch(0.64 0.06 65) 100%
     );
   }
+  :global([data-theme='dark']) :is(.cover-saffron, .cover-olive, .cover-rose, .cover-sepia) .cover-title {
+    color: var(--paper);
+  }
   .cover-paper {
     background: repeating-linear-gradient(
       180deg,
@@ -645,6 +643,9 @@
   .body {
     padding: 0.9rem 1rem 1rem;
   }
+  .recent .cover-row { padding-block: .25rem; }
+  .recent .cover-title { font-size: 1.4rem; }
+  .recent .body { padding: .5rem .75rem .75rem; }
   .kind-row {
     display: flex;
     align-items: center;

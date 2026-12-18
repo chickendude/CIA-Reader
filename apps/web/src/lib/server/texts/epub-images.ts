@@ -5,8 +5,8 @@ import type { TextChapter } from '../db/schema.js';
 import { getPdfStorage, MAX_PAGE_IMAGE_BYTES, pageImageStorageKey } from '../pdf/storage.js';
 import { EpubParseError, type EpubImage } from './epub.js';
 
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type WritePages = (
+export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type WritePages = (
   textId: string, images: EpubImage[], title: string, now: Date,
 ) => Promise<TextChapter[]>;
 
@@ -32,11 +32,12 @@ export async function chapterBookTransaction<T>(
   run: (tx: Transaction, writePages: WritePages) => Promise<T>,
 ): Promise<T> {
   const keys: string[] = [];
-  const storage = getPdfStorage();
+  let storage: ReturnType<typeof getPdfStorage> | undefined;
   let totalBytes = 0;
   try {
     return await db.transaction(async (tx) => {
       const writePages: WritePages = async (textId, images, title, now) => {
+        storage ??= getPdfStorage();
         const pages = [];
         for (const [idx, image] of images.entries()) {
           const key = pageImageStorageKey(textId, idx, image.mime);
@@ -57,7 +58,7 @@ export async function chapterBookTransaction<T>(
       return run(tx, writePages);
     });
   } catch (err) {
-    await Promise.allSettled(keys.map((key) => storage.delete(key)));
+    await Promise.allSettled(keys.map((key) => storage?.delete(key)));
     throw err;
   }
 }

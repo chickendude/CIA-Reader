@@ -18,7 +18,7 @@
 </svelte:head>
 
 {#snippet heading()}
-  <PageTitle>Welcome to CIA Reader</PageTitle>
+  <PageTitle>Welcome to Parhiba</PageTitle>
 {/snippet}
 
 <PageLayout {heading}>

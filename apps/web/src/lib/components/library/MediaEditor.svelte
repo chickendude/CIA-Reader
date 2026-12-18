@@ -5,10 +5,12 @@
     mediaGroups,
     mediaLabels,
     maxBatch,
-    maxBatchBytes,
     type MediaType,
     type CatalogChoice,
   } from '$lib/library/media';
+  import FileDropZone from '$lib/components/input/FileDropZone.svelte';
+  import { prepareMediaFiles, type MediaFile } from '$lib/library/media-files';
+  import { uploadPdfFile } from '$lib/pdf/render-client';
   import Modal from '$lib/components/overlay/Modal.svelte';
   import Button from '$lib/components/input/Button.svelte';
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
@@ -17,9 +19,11 @@
 
   let {
     initial,
+    personal = false,
     onClose,
     onSave,
   }: {
+    personal?: boolean;
     initial: {
       language: LanguageCode;
       mediaType: MediaType;
@@ -33,6 +37,7 @@
 
   const { pushToast } = getToastStore();
   const seed = untrack(() => initial);
+  const endpoint = $derived('/api/v1/library/media?scope=' + (personal ? 'personal' : 'official'));
   const modes = [
     { value: 'files', label: 'Files' },
     { value: 'paste', label: 'Paste text' },
@@ -46,8 +51,9 @@
   let mode = $state<(typeof modes)[number]['value']>(seed.edit ? 'catalog' : 'files');
   let available = $state<CatalogChoice[]>([]);
   let selected = $state<CatalogChoice[]>(seed.edit ? [seed.edit] : []);
-  let fileInput = $state<HTMLInputElement>();
-  let files = $state<{ file: File; title: string }[]>([]);
+  let files = $state<MediaFile[]>([]);
+  let reading = $state(false);
+  let activePdf = $state<MediaFile>();
   let title = $state('');
   let body = $state('');
   let search = $state('');
@@ -87,7 +93,7 @@
     const controller = new AbortController();
     loading = true;
     available = [];
-    fetch('/api/v1/library/media?language=' + language, { signal: controller.signal })
+    fetch(endpoint + '&language=' + language, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const rows = await response.json();
@@ -103,28 +109,33 @@
     return () => controller.abort();
   });
 
-  function pickFiles(input: HTMLInputElement) {
+  async function pickFiles(incoming: File[]) {
+    if (saving || reading) return;
     message = '';
-    const incoming = Array.from(input.files ?? []);
-    input.value = '';
-    const all = [...files.map((row) => row.file), ...incoming];
-    if (new Set(all.map((f) => [f.name, f.size, f.lastModified].join('/'))).size < all.length) {
-      message = 'A file is already in this batch.';
-      return;
+    reading = true;
+    try {
+      files.push(...await prepareMediaFiles(files, incoming));
+    } catch (e) {
+      message = e instanceof Error ? e.message : 'Could not open these files.';
+    } finally {
+      reading = false;
     }
-    if (all.length > maxBatch || all.reduce((total, f) => total + f.size, 0) > maxBatchBytes) {
-      message = 'Select up to 100 files totaling 50 MB or less.';
-      return;
+  }
+
+  async function fileItems(data: FormData) {
+    const items = [];
+    for (const [i, row] of files.entries()) {
+      if (row.kind === 'pdf') {
+        activePdf = row;
+        const id = await uploadPdfFile(row, language, mediaType);
+        items.push({ kind: 'pdf', id, title: row.title });
+        activePdf = undefined;
+      } else {
+        data.set('file' + i, row.file);
+        items.push({ kind: 'file', title: row.title });
+      }
     }
-    const invalid = all.find(
-      (f) => !/\.(txt|srt|vtt)$/i.test(f.name) || !f.size || f.size > 10_000_000,
-    );
-    if (invalid) {
-      message = `Check ${invalid.name}. Choose nonempty TXT, SRT or VTT files up to 10 MB each.`;
-      return;
-    }
-    incoming.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    files.push(...incoming.map((file) => ({ file, title: file.name.replace(/\.[^.]+$/, '') })));
+    return items;
   }
 
   let formElement: HTMLFormElement;
@@ -148,48 +159,46 @@
     const preferred = buttons?.[change === 0 ? 2 : change < 0 ? 0 : 1];
     const fallback =
       row?.querySelector<HTMLElement>('button:enabled') ??
-      formElement.querySelector<HTMLElement>('.file button, input[type=search]');
+      formElement.querySelector<HTMLElement>('.dropzone button, input[type=search]');
     (preferred && !preferred.disabled ? preferred : fallback)?.focus();
   }
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || !count || loading) return;
+    if (saving || reading || !count || loading) return;
     saving = true;
     message = '';
-    const data = new FormData();
-    const items =
-      mode === 'files'
-        ? files.map((row, i) => {
-            data.set('file' + i, row.file);
-            return { kind: 'file', title: row.title };
-          })
-        : mode === 'catalog'
-          ? selected.map((t) => ({ kind: 'catalog', id: t.id, collection: t.collection }))
-          : [{ kind: 'paste', title }];
-    if (mode === 'paste') data.set('body', body);
-    data.set(
-      'batch',
-      JSON.stringify({
+    try {
+      const data = new FormData();
+      const items =
+        mode === 'files'
+          ? await fileItems(data)
+          : mode === 'catalog'
+            ? selected.map((t) => ({ kind: 'catalog', id: t.id, collection: t.collection }))
+            : [{ kind: 'paste', title }];
+      if (mode === 'paste') data.set('body', body);
+      data.set('batch', JSON.stringify({
         language,
         mediaType,
         seriesTitle: grouped ? series : null,
         start: grouped ? start : 1,
         items,
-      }),
-    );
-    try {
-      const response = await fetch('/api/v1/library/media', { method: 'POST', body: data });
+      }));
+      const response = await fetch(endpoint, { method: 'POST', body: data });
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.message ?? 'Could not save these titles.');
       pushToast({
         kind: 'success',
-        message: `Saved ${count} ${count === 1 ? 'title' : 'titles'} to the official catalog.`,
+        message: `Saved ${count} ${count === 1 ? 'title' : 'titles'} to ${personal ? 'your library' : 'the official catalog'}.`,
       });
       await onSave(language, mediaType, result.seriesTitle);
     } catch (e) {
       message = e instanceof Error ? e.message : 'Could not save these titles.';
+      if (mode === 'files' && files.some((row) => row.pdf)) {
+        message += ' Uploaded PDFs stay in your library. Retry here to reuse them.';
+      }
     } finally {
+      activePdf = undefined;
       saving = false;
     }
   }
@@ -210,14 +219,14 @@
   }}
 >
   <form bind:this={formElement} id="catalog-editor" onsubmit={save}>
-    <fieldset disabled={saving}>
+    <fieldset disabled={saving || reading}>
       {#if seed.edit}<strong dir="auto">{seed.edit.title}</strong>{/if}
       <div class="pair">
         <label
           >Language
           <select
             bind:value={language}
-            disabled={!!seed.edit}
+            disabled={!!seed.edit || personal || files.some((row) => row.pdf)}
             onchange={() => {
               selected = [];
               series = '';
@@ -272,7 +281,7 @@
             <input
               type="number"
               min="1"
-              max="2147483547"
+              max={2147483647 - maxBatch}
               step="1"
               required
               value={start}
@@ -292,20 +301,15 @@
           }}
         />
         {#if mode === 'files'}
-          <div class="file">
-            <div>Transcripts or subtitles <small>TXT, SRT, VTT</small></div>
-            <input
-              hidden
-              type="file"
-              bind:this={fileInput}
-              multiple
-              accept=".txt,.srt,.vtt"
-              onchange={(e) => pickFiles(e.currentTarget)}
-            />
-            <Button onclick={() => fileInput?.click()}
-              >{files.length ? 'Add more files' : 'Choose files'}</Button
-            >
-          </div>
+          <FileDropZone subtitles onFiles={pickFiles} hasFiles={files.length > 0} disabled={saving || reading} />
+          {#if reading}
+            <small role="status">Reading files…</small>
+          {:else if activePdf}
+            <small role="status">
+              {activePdf.title}
+              {#if activePdf.pdf} Page {activePdf.pdf.done} of {activePdf.pdf.total}{/if}
+            </small>
+          {/if}
         {:else if mode === 'paste'}
           <label>Title <TextField bind:value={title} required maxlength={200} /></label>
           <label>Text <textarea rows="6" dir="auto" bind:value={body} required></textarea></label>
@@ -314,7 +318,7 @@
             type="search"
             aria-label="Find a title"
             bind:value={search}
-            placeholder="Search official titles"
+            placeholder={personal ? 'Search your titles' : 'Search official titles'}
           />
           <div class="chooser">
             {#each choices as choice (choice.id)}
@@ -371,13 +375,13 @@
       type="submit"
       form="catalog-editor"
       variant="primary"
-      disabled={saving || loading || !count || (grouped && !series.trim())}
+      disabled={saving || reading || loading || !count || (grouped && !series.trim())}
     >
       {saving
         ? 'Saving…'
         : mode === 'catalog'
           ? 'Save'
-          : `Publish ${count || ''} ${count === 1 ? 'title' : 'titles'}`}
+          : `${personal ? 'Add' : 'Publish'} ${count || ''} ${count === 1 ? 'title' : 'titles'}`}
     </Button>
   {/snippet}
 </Modal>
@@ -419,20 +423,6 @@
     width: 100%;
     box-sizing: border-box;
     min-width: 0;
-  }
-  .file small {
-    display: block;
-    margin-top: 0.25rem;
-  }
-  .file {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.9rem;
-    border-radius: 9px;
-    background: var(--paper-2);
   }
   small {
     color: var(--ink-3);
@@ -479,5 +469,21 @@
   }
   [role='alert'] {
     color: var(--err);
+  }
+  @media (width < 460px) {
+    .numbered {
+      grid-template-columns: minmax(0, 1fr) 4.5rem;
+    }
+    .item :global(input),
+    .item > span {
+      grid-column: 2 / -1;
+    }
+    .item :global(button:first-of-type) {
+      grid-column: 3;
+    }
+    .item :global(button) {
+      min-height: var(--touch-target);
+      min-width: var(--touch-target);
+    }
   }
 </style>

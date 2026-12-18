@@ -1,7 +1,7 @@
 <script lang="ts">
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
-  import OfficialCatalog from '$lib/components/library/OfficialCatalog.svelte';
+  import LibraryCatalog from '$lib/components/library/LibraryCatalog.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -20,7 +20,7 @@
 
 <PageLayout {heading}>
   {@render heading()}
-  <OfficialCatalog
+  <LibraryCatalog
     cards={data.page.cards}
     series={data.seriesPage?.cards}
     total={data.page.totalCount}

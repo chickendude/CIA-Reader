@@ -2,15 +2,16 @@
   import CoverageBar from './CoverageBar.svelte';
   import type { BookWordStats } from '$lib/server/texts/book-stats.js';
 
-  let { stats, signedIn, showUniqueCoverage = false }: {
+  let { stats, signedIn, compact = false, showUniqueCoverage = false }: {
     stats?: BookWordStats | null;
     signedIn: boolean;
+    compact?: boolean;
     showUniqueCoverage?: boolean;
   } = $props();
   const number = new Intl.NumberFormat('en');
 </script>
 
-<dl class="metrics">
+<dl class="metrics" class:compact>
   {#if signedIn}
     <div class="coverage">
       <dt>Coverage</dt>
@@ -37,4 +38,7 @@
   small { display: block; font-weight: 400; font-size: .75rem; }
   .coverage { border-bottom: 1px solid var(--rule); padding-bottom: .55rem; margin-bottom: .15rem; }
   .scale { grid-column: 1 / -1; text-align: start; }
+  .compact { margin: 0; gap: .25rem; font-size: .8125rem; }
+  .compact > div { column-gap: .4rem; }
+  .compact .coverage { padding-bottom: .25rem; }
 </style>
