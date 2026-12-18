@@ -1,7 +1,7 @@
 import type { Media, MediaFilter, MediaType } from '../../library/media.js';
 import { catalogTitles, catalogEntries, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
-import { scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
+import { groupWordStats, scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -112,37 +112,97 @@ function mediaConditions(opts: MediaFilter) {
       OR strpos(lower("seriesTitle"), lower(${opts.query})) > 0)` : sql``}`;
 }
 
-export type SeriesCard = {
+type SeriesOptions = MediaFilter & {
+  language?: LanguageCode; limit: number; offset: number; userId?: string;
+};
+
+export type SeriesPart = {
+  id: string;
+  title: string;
+  position: number;
+  collection: boolean;
+  visibility: string;
+  textIds: string[];
+  pending: boolean;
+  failed: boolean;
+};
+
+type Group = {
   seriesTitle: string;
   language: LanguageCode;
   mediaType: MediaType;
-  count: number;
-  titles: string[];
+  parts: SeriesPart[];
 };
 
-// Group only the titles the viewer can already see. Filtering groups after
-// aggregation keeps the full series count when a single volume matches.
-export async function listSeries(opts: MediaFilter & {
-  language?: LanguageCode; limit: number; offset: number;
-}, scope: CatalogScope = 'official') {
+export type SeriesCard = Omit<Group, 'parts'> & {
+  count: number;
+  titles: string[];
+  ready: number;
+  failed: number;
+  stats: BookWordStats | null;
+};
+
+// Search and paginate series before expanding chapter books. A matching volume
+// selects the entire group, including volumes outside the current titles page.
+export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
   const { limit, offset } = clampPage(opts);
-  const items = catalogTitles(scope, opts.language);
-  const [result] = await db.execute<{ total: number; cards: SeriesCard[] }>(sql`
-    WITH items AS (${items}), grouped AS (
-      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType", count(*)::int AS count,
-        (array_agg(title ORDER BY "seriesPosition", title, id))[1:3] AS titles
-      FROM items WHERE "seriesTitle" IS NOT NULL
+  const [result] = await db.execute<{ total: number; cards: Group[] }>(sql`
+    WITH items AS MATERIALIZED (
+      SELECT * FROM (${catalogTitles(scope, opts.language)}) catalog
+      WHERE "seriesTitle" IS NOT NULL
         ${opts.mediaType ? sql`AND "mediaType" = ${opts.mediaType}` : sql``}
-      GROUP BY language, "mediaType", lower("seriesTitle")
+        ${opts.series ? sql`AND lower("seriesTitle")=lower(${opts.series})` : sql``}
+    ), grouped AS (
+      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType"
+      FROM items GROUP BY language, "mediaType", lower("seriesTitle")
       ${opts.query ? sql`HAVING bool_or(${titleMatches(opts.query)}
         OR strpos(lower("seriesTitle"),lower(${opts.query})) > 0)` : sql``}
     ), page AS (
       SELECT * FROM grouped ORDER BY "seriesTitle", language, "mediaType" LIMIT ${limit} OFFSET ${offset}
+    ), expanded AS (
+      SELECT p.*, jsonb_agg(jsonb_build_object(
+        'id', i.id, 'title', i.title, 'position', i."seriesPosition",
+        'visibility', i.visibility, 'collection', i."chapterCount" IS NOT NULL,
+        'textIds', CASE WHEN i."chapterCount" IS NULL THEN ARRAY[i.id] ELSE coalesce(ch.ids,'{}') END,
+        'pending', i.status IN ('pending','processing') OR coalesce(ch.pending,false),
+        'failed', i.status='failed' OR coalesce(ch.failed,false)
+      ) ORDER BY i."seriesPosition", i.title, i.id) AS parts
+      FROM page p JOIN items i ON i.language=p.language AND i."mediaType"=p."mediaType"
+        AND lower(i."seriesTitle")=lower(p."seriesTitle")
+      LEFT JOIN LATERAL (
+        SELECT array_agg(t.id ORDER BY ci.position) AS ids,
+          bool_or(t.status IN ('pending','processing')) AS pending, bool_or(t.status='failed') AS failed
+        FROM collection_items ci JOIN texts t ON t.id=ci.text_id
+        WHERE i."chapterCount" IS NOT NULL AND ci.collection_id=i.id
+          AND (t.visibility='official' ${scope !== 'official' ? sql`OR t.owner_id=${scope.ownerId}` : sql``})
+      ) ch ON true
+      GROUP BY p."seriesTitle",p.language,p."mediaType"
     )
     SELECT (SELECT count(*)::int FROM grouped) AS total,
-      coalesce(jsonb_agg(page ORDER BY "seriesTitle",language,"mediaType"),'[]'::jsonb) AS cards FROM page
+      coalesce(jsonb_agg(expanded ORDER BY "seriesTitle",language,"mediaType"),'[]'::jsonb) AS cards FROM expanded
   `);
   return { cards: result?.cards ?? [], totalCount: result?.total ?? 0, limit, offset };
+}
+
+export function seriesMembers(parts: Pick<SeriesPart, 'pending' | 'failed' | 'textIds'>[]) {
+  const ready = parts.filter(p => !p.pending && !p.failed);
+  return {
+    ready: ready.length,
+    failed: parts.filter(p => p.failed).length,
+    textIds: [...new Set(ready.flatMap(p => p.textIds))],
+  };
+}
+
+export async function listSeries(opts: SeriesOptions, scope: CatalogScope = 'official') {
+  const page = await seriesGroups(opts, scope);
+  const groups = page.cards.map(({ parts, ...group }) => ({
+    ...group, count: parts.length, titles: parts.slice(0, 3).map(part => part.title), ...seriesMembers(parts),
+  }));
+  const stats = await groupWordStats(groups.map(g => g.textIds), scope === 'official' ? opts.userId : scope.ownerId);
+  const cards: SeriesCard[] = groups.map(({ seriesTitle, mediaType, language, count, ready, failed, titles }, i) => ({
+    seriesTitle, mediaType, language, count, ready, failed, titles, stats: stats[i] ?? null,
+  }));
+  return { ...page, cards };
 }
 
 /** Rank books and standalone texts together before taking a page. */

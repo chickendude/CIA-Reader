@@ -3,7 +3,7 @@ import { studyDeckPlan, type DeckOptions, type StudyBand } from './study-deck.js
 
 const options: DeckOptions = { scope: 'target', target: 98, ignoreProper: false, ignoreLoans: false };
 function band(status: StudyBand['status'], frequency: number, entries = 1, proper = false, loan = false): StudyBand {
-  return { status, frequency, entries, proper, loan };
+  return { status, frequency, matches: Math.ceil(frequency), entries, proper, loan };
 }
 const bands = [
   band('known', 30), band('learning', 20), band('unknown', 15, 1, true, true),
@@ -40,6 +40,19 @@ describe('study deck selection', () => {
       .toEqual({ count: 1, total: 3, covered: 1.5, reached: true });
     expect(studyDeckPlan([band('known', .7), band('unknown', .1, 3)], { ...options, target: 100 }))
       .toMatchObject({ count: 3, reached: true });
+  });
+
+  it('filters actual matches without inflating the coverage of the remaining cards', () => {
+    const words = [band('known', 1), { ...band('unknown', 1), matches: 3 }, band('unknown', 1)];
+    expect(studyDeckPlan(words, { ...options, target: 100, minOccurrences: 3 }))
+      .toEqual({ count: 1, total: 3, covered: 2, reached: false });
+    expect(studyDeckPlan(words, { ...options, target: 100, minOccurrences: 4 }).count).toBe(0);
+    expect(studyDeckPlan(bands, { ...options, scope: 'learning', minOccurrences: 21 }).count).toBe(0);
+  });
+
+  it('selects every eligible word at a 100% target, even if some words are unparsed', () => {
+    expect(studyDeckPlan(bands, { ...options, target: 100 }).count).toBe(6);
+    expect(studyDeckPlan(bands, { ...options, target: 100, includeStudied: true }).count).toBe(8);
   });
 
   it('keeps the existing export scopes and applies category filters to each', () => {

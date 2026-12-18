@@ -5,6 +5,7 @@ import type { Text } from '../db/schema.js';
 import { studyFrequencies } from './study-frequencies.js';
 
 type Book = Pick<Text, 'id' | 'language'>;
+type StudySource = { id: string | null; language: Book['language'] };
 
 export const bookIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,11 +18,11 @@ export function readBookPercent(value: string | null) {
   return pct;
 }
 
-export function listComparisonBooks(book: Book) {
+export function listComparisonBooks(book: StudySource) {
   const { texts } = schema;
   return db.select({ id: texts.id, title: texts.title }).from(texts)
     .where(and(eq(texts.visibility, 'official'), eq(texts.status, 'ready'),
-      eq(texts.language, book.language), ne(texts.id, book.id)))
+      eq(texts.language, book.language), book.id ? ne(texts.id, book.id) : undefined))
     .orderBy(asc(texts.title), asc(texts.id));
 }
 
@@ -59,8 +60,8 @@ function knownPrefix(rows: SourceFrequency[], known: number) {
   return { ids, total, reached: covered + 1e-7 >= threshold, maximum: total ? covered / total * 100 : 0 };
 }
 
-export async function assumedKnownWords(book: Book, sourceId: string, known: number, userId?: string) {
-  if (!bookIdPattern.test(sourceId) || sourceId.toLowerCase() === book.id.toLowerCase()) throw error(400, 'Choose another book.');
+export async function assumedKnownWords(book: StudySource, sourceId: string, known: number, userId?: string) {
+  if (!bookIdPattern.test(sourceId) || sourceId.toLowerCase() === book.id?.toLowerCase()) throw error(400, 'Choose another book.');
   const source = sql`SELECT id FROM texts WHERE id=${sourceId} AND language=${book.language}
     AND status='ready' AND visibility='official'`;
   const rows = await db.execute<SourceFrequency>(sql`

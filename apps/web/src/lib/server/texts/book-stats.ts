@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { liveTokenMatches } from '../dictionary/live-matches';
 import { readerFrequencies } from './reader-frequencies';
 import { db } from '../db/index.js';
@@ -6,6 +6,7 @@ import { db } from '../db/index.js';
 export type BookWordStats = {
   words: number;
   uniqueWords: number;
+  seenOnce?: number;
   unresolved: number;
   unparsedWords: number;
   knownWords: number;
@@ -54,6 +55,7 @@ export function unparsedWordCounts(userId?: string) {
 export function scoreBookEntries(userId?: string) {
   return sql`
     SELECT e.id, sum(e.n)::int AS words, count(e.lemma_id)::int AS "uniqueWords",
+      count(e.lemma_id) FILTER (WHERE e.n=1)::int AS "seenOnce",
       coalesce(sum(e.n) FILTER (WHERE e.lemma_id IS NULL), 0)::int AS unresolved,
       coalesce(sum(e.n) FILTER (WHERE k.status = 'known'), 0)::int AS "knownWords",
       coalesce(sum(e.n) FILTER (WHERE k.status = 'learning'), 0)::int AS "learningWords",
@@ -80,12 +82,26 @@ export async function libraryBookStats(textIds: string[], collectionIds: string[
     SELECT collection_id AS id, text_id FROM collection_items
     WHERE collection_id IN (${sql.join(collectionIds.map(id => sql`${id}`), sql`, `)})
   `);
+  return memberStats(sql.join(members, sql` UNION ALL `), userId);
+}
+
+// Group by dictionary entry before counting unique words or calculating coverage.
+// A repeated word contributes all its occurrences and one distinct entry.
+export async function groupWordStats(groups: string[][], userId?: string) {
+  if (!groups.some(ids => ids.length)) return {};
+  const members = groups.map((ids, index) => sql`
+    SELECT ${index}::int AS id, unnest(${sql.param(ids)}::uuid[]) AS text_id
+  `);
+  return memberStats(sql.join(members, sql` UNION ALL `), userId, true);
+}
+
+async function memberStats(members: SQL, userId?: string, includeSeenOnce = false): Promise<Record<string, BookWordStats>> {
   const rows = await db.execute<BookWordStats & { id: string }>(sql`
-    WITH members AS (${sql.join(members, sql` UNION ALL `)}), entries AS (
+    WITH members AS (${members}), entries AS (
       SELECT m.id, f.lemma_id, sum(f.occurrences) AS n FROM members m
       JOIN ${readerFrequencies('book', userId)} f ON f.text_id = m.text_id GROUP BY m.id, f.lemma_id
     ), scores AS (${scoreBookEntries(userId)}), unparsed AS (${unparsedWordCounts(userId)})
-    SELECT id, words, "uniqueWords", unresolved,
+    SELECT id, words, "uniqueWords", ${includeSeenOnce ? sql`"seenOnce",` : sql``} unresolved,
       coalesce(unparsed.n, 0) AS "unparsedWords",
       "knownWords", "learningWords", "knownHeadwords", "learningHeadwords", round(100 * reading_ratio, 1)::float8 AS "knownPct",
       round(100 * learning_ratio, 1)::float8 AS "learningPct", round(100 * unique_ratio, 1)::float8 AS "uniquePct"

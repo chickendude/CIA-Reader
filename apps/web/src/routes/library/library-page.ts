@@ -90,7 +90,7 @@ export async function loadLibrary(
   const options = { ...filters, language: language ?? undefined, limit, offset, sort };
   const [recent, seriesPage, titles] = await Promise.all([
     personal ? listPersonalLibrary({ id: userId! }, { language: options.language, limit: 10, offset: 0 }) : null,
-    grouped ? listSeries(options, personal ? { ownerId: userId! } : 'official') : null,
+    grouped ? listSeries({ ...options, userId }, personal ? { ownerId: userId! } : 'official') : null,
     !catalog || grouped ? null : personal
       ? listPersonalCatalog(userId!, options)
       : listOfficialBooks({ ...options, userId }),

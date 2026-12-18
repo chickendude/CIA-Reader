@@ -35,7 +35,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   const filters = mediaFilter(url);
   const seriesPage =
     !filters.series && url.searchParams.get('view') === 'series'
-      ? await listSeries({ ...filters, language: language ?? undefined, limit, offset })
+      ? await listSeries({ ...filters, userId: locals.user?.id, language: language ?? undefined, limit, offset })
       : null;
   const page = seriesPage
     ? { ...seriesPage, cards: [] }

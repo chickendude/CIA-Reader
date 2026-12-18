@@ -16,7 +16,7 @@ it('shows the reanalysis notice only to staff viewing an outdated analysis', asy
       knownWords: 0, learningWords: 0, knownHeadwords: 0, learningHeadwords: 0,
       knownPct: null, learningPct: null, uniquePct: null, personalTextId: null, analysisStale: true,
     },
-    isStaff: false, isAuthenticated: false, deckBands: [], books: [],
+    isStaff: false, isAuthenticated: false, deckBands: [], books: [], deckPreferences: null,
     comparison: { source: undefined, known: 98, goal: 98, result: null },
   };
   const view = render(BookPage, { data, params: { textId: 'book' }, form: null });

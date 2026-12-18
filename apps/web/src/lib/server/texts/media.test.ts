@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { expect, it, vi } from 'vitest';
 import type { DB } from '../db/index';
@@ -19,6 +19,9 @@ vi.mock('../db/index.js', async () => ({
   schema: await import('../db/schema.js'),
 }));
 
+import { libraryDetails, librarySelection } from './library-details';
+import { libraryDeckRows, studyCards } from './study-deck';
+import { studyDeckPlan } from '../../library/study-deck';
 import { catalogChoices, saveCatalogMedia, transcript } from './media';
 import { listOfficialBooks, listPersonalCatalog, listPersonalLibrary, listSeries } from './library';
 
@@ -194,3 +197,90 @@ it.skipIf(!url)(
   },
   30000,
 );
+
+it.skipIf(!url)('combines series coverage and deck frequencies across volumes, chapters and pages', async () => {
+  if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)) {
+    throw new Error('Use a local test database');
+  }
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback series fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const reader = { id: randomUUID(), role: 'user' as const };
+      await tx.insert(schema.users).values({ ...reader, email: reader.id + '@example.invalid' });
+      const series = 'Series ' + randomUUID();
+      const common = { ownerId: reader.id, language: 'eu' as const, seriesTitle: series };
+      const [volume] = await tx.insert(schema.collections).values({
+        ...common, title: 'Collected', kind: 'chapter_book', seriesPosition: 1,
+      }).returning();
+      const texts = await tx.insert(schema.texts).values(Array.from({ length: 22 }, (_, i) => ({
+        ...common, title: 'Part ' + i, sourceType: 'txt' as const, status: 'ready' as const,
+        seriesTitle: i < 2 ? null : series, seriesPosition: i < 2 ? null : i,
+      }))).returning();
+      await tx.insert(schema.collectionItems).values(texts.slice(0, 2).map((t, position) => ({
+        collectionId: volume!.id, textId: t.id, position,
+      })));
+      const words = await tx.insert(schema.lemmas).values(['etxe', 'ur', 'argi'].map(headword => ({
+        headword, language: 'eu' as const, script: 'Latn', pos: 'NOUN', source: 'curator' as const,
+      }))).returning();
+      await tx.insert(schema.userKnownLemmas).values([
+        { userId: reader.id, lemmaId: words[0]!.id, status: 'known' },
+        { userId: reader.id, lemmaId: words[1]!.id, status: 'learning' },
+      ]);
+      // The last volume is on page two. Its repeated word changes coverage on both pages.
+      for (const [i, entries] of [[0, [0, 1]], [1, [0, -1]], [21, [0, 0, 0, 2]]] as const) {
+        const [ch] = await tx.insert(schema.textChapters).values({
+          textId: texts[i]!.id, idx: 0, body: 'sample',
+        }).returning();
+        await tx.insert(schema.textTokens).values(entries.map((j, idx) => ({
+          chapterId: ch!.id, idx, surface: words[j]?.headword ?? 'unparsed', lemmaId: words[j]?.id ?? null,
+        })));
+      }
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const params = new URLSearchParams({ series, media: 'book', language: 'eu', catalog: 'personal', offset: '20' });
+      const expected = { words: 8, uniqueWords: 3, unparsedWords: 1, knownPct: 62.5, learningPct: 75,
+        uniquePct: 33.3, knownHeadwords: 1, learningHeadwords: 1, seenOnce: 2 };
+      const groups = await listSeries({ language: 'eu', query: 'Collected', limit: 1, offset: 0 }, { ownerId: reader.id });
+      expect(groups.cards).toMatchObject([{ count: 21, stats: expected }]);
+      const page = await libraryDetails(params, reader);
+      expect(page.stats).toMatchObject(expected);
+      expect(page.parts).toMatchObject([{ position: 21, stats: { words: 4 } }]);
+      const selected = await librarySelection(params, reader);
+      const rows = await libraryDeckRows(selected, reader.id);
+      const all = { scope: 'all' as const, target: 98, ignoreProper: false, ignoreLoans: false };
+      expect(studyDeckPlan(page.bands, all).count).toBe(3);
+      expect(studyCards(rows, all)).toHaveLength(3);
+      const repeated = { ...all, scope: 'target' as const, target: 100, includeStudied: true, minOccurrences: 5 };
+      expect(studyDeckPlan(page.bands, repeated).count).toBe(1);
+      expect(studyCards(rows, repeated)).toMatchObject([{ word: 'etxe', frequency: 5 }]);
+      expect(studyCards(rows, all)[0]).toMatchObject({ word: 'etxe', frequency: 5 });
+      expect(studyCards(rows, { ...all, scope: 'unknown' })).toMatchObject([{ word: 'argi' }]);
+      params.set('parts', '1-2, 1');
+      const filtered = await libraryDetails(params, reader);
+      expect(filtered).toMatchObject({
+        count: 2, offset: 0, query: { parts: '1-2, 1' },
+        stats: { words: 4, uniqueWords: 2, unparsedWords: 1, knownPct: 50, learningPct: 75 },
+      });
+      expect(filtered.parts.map(p => p.position)).toEqual([1, 2]);
+      const subset = await librarySelection(new URLSearchParams(filtered.query), reader);
+      const subsetRows = await libraryDeckRows(subset, reader.id);
+      expect(studyCards(subsetRows, repeated)).toHaveLength(0);
+      const deck = studyCards(subsetRows, all);
+      expect(deck).toMatchObject([{ word: 'etxe', frequency: 2 }, { word: 'ur', frequency: 1 }]);
+      expect(studyDeckPlan(filtered.bands, all).count).toBe(deck.length);
+      params.set('parts', '21, 1-2');
+      expect((await libraryDetails(params, reader)).stats).toMatchObject(expected);
+      params.set('parts', '1-22');
+      await expect(librarySelection(params, reader)).rejects.toMatchObject({ status: 400 });
+      params.delete('parts');
+      await expect(librarySelection(params, null)).rejects.toMatchObject({ status: 401 });
+      await expect(librarySelection(params, { ...reader, id: randomUUID() })).rejects.toMatchObject({ status: 404 });
+      params.set('catalog', 'official');
+      await expect(librarySelection(params, reader)).rejects.toMatchObject({ status: 404 });
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});

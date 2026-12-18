@@ -1,12 +1,15 @@
 <script lang="ts">
+  import UniqueWords from './UniqueWords.svelte';
+  import type { StudyBand } from '$lib/library/study-deck';
   import CoverageBar from './CoverageBar.svelte';
   import type { BookWordStats } from '$lib/server/texts/book-stats.js';
 
-  let { stats, signedIn, compact = false, showUniqueCoverage = false }: {
+  let { stats, bands, signedIn, compact = false, showUniqueCoverage = false }: {
     stats?: BookWordStats | null;
     signedIn: boolean;
     compact?: boolean;
     showUniqueCoverage?: boolean;
+    bands?: StudyBand[];
   } = $props();
   const number = new Intl.NumberFormat('en');
 </script>
@@ -24,7 +27,7 @@
     </div>
   {/if}
   <div><dt>Word count</dt><dd>{stats ? number.format(stats.words) : 'Unavailable'}</dd></div>
-  <div><dt>Unique words</dt><dd>{stats ? number.format(stats.uniqueWords) : 'Unavailable'}
+  <div><dt>Unique words</dt><dd>{#if stats}<UniqueWords resolved={stats.uniqueWords} {bands} />{:else}Unavailable{/if}
     {#if signedIn && showUniqueCoverage && stats?.uniquePct != null}<small>{stats.uniquePct}% known</small>{/if}
   </dd></div>
   <div><dt>Unparsed words</dt><dd>{stats ? number.format(stats.unparsedWords) : 'Unavailable'}</dd></div>

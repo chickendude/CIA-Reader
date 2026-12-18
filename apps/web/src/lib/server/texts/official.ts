@@ -5,9 +5,9 @@ import { db, schema } from '../db/index.js';
 import { libraryBookStats } from './book-stats.js';
 import { isStaffMember } from '../auth/staff.js';
 import type { AnkiCard } from '../anki.js';
-import { eligibleForDeck, studyDeckPlan, type DeckOptions, type DeckScope } from '$lib/library/study-deck.js';
+import type { DeckOptions, DeckScope } from '$lib/library/study-deck.js';
 import { deckAppearances } from './deck-appearances.js';
-import { officialDeckRows, studyBands, type KnownBook } from './study-deck.js';
+import { officialDeckRows, studyCards, type KnownBook } from './study-deck.js';
 
 export class OfficialBookError extends Error {
   constructor(message: string, public status: 400 | 403 | 404) { super(message); }
@@ -56,11 +56,7 @@ export async function getOfficialBookCards(
   const options = { ...settings, scope };
   const chapters = sql`SELECT id, idx AS book_order FROM text_chapters WHERE text_id=${book.id}`;
   const rows = await officialDeckRows(book, userId, knownBook, deckAppearances(chapters, userId, 'study'));
-  const plan = studyDeckPlan(studyBands(rows), options);
-  return rows.filter(row => eligibleForDeck(row, options)).slice(0, plan.count).map(row => ({
-    id: row.id!, word: row.word!, pos: row.pos!, definition: row.definition ?? '',
-    frequency: row.matches, minedSentence: null, samples: [],
-  }));
+  return studyCards(rows, options);
 }
 
 /** Idempotent staff import; copied analyses and selections remain independent of the catalog. */

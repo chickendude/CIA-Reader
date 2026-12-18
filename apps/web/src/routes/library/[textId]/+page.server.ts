@@ -1,9 +1,10 @@
+import { deckPreferenceKey, readDeckPreferences } from '$lib/library/deck-preferences';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { importOfficialBook, OfficialBookError } from '$lib/server/texts/official.js';
 import { bookIdPattern, compareBooks, readBookPercent } from '$lib/server/texts/book-comparison.js';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ parent, locals, url }) => {
+export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => {
   const { book, books } = await parent();
   const sourceId = url.searchParams.get('from') ?? (books.length === 1 ? books[0]?.id : undefined);
   const source = books.find((item) => item.id === sourceId);
@@ -11,7 +12,8 @@ export const load: PageServerLoad = async ({ parent, locals, url }) => {
   const goal = readBookPercent(url.searchParams.get('goal'));
   const result = source && url.searchParams.has('from')
     ? await compareBooks(book, source.id, known, goal, locals.user?.id) : null;
-  return { comparison: { source, known, goal, result } };
+  const key = deckPreferenceKey(locals.user?.id, book.language);
+  return { comparison: { source, known, goal, result }, deckPreferences: readDeckPreferences(cookies.get(key), book.language) };
 };
 
 export const actions: Actions = {

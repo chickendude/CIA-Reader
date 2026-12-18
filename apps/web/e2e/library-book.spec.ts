@@ -18,7 +18,7 @@ test('a chapter book has one linked cover title and can be renamed with the keyb
     const card = page.locator('.lib-card-wrap').filter({ has: page.locator(`a[href="${path}"]`) });
     await expect(card.getByText(title, { exact: true })).toHaveCount(1);
     const cover = card.locator('.lib-cover');
-    const link = cover.getByRole('link', { name: title });
+    const link = cover.getByRole('link', { name: title, exact: true });
     const menu = cover.getByRole('button', { name: `Actions for ${title}` });
     const progress = cover.getByRole('progressbar', { name: 'Reading progress' });
     await expect(link).toBeVisible();
@@ -43,9 +43,9 @@ test('a chapter book has one linked cover title and can be renamed with the keyb
     const newTitle = `नया नाम ${collection.id}`;
     await input.fill(newTitle);
     await input.press('Enter');
-    await expect(card.getByRole('link', { name: newTitle })).toBeVisible();
+    await expect(card.getByRole('link', { name: newTitle, exact: true })).toBeVisible();
     await page.reload({ waitUntil: 'networkidle' });
-    await card.getByRole('link', { name: newTitle }).press('Enter');
+    await card.getByRole('link', { name: newTitle, exact: true }).press('Enter');
     await expect(page.getByRole('heading', { name: newTitle, exact: true })).toBeVisible();
     await expect(page.locator('.cd-meta')).not.toContainText(/chapter[ _]book/i);
 

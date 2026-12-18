@@ -3,6 +3,8 @@
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import LibraryCatalog from '$lib/components/library/LibraryCatalog.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
+  import DetailsLink from '$lib/components/library/DetailsLink.svelte';
+  import { titleDetailsHref } from '$lib/library/media';
   import RecentBooks from '$lib/components/library/RecentBooks.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
   import '$lib/styles/entry-table.css';
@@ -130,7 +132,7 @@
     {/if}
   {/snippet}
 
-  {#snippet cover(id: string, title: string, href: string, visibility: string, actions: Snippet, tag?: string)}
+  {#snippet cover(id: string, title: string, href: string, visibility: string, collection: boolean, actions: Snippet, tag?: string)}
     <div class={`lib-cover cover-${coverForId(id)}`}>
       <div class="cover-row">
         <a class="cover-title" {href} aria-label={title}
@@ -146,7 +148,10 @@
             </span>
           {/if}
         </a>
-        {@render actions()}
+        <div class="shortcuts">
+          <DetailsLink href={titleDetailsHref(id, collection, visibility)} {title} />
+          {@render actions()}
+        </div>
       </div>
       {#if tag || (visibility !== 'official' && visibility !== 'private')}
         <div class="cover-chips">
@@ -190,7 +195,7 @@
       <div class="card lib-card" class:recent={personal}>
         {#snippet actions()}{@render personalActions(card)}{/snippet}
         {@render cover(card.id, card.title, card.chapterCount != null ? `/collections/${card.id}`
-          : `/reader/${card.id}`, card.visibility, actions,
+          : `/reader/${card.id}`, card.visibility, card.chapterCount != null, actions,
           card.chapterCount == null && card.status !== 'ready' ? card.status : undefined)}
         <div class="body">
           {@render bookMetrics(card.id)}
@@ -230,7 +235,12 @@
                   {@render readingProgress(card.id)}
                   <BookMetrics stats={data.stats[card.id]} signedIn={data.isAuthenticated} />
                 </td>
-                <td class="action-cell">{@render personalActions(card)}</td>
+                <td class="action-cell">
+                  <div class="shortcuts">
+                    <DetailsLink href={titleDetailsHref(card.id, card.chapterCount != null, card.visibility)} title={card.title} />
+                    {@render personalActions(card)}
+                  </div>
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -259,7 +269,7 @@
                   reparseSource={col.kind === 'chapter_book' && col.canReprocess ? 'book' : undefined}
                   catalogAction={data.user?.role === 'admin' && col.visibility === 'official' ? 'remove' : undefined} />
               {/snippet}
-              {@render cover(col.id, col.title, `/collections/${col.id}`, col.visibility, actions,
+              {@render cover(col.id, col.title, `/collections/${col.id}`, col.visibility, true, actions,
                 col.kind !== 'chapter_book' ? col.kind : undefined)}
               <div class="body">
                 <div class="kind-row">
@@ -414,7 +424,10 @@
   .lib-card-wrap:has(:global(.book-actions.open)) {
     z-index: 3;
   }
-  .cover-row :global(.book-actions) {
+  .shortcuts { display: flex; align-items: center; flex: none; margin-inline-start: auto; }
+  .action-cell { width: 5rem; }
+  .action-cell .shortcuts { position: relative; z-index: 2; }
+  .shortcuts :global(.book-actions) {
     position: relative;
     inset: auto;
     z-index: 3;
@@ -487,6 +500,16 @@
     border-radius: 13px 13px 0 0;
     border-bottom: 1px solid var(--card-edge, var(--color-border));
   }
+  .cover-row :global(.details-link) {
+    color: var(--ink);
+    background: var(--paper);
+    border-radius: 50%;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--card-edge);
+  }
+  .cover-row :global(.details-link:hover) { border-color: var(--accent); }
+  .cover-row .shortcuts { gap: .2rem; }
   .cover-row {
     display: flex;
     align-items: center;

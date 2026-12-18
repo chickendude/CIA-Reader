@@ -1,17 +1,18 @@
 <script lang="ts" generics="Value extends string | boolean">
+  const defaultName = $props.id();
   let {
+    name = defaultName,
     label,
     options,
     value,
     onChange,
   }: {
+    name?: string;
     label: string;
     options: readonly { value: Value; label: string }[];
     value: Value;
     onChange: (value: Value) => void;
   } = $props();
-
-  const name = $props.id();
 </script>
 
 <div class="segments" role="radiogroup" aria-label={label}>

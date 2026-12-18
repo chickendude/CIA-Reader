@@ -3,13 +3,16 @@
   import { page } from '$app/state';
   import type { ComponentProps, Snippet } from 'svelte';
   import { LANGUAGES, isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
-  import { mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
+  import { seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
   import type { CoverageSort, LibraryGridCard, SeriesCard } from '$lib/server/texts/library';
   import type { BookWordStats } from '$lib/server/texts/book-stats';
   import Button from '$lib/components/input/Button.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
+  import DetailsLink from './DetailsLink.svelte';
+  import VocabularySummary from './VocabularySummary.svelte';
+  import MediaMark from './MediaMark.svelte';
   import BookActions from './BookActions.svelte';
   import BookMetrics from './BookMetrics.svelte';
   import MediaEditor from './MediaEditor.svelte';
@@ -52,7 +55,7 @@
   // are processing and once more when coverage catches up.
   let refreshing = false;
   $effect(() => {
-    const pending = cards.some((c) => c.status === 'pending' || c.status === 'processing');
+    const pending = series?.some(group => group.ready + group.failed < group.count) || cards.some((c) => c.status === 'pending' || c.status === 'processing');
     if (!pending && !refreshing) return;
     const timer = setTimeout(() => {
       refreshing = pending;
@@ -215,6 +218,9 @@
   <div class="count">
     {#if filters.series}
       <h2 dir="auto">{filters.series}</h2>
+      {#if filters.mediaType && language}
+        <DetailsLink href={seriesDetailsHref(filters.series, filters.mediaType, language, personal)} title={filters.series} />
+      {/if}
       <a href={href({ series: undefined, view: 'series', q: undefined })}>All series</a>
     {/if}
     <span>{total.toLocaleString('en')} {series ? 'series' : total === 1 ? 'title' : 'titles'}</span>
@@ -233,20 +239,28 @@
 {#if series}
   <div class="groups">
     {#each series as group}
-      <a class="group" href={seriesHref(group.seriesTitle, group.mediaType, group.language)}>
-        <div class="info">
-          <h2 dir="auto">{group.seriesTitle}</h2>
-          <div class="meta">
-            <span>{mediaLabels[group.mediaType][1]}</span>
-            {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
-            <span>{group.count} {group.count === 1 ? 'title' : 'titles'}</span>
+      {@const details = seriesDetailsHref(group.seriesTitle, group.mediaType, group.language, personal)}
+      <article class="group">
+        <div class="identity">
+          <MediaMark type={group.mediaType} />
+          <div class="info">
+            <h2><a href={details} dir="auto">{group.seriesTitle}</a></h2>
+            <div class="meta">
+              <span>{mediaLabels[group.mediaType][0]}</span>
+              {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
+              <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
+            </div>
           </div>
         </div>
-        <ul>
-          {#each group.titles as title}<li dir="auto">{title}</li>{/each}
-        </ul>
-        <span class="open">View series →</span>
-      </a>
+        <VocabularySummary stats={group.stats} {signedIn} />
+        <div class="group-footer">
+          <a class="open" href={seriesHref(group.seriesTitle, group.mediaType, group.language)}>View series →</a>
+          {#if group.ready < group.count}
+            <span role="status">{group.ready} of {group.count} analyzed{group.failed ? ', ' + group.failed + ' failed' : ''}</span>
+          {/if}
+        </div>
+        <div class="shortcuts"><DetailsLink href={details} title={group.seriesTitle} /></div>
+      </article>
     {/each}
   </div>
 {:else}
@@ -255,7 +269,7 @@
       {@const media = card.mediaType ?? 'book'}
       {@const path = card.chapterCount != null ? '/collections/' + card.id
         : personal ? '/reader/' + card.id : '/library/' + card.id}
-      <article class:withMenu={personal || admin || card.isOwner}>
+      <article class="title-card">
         <div class="info">
           <h2><a href={path} dir="auto">{card.title}</a></h2>
           <div class="meta">
@@ -278,6 +292,8 @@
         {:else}
           <BookMetrics stats={stats[card.id]} {signedIn} showUniqueCoverage={sort === 'unique'} />
         {/if}
+        <div class="shortcuts">
+          <DetailsLink href={titleDetailsHref(card.id, card.chapterCount != null, card.visibility)} title={card.title} />
         {#if personalActions}
           {@render personalActions(card, card.visibility === 'official' ? undefined : () => edit(card))}
         {:else if admin || card.isOwner}
@@ -292,6 +308,7 @@
             onMedia={admin ? () => edit(card) : undefined}
           />
         {/if}
+        </div>
       </article>
     {/each}
   </div>
@@ -404,11 +421,7 @@
     display: grid;
     gap: 0.75rem;
   }
-  .groups {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
-  }
-  article,
-  .group {
+  article {
     display: grid;
     gap: 1.5rem;
     border: 1px solid var(--card-edge);
@@ -424,9 +437,30 @@
     position: relative;
     grid-template-columns: minmax(0, 1.4fr) minmax(15rem, 1fr);
   }
-  article.withMenu {
-    padding-inline-end: 3.6rem;
+  .title-card { padding-inline-end: 6rem; }
+  .shortcuts {
+    display: flex;
+    position: absolute;
+    top: .45rem;
+    right: .45rem;
+    z-index: 2;
+    align-items: center;
   }
+  .shortcuts :global(.book-actions) { position: relative; inset: auto; }
+  .identity { display: flex; gap: 1rem; align-items: center; min-width: 0; }
+  .identity > :global(div:first-child) { flex: none; }
+  .identity .meta { margin-top: .3rem; }
+  .group-footer {
+    grid-column: 1;
+    padding-inline-start: 4.4rem;
+    font-size: .78rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .6rem;
+    align-items: baseline;
+    color: var(--ink-3);
+  }
+  .group :global(.vocabulary) { grid-column: 2; grid-row: 1 / 3; }
   article:has(:global(.book-actions.open)) {
     z-index: 4;
   }
@@ -434,12 +468,12 @@
     margin: 0;
   }
   .group {
-    text-decoration: none;
-    gap: 0.7rem;
-    grid-template-rows: auto 1fr auto;
+    padding-inline-end: 3.8rem;
+    grid-template-columns: minmax(0, 1fr) minmax(29rem, 1.45fr);
+    gap: .5rem 2rem;
+    align-items: center;
   }
-  article:hover,
-  .group:hover {
+  article:hover {
     border-color: var(--accent);
   }
   h2 {
@@ -487,19 +521,6 @@
     display: block;
     margin-top: 0.6rem;
   }
-  ul {
-    color: var(--ink-2);
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    font-size: 0.85rem;
-  }
-  li {
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    overflow: hidden;
-    padding: 0.18rem 0;
-  }
   .processing {
     align-self: center;
     color: var(--ink-3);
@@ -509,16 +530,23 @@
     text-align: center;
     margin: 2.5rem 0;
   }
+  @container catalog (width < 52rem) {
+    .group { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-inline-end: 1.2rem; }
+    .group :global(.vocabulary) { grid-column: auto; grid-row: auto; }
+    .identity { padding-inline-end: 2.25rem; gap: .75rem; }
+    .group-footer { padding-inline-start: 0; }
+  }
+  .groups { container: catalog / inline-size; }
   @media (max-width: 760px) {
     article {
       grid-template-columns: minmax(0, 1fr);
       gap: 0.95rem;
     }
-    article.withMenu {
+    article.title-card {
       padding-inline-end: 1.2rem;
     }
-    .withMenu .info {
-      padding-inline-end: 2.4rem;
+    .title-card .info {
+      padding-inline-end: 4.9rem;
     }
     form {
       flex-basis: 100%;
