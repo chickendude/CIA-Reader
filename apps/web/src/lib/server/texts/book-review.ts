@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { reviewReadings } from './review-phrases';
 import { analysisStale } from './analysis-stale';
 import { supportsContextReview, type ReviewLanguage } from '$lib/dictionary/context-review';
 import { lemmaGrammar } from '$lib/dictionary/grammar';
@@ -47,13 +49,22 @@ async function reviewBook(textId: string, actor: Actor, language?: ReviewLanguag
 
 type AiCheck = { id: string; version: string };
 
-function aiCheck(token: RenderedToken, status: ReviewStatus, ids: string[]): AiCheck | undefined {
-  if ((status === 'unconfirmed' || status === 'needs_review') && token.canVerifyContext
-      && token.contextVersion && token.lemmaId && !token.selectedBy && !token.ignoredHere
-      && ids.includes(token.lemmaId) && token.candidates.length > 0 && ids.length === token.candidates.length + 1
-      && token.candidates.every(c => !c.selectedBy && ids.includes(c.lemmaId))) {
-    return { id: token.id, version: token.contextVersion };
-  }
+// Splitting a phrase can change the target without changing the candidates
+// stored on its first word. Bind the queued check to the displayed span.
+function aiVersion(token: RenderedToken, end: number, ids: string[]) {
+  if (token.features.Compound !== 'Yes' && !token.candidates.some(c => c.features.Compound === 'Yes'))
+    return token.contextVersion!;
+  return createHash('sha256').update(JSON.stringify([token.contextVersion, end, [...ids].sort()])).digest('hex');
+}
+
+function aiCheck(token: RenderedToken, status: ReviewStatus, ids: string[], end: number): AiCheck | undefined {
+  if (status !== 'unconfirmed' && status !== 'needs_review') return;
+  if (!token.canVerifyContext || !token.contextVersion || !token.lemmaId || token.ignoredHere || ids.length < 2) return;
+  const available = [token, ...token.candidates];
+  if (available.some(c => c.selectedBy === 'human')) return;
+  if (ids.length !== available.length && !available.some(c => c.features.Compound === 'Yes')) return;
+  if (ids.every(id => available.some(c => c.lemmaId === id && !c.selectedBy)))
+    return { id: token.id, version: aiVersion(token, end, ids) };
 }
 
 // Take a snapshot before any checks change the filtered list or its pagination.
@@ -76,7 +87,7 @@ export async function reviewAiQueue(textId: string, actor: Actor, query: string,
       const byId = new Map(tokens?.map(token => [token.id, token]));
       for (const row of batch) {
         const token = byId.get(row.id);
-        const check = token && aiCheck(token, row.status, row.ids ?? []);
+        const check = token && aiCheck(token, row.status, row.ids ?? [], row.stop);
         if (check) checks.set(row.id, check);
       }
     }
@@ -170,7 +181,7 @@ async function renderReview(
   });
   const next = new Map<string, AiCheck>();
   for (const row of occurrences) {
-    const check = aiCheck(row.token, row.status, row.spanEntries);
+    const check = aiCheck(row.token, row.status, row.spanEntries, row.sourceEnd);
     if (check) next.set(check.id, check);
     if (next.size === 5) break;
   }
@@ -193,48 +204,65 @@ export async function reviewTokenWithAi(tokenId: string, actor: Actor, expectedV
   if (!row || !supportsContextReview(row.text.language) || !(await canReadText(actor, row.text)))
     throw new ContextChoiceError('Word not found', 404);
   const language = row.text.language;
-  const [analysis] =
-    await db.execute(sql`SELECT a.revision=d.revision AS current FROM hindi_chapter_analyses a
+  const [analysis] = await db.execute<{
+    current: boolean; spans: { last: number; stop: number; ids: string[] }[] | null;
+  }>(sql`
+    SELECT a.revision=d.revision AS current, (
+      SELECT jsonb_agg(span) FROM (
+        SELECT end_idx-1 AS last,source_end AS stop,array_agg(lemma_id) AS ids
+        FROM hindi_occurrences WHERE chapter_id=a.chapter_id AND start_idx=${row.token.idx}
+        GROUP BY end_idx,source_end
+      ) span
+    ) AS spans FROM hindi_chapter_analyses a
     JOIN hindi_dictionary_state d ON d.language=${language} WHERE a.chapter_id=${row.token.chapterId}`);
   if (!analysis?.current)
     throw new ContextChoiceError('Reprocess this chapter before verifying its entries', 409);
-  const tokens = await loadChapterTokens(row.token.chapterId, actor.id);
-  const token = tokens?.find((t) => t.id === tokenId);
-  if (expectedVersion && (token?.contextVersion !== expectedVersion || token.ignoredHere)) return null;
-  if (!token?.canVerifyContext || !token.contextVersion || !token.lemmaId)
+  const tokens = await loadChapterTokens(row.token.chapterId, actor.id) ?? [];
+  const original = tokens.find(t => t.id === tokenId);
+  const token = reviewReadings(tokens).get(tokenId);
+  // A previous queue may still refer to a word now covered by a phrase.
+  if (!original || !token || token.ignoredHere) return null;
+  if (!token.canVerifyContext || !token.contextVersion || !token.lemmaId)
     throw new ContextChoiceError('Cannot verify this occurrence', 403);
-  if (token.selectedBy === 'human' || token.candidates.some((c) => c.selectedBy === 'human'))
+  const group = token.dictionaryGroup;
+  const joined = group && !group.separated;
+  const surface = joined ? group.surface : token.surface;
+  const last = joined ? group.last : token.lastTokenIdx ?? token.idx;
+  const span = analysis.spans?.find(s => s.last === last);
+  if (!span || (expectedVersion && aiVersion(original, span.stop, span.ids) !== expectedVersion)) return null;
+  if (original.selectedBy === 'human' || original.candidates.some(c => c.selectedBy === 'human'))
     throw new ContextChoiceError('A human has already confirmed this occurrence', 409);
-  const candidates = [
-    {
-      id: token.lemmaId,
-      lemma: token.headword ?? token.surface,
-      pos: token.pos ?? '',
-      definition: token.glossDefault ?? '',
-      ...(language === 'ru' && lemmaGrammar(token)),
-    },
-    ...token.candidates.map((c) => ({
+
+  // A split or a correction can leave phrase entries on a standalone word.
+  const candidates = [token, ...token.candidates].flatMap(c => {
+    if (!c.lemmaId || !span.ids.includes(c.lemmaId)) return [];
+    return [{
       id: c.lemmaId,
-      lemma: c.headword,
-      pos: c.pos,
+      lemma: c.headword ?? surface,
+      pos: c.pos ?? '',
       definition: c.glossDefault ?? '',
       ...(language === 'ru' && lemmaGrammar(c)),
-    })),
-  ];
-  if (candidates.length < 2) throw new ContextChoiceError('This occurrence is not ambiguous', 400);
-  const context = contextPassage(tokens!, token.idx);
-  const suggestion = await suggestContext(language, { surface: token.surface, context, candidates });
+    }];
+  });
+  if (candidates.length !== span.ids.length) return null;
+  if (candidates.length < 2) {
+    if (expectedVersion || joined) return null;
+    throw new ContextChoiceError('This occurrence is not ambiguous', 400);
+  }
+  const context = contextPassage(tokens, token.idx, last);
+  const suggestion = await suggestContext(language, { surface, context, candidates });
   await saveContextChoice(
     tokenId,
     suggestion.entryIds,
     token.contextVersion,
     actor,
     suggestion,
+    span.stop,
   );
   // The batch reloads the review page once after saving its checks.
   if (expectedVersion) return { reason: suggestion.reason };
   return {
-    token: (await loadChapterTokens(token.chapterId, actor.id, row.text.id))?.find((t) => t.id === tokenId),
+    token: (await loadChapterTokens(original.chapterId, actor.id, row.text.id))?.find((t) => t.id === tokenId),
     reason: suggestion.reason,
   };
 }

@@ -17,6 +17,7 @@ const CONTEXT_CHARS_PER_SIDE = 150;
 export function contextPassage(
   tokens: { idx: number; surface: string }[],
   idx: number,
+  lastIdx = idx,
 ): string {
   const position = tokens.findIndex((token) => token.idx === idx);
   if (position < 0) return '';
@@ -27,13 +28,16 @@ export function contextPassage(
     if (before.length + surface.length > CONTEXT_CHARS_PER_SIDE) break;
     before = surface + before;
   }
+  let match = tokens[position]!.surface;
+  let next = position + 1;
+  while (next < tokens.length && tokens[next]!.idx <= lastIdx) match += tokens[next++]!.surface;
   let after = '';
-  for (let i = position + 1; i < tokens.length; i++) {
+  for (let i = next; i < tokens.length; i++) {
     const surface = tokens[i]!.surface;
     if (after.length + surface.length > CONTEXT_CHARS_PER_SIDE) break;
     after += surface;
   }
-  return `${before}【${tokens[position]!.surface}】${after}`;
+  return `${before}【${match}】${after}`;
 }
 
 const resultSchema = z.object({

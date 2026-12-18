@@ -15,6 +15,7 @@ import { seriesReviewCounts } from './review-index';
 import { reviewAiQueue, reviewCatalog, reviewPage, reviewTokenWithAi } from './book-review';
 import { persistTokens } from './in-process-dispatcher';
 import { setOccurrenceIgnored } from './ignored-occurrences';
+import { setDictionarySplit } from './hindidb';
 import { studyFrequencies } from './study-frequencies';
 import { loadChapterTokens } from './tokens';
 
@@ -213,6 +214,133 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
           eq(schema.hindiContextChoices.sourceOccurrenceId, `parhiba:${start}:${end}`)));
       expect(saved?.selectedLemmaIds).toEqual([phrase!.id]);
       expect(saved?.metadata.context_reviews).toHaveLength(1);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
+
+it.skipIf(!url)('reviews the displayed Russian phrase once and keeps standalone words independent', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback phrase fixture');
+  vi.mocked(suggestContext).mockClear();
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const [owner] = await tx.insert(schema.users).values({
+        email: randomUUID() + '@example.invalid', role: 'admin',
+      }).returning();
+      const actor = owner!;
+      const [book] = await tx.insert(schema.texts).values({
+        title: 'Podcast', ownerId: actor.id, language: 'ru', sourceType: 'paste',
+      }).returning();
+      const textId = book!.id;
+      const body = 'Да, то есть этот подкаст. Хочу есть.';
+      const [chapter] = await tx.insert(schema.textChapters).values({ textId, idx: 0, body }).returning();
+      const chapterId = chapter!.id;
+      const entries = await tx.insert(schema.lemmas).values([
+        ['то', 'PRON'], ['то', 'CCONJ'], ['есть', 'VERB'], ['быть', 'VERB'],
+        ['то́ есть', 'ADV'], ['то есть', 'CCONJ'],
+      ].map(([headword, pos]) => ({
+        headword: headword!, pos: pos!, language: 'ru' as const, script: 'Cyrl', source: 'curator' as const,
+      }))).returning();
+      const [dictionary] = await tx.select().from(schema.hindiDictionaryState)
+        .where(eq(schema.hindiDictionaryState.language, 'ru'));
+      const parts = [...body.matchAll(/\p{L}+|./gu)];
+      const parse = async (phraseCount: number) => {
+        const tokens = parts.map(([surface], idx) => {
+          const readings = surface === 'то' ? [0, 1, 4, 5].slice(0, 2 + phraseCount)
+            : surface === 'есть' ? [2, 3] : [];
+          return {
+            idx, surface, is_word: /\p{L}/u.test(surface), is_ambiguous: readings.length > 1,
+            is_oov: !readings.length && /\p{L}/u.test(surface), romanization: null, number_forms: null,
+            candidates: readings.map(i => ({
+              dictionary_id: entries[i]!.id, lemma: entries[i]!.headword, pos: entries[i]!.pos,
+              score: 1, features: i >= 4 ? { Compound: 'Yes' } : {} as Record<string, string>,
+            })),
+          };
+        });
+        await persistTokens({ chapterId, language: 'ru', tokens, analysis: {
+          revision: dictionary!.revision, parser_version: 'dictionary-ru',
+          stats: { source_words: 7, unresolved_occurrences: 4 },
+          occurrences: tokens.flatMap(t => t.candidates.map(c => ({
+            start_idx: t.idx, end_idx: t.idx + (c.features.Compound ? 3 : 1), lemma_id: c.dictionary_id,
+            source_start: parts[t.idx]!.index!, rules: [],
+            source_end: parts[t.idx]!.index! + (c.features.Compound ? 'то есть' : t.surface).length,
+          }))),
+        } });
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      };
+      const page = () => reviewPage(textId, actor, 0, '', 'uncertain', 'ru');
+      const queue = () => reviewAiQueue(textId, actor, '', 'uncertain');
+      const split = (value: boolean) => setDictionarySplit(chapterId, 3, 5, 'то есть', value, actor);
+      await parse(1);
+      // Count fresh episodes before opening a page so the fast series query runs.
+      expect(await seriesReviewCounts([textId], actor.id, '')).toMatchObject({ uncertain: 1 });
+      const initial = await page();
+      expect(initial).toMatchObject({ total: 1, occurrences: [{ surface: 'есть', token: { idx: 14 } }] });
+      expect(initial.nextAiChecks).toHaveLength(1);
+      expect(await queue()).toEqual(initial.nextAiChecks);
+      expect(await reviewPage(textId, actor, 0, 'то', 'uncertain', 'ru'))
+        .toMatchObject({ total: 0, hasAiAlternatives: false, nextAiChecks: [] });
+
+      await split(true);
+      const separated = await page();
+      expect(separated.occurrences.map(o => o.surface)).toEqual(['то', 'есть', 'есть']);
+      const beforeJoin = await queue();
+      expect(beforeJoin).toHaveLength(3);
+      await split(false);
+      for (const check of beforeJoin.slice(0, 2))
+        expect(await reviewTokenWithAi(check.id, actor, check.version)).toBeNull();
+      expect(await reviewTokenWithAi(beforeJoin[1]!.id, actor)).toBeNull();
+      expect(suggestContext).not.toHaveBeenCalled();
+
+      const inner = separated.occurrences[1]!.token;
+      // Ignoring the second word prevents a join. Removing the ignore restores the phrase.
+      await setOccurrenceIgnored(actor.id, inner.id, true);
+      expect((await page()).occurrences.map(o => o.surface)).toEqual(['то', 'есть']);
+      await setOccurrenceIgnored(actor.id, inner.id, false);
+      expect(await queue()).toEqual(initial.nextAiChecks);
+      await saveContextChoice(inner.id, [], inner.contextVersion!, actor,
+        { model: 'test', reason: 'No matching single word', outcome: 'none_fit' });
+      expect(await reviewPage(textId, actor, 0, '', 'none_fit', 'ru')).toMatchObject({ total: 0 });
+      await split(true);
+      expect(await reviewPage(textId, actor, 0, '', 'none_fit', 'ru')).toMatchObject({ total: 1 });
+      await split(false);
+      await parse(2);
+      const ambiguous = await page();
+      expect(ambiguous.occurrences.map(o => o.surface)).toEqual(['то есть', 'есть']);
+      expect(await queue()).toEqual(ambiguous.nextAiChecks);
+      expect(ambiguous.nextAiChecks).toHaveLength(2);
+      const check = ambiguous.nextAiChecks[0]!;
+      vi.mocked(suggestContext).mockResolvedValueOnce({
+        model: 'test', outcome: 'selected', entryIds: [entries[4]!.id], reason: 'Rephrasing.',
+      });
+      await reviewTokenWithAi(check.id, actor, check.version);
+      expect(suggestContext).toHaveBeenCalledTimes(1);
+      expect(suggestContext).toHaveBeenCalledWith('ru', expect.objectContaining({
+        surface: 'то есть', context: 'Да, 【то есть】 этот подкаст. Хочу есть.',
+        candidates: [expect.objectContaining({ id: entries[4]!.id }), expect.objectContaining({ id: entries[5]!.id })],
+      }));
+      const saved = await tx.select().from(schema.hindiContextChoices)
+        .where(eq(schema.hindiContextChoices.chapterId, chapterId)).orderBy(schema.hindiContextChoices.sourceStart);
+      expect(saved).toMatchObject([
+        { sourceStart: 4, sourceEnd: 11, status: 'ai_suggested' },
+        { sourceStart: 7, sourceEnd: 11, status: 'none_fit' },
+      ]);
+      expect(await queue()).toEqual(initial.nextAiChecks);
+      const standalone = initial.nextAiChecks[0]!;
+      vi.mocked(suggestContext).mockResolvedValueOnce({
+        model: 'test', outcome: 'selected', entryIds: [entries[2]!.id], reason: 'To eat.',
+      });
+      await reviewTokenWithAi(standalone.id, actor, standalone.version);
+      expect(suggestContext).toHaveBeenLastCalledWith('ru', expect.objectContaining({
+        surface: 'есть', context: 'Да, то есть этот подкаст. Хочу 【есть】.',
+      }));
+      expect(await queue()).toEqual([]);
       throw rollback;
     })).rejects.toBe(rollback);
   } finally {

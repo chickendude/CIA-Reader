@@ -161,8 +161,11 @@ export async function loadChapterTokens(
   textId?: string,
   joinStutters = true,
   sourceStartsById?: ReadonlyMap<string, number>,
+  // The review index needs the reader's grouping within its own database snapshot.
+  groupingConnection?: Pick<typeof db, 'select' | 'execute'>,
 ): Promise<RenderedToken[] | null> {
-  const tokens = (await db
+  const connection = groupingConnection ?? db;
+  const tokens = (await connection
     .select({
       ...getTableColumns(schema.textTokens),
       ignoredHere: viewerId ? sql<boolean>`EXISTS (
@@ -183,7 +186,7 @@ export async function loadChapterTokens(
   // cheap.
   const correctionsByTokenId = new Map<string, TokenCorrection>();
   if (viewerId && tokens.length > 0) {
-    const corrRows = (await db
+    const corrRows = (await connection
       .select()
       .from(schema.tokenCorrections)
       .where(
@@ -198,7 +201,7 @@ export async function loadChapterTokens(
     for (const r of corrRows) correctionsByTokenId.set(r.tokenId, r);
   }
 
-  const [analysis] = await db.select({
+  const [analysis] = await connection.select({
     language: schema.texts.language,
     dictionarySplits: schema.textChapters.dictionarySplits,
     stale: sql<boolean>`${schema.hindiChapterAnalyses.revision} IS DISTINCT FROM
@@ -215,14 +218,14 @@ export async function loadChapterTokens(
   // A dictionary save can supply a headword or an attested form for words the
   // stored analysis missed. Resolve them before the normal viewer-specific joins.
   const liveMatches = new Set<string>();
-  if (analysis && (analysis.stale || !analysis.hasAnalysis)) {
+  if (!groupingConnection && analysis && (analysis.stale || !analysis.hasAnalysis)) {
     const language = analysis.language;
     const missing = tokens.filter((t) =>
       t.isWord && t.isOov && !t.lemmaId && !correctionsByTokenId.has(t.id),
     );
     const surfaces = [...new Set(missing.map((t) => t.surface))];
     if (surfaces.length) {
-      const rows = await db.execute<{ surface: string; id: string }>(sql`
+      const rows = await connection.execute<{ surface: string; id: string }>(sql`
         SELECT surface,id FROM (${liveDictionaryMatches(sql`
           SELECT ${language}::language AS language, jsonb_array_elements_text(${JSON.stringify(surfaces)}::jsonb) AS surface
         `)}) matched ORDER BY surface,exact DESC,id`);
@@ -271,8 +274,8 @@ export async function loadChapterTokens(
   // renders 'unknown'. We still return the tokens so they can be
   // displayed.
   const statusByLemma = new Map<string, UserKnownLemma['status']>();
-  if (viewerId && lemmaIds.length > 0) {
-    const rows = (await db
+  if (!groupingConnection && viewerId && lemmaIds.length > 0) {
+    const rows = (await connection
       .select()
       .from(schema.userKnownLemmas)
       .where(
@@ -316,7 +319,7 @@ export async function loadChapterTokens(
     headword: string;
   }> = [];
   if (lemmaIds.length > 0) {
-    const lemmaRows = (await db
+    const lemmaRows = (await connection
       .select({
         id: schema.lemmas.id,
         language: schema.lemmas.language,
@@ -366,8 +369,8 @@ export async function loadChapterTokens(
   // viewers and lemmas without a personal row simply leave
   // `personalGloss` null below.
   const personalGlossByLemma = new Map<string, string>();
-  if (viewerId && lemmaIds.length > 0) {
-    const personalRows = (await db
+  if (!groupingConnection && viewerId && lemmaIds.length > 0) {
+    const personalRows = (await connection
       .select({
         targetId: schema.translations.targetId,
         body: schema.translations.body,
@@ -399,7 +402,7 @@ export async function loadChapterTokens(
   if (lemmaHeadwords.length > 0) {
     const headwords = Array.from(new Set(lemmaHeadwords.map((l) => l.headword)));
     const languages = Array.from(new Set(lemmaHeadwords.map((l) => l.language)));
-    const siblingRows = (await db
+    const siblingRows = (await connection
       .select({
         language: schema.lemmas.language,
         headword: schema.lemmas.headword,
@@ -433,8 +436,8 @@ export async function loadChapterTokens(
   }
 
   const choices = analysis?.hasAnalysis
-    ? await loadContextChoices(chapterId, sourceStartsById && [...sourceStartsById.values()]) : new Map();
-  const canVerifyContext = analysis?.hasAnalysis && !analysis.stale && supportsContextReview(analysis.language)
+    ? await loadContextChoices(chapterId, sourceStartsById && [...sourceStartsById.values()], connection) : new Map();
+  const canVerifyContext = !groupingConnection && analysis?.hasAnalysis && !analysis.stale && supportsContextReview(analysis.language)
     ? await canVerifyContextChoice(chapterId, viewerId) : false;
   const bookFrequencies = textId ? await lemmaBookFrequencies(textId, lemmaIds, viewerId ?? undefined) : undefined;
   let sourceOffset = 0;
@@ -542,7 +545,7 @@ export async function loadChapterTokens(
       ...(correction?.chosenLemmaId && { correctedByViewer: true }),
       ...(viewerId && t.isWord && { ignoredHere: t.ignoredHere }),
       canVerifyContext: canVerifyContext && !liveMatches.has(t.id),
-      contextVersion: contextVersion(t.lemmaCandidates.flatMap(c=>c.lemmaId?[c.lemmaId]:[]),choice),
+      contextVersion: groupingConnection ? undefined : contextVersion(t.lemmaCandidates.flatMap(c=>c.lemmaId?[c.lemmaId]:[]),choice),
       selectedBy: effectiveLemmaId ? choice?.selectedOrigins[effectiveLemmaId] : undefined,
       selectionStatus: choice?.status,
       id: t.id,
@@ -582,7 +585,7 @@ export async function loadChapterTokens(
   ]);
   if (analysis?.hasAnalysis && grouped.some(t => t.features.Compound === 'Yes' ||
     t.candidates.some(c => c.features.Compound === 'Yes'))) {
-    const compounds = await db.execute<{ start_idx: number; end_idx: number; source_start: number; source_end: number; lemma_id: string }>(sql`
+    const compounds = await connection.execute<{ start_idx: number; end_idx: number; source_start: number; source_end: number; lemma_id: string }>(sql`
       SELECT start_idx, max(end_idx)::int end_idx, min(source_start)::int source_start, max(source_end)::int source_end, lemma_id FROM hindi_occurrences
       WHERE chapter_id=${chapterId} AND end_idx > start_idx + 1
       GROUP BY start_idx, lemma_id`);
@@ -602,7 +605,7 @@ export async function loadChapterTokens(
       const merge = saved.get(token.idx);
       if (merge?.surface === token.surface) token.confirmedMerge = merge;
     }
-    const options = await findHindiMerges(db, grouped);
+    const options = await findHindiMerges(connection, grouped);
     if (options.length) {
       for (const t of grouped) {
         if (!t.isWord) continue;
