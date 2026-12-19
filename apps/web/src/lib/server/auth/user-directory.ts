@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import type { LanguageCode } from '@ciareader/shared-types';
 import { accountColumns, groupColumns, resolveSort } from '$lib/moderation/directory-sort';
 import { error } from '@sveltejs/kit';
 import { db, schema } from '../db/index.js';
@@ -63,6 +64,9 @@ export async function listUsers(filters: Filters) {
   const order = filters.sort.direction === 'ascending' ? asc : desc;
   const accounts = await db.select({
     id: users.id, email: users.email, displayName: users.displayName, role: users.role,
+    languages: sql<LanguageCode[]>`coalesce((
+      select json_agg(g.language order by g.language) from curator_languages g where g.user_id = ${users.id}
+    ), '[]'::json)`,
     createdAt: users.createdAt, emailVerifiedAt: users.emailVerifiedAt, onboardedAt: users.onboardedAt,
     linksCreated, textsWithProgress,
   }).from(users).where(where)

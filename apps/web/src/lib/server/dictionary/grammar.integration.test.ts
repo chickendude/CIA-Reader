@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { emptyDraft } from '$lib/dictionary/workshop';
 import type { DB } from '../db/index';
 import * as schema from '../db/schema';
-import { draftInputFor, getWorkshopWord, saveDraft, searchWorkshop } from './workshop';
+import { draftInputFor, getWorkshopWord, previewDraft, saveDraft, searchWorkshop } from './workshop';
 import { listDictionaryLemmas } from './browse';
 import { buildDictionaryExport } from './export';
 import { liveDictionaryMatches } from './live-matches';
@@ -35,6 +35,38 @@ it('validates properties for the selected language and part of speech', () => {
   expect(ru.safeParse({ ...noun, pos: 'PROPN', gender: 'common' }).success).toBe(true);
 });
 
+const channel = {
+  ...emptyDraft('юту́б-кана́л'),
+  gender: 'masculine', animacy: 'inanimate', paradigm: 'ru-noun-m-inanimate-y',
+  alternatives: ['YouTube-канал', 'канал на ютубе'],
+} as const;
+
+it('declines the head noun in each spelling and keeps each case in the inventory', async () => {
+  const draft = draftInputFor('ru').parse(channel);
+  const { forms, inventory } = await previewDraft('ru', draft, true);
+  const cases = [
+    ['Nominative', 'канал', 'каналы'],
+    ['Genitive', 'канала', 'каналов'],
+    ['Dative', 'каналу', 'каналам'],
+    ['Accusative', 'канал', 'каналы'],
+    ['Instrumental', 'каналом', 'каналами'],
+    ['Prepositional', 'канале', 'каналах'],
+  ] as const;
+  const spellings = (noun: string) => [
+    'юту́б-' + noun.replace('канал', 'кана́л'), 'YouTube-' + noun, noun + ' на ютубе',
+  ];
+  expect(inventory?.slots).toMatchObject(cases.flatMap(([name, sg, pl]) => [
+    { label: name + ' singular', forms: spellings(sg) },
+    { label: name + ' plural', forms: spellings(pl) },
+  ]));
+  expect(Object.keys(forms)).toHaveLength(30);
+  expect(new Set(Object.keys(forms))).toEqual(new Set(inventory!.slots.flatMap(slot => slot.forms)));
+  const excluded = await previewDraft('ru', { ...draft, excluded: ['ЮТУБ-КАНАЛАМИ'] }, false);
+  expect(excluded.forms).not.toHaveProperty('юту́б-кана́лами');
+  expect(excluded.forms).toHaveProperty('YouTube-каналами');
+  await expect(previewDraft('ru', { ...draft, animacy: 'animate' }, false)).rejects.toMatchObject({ status: 400 });
+});
+
 const url = process.env.DICTIONARY_TEST_DATABASE_URL;
 it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader and export', async () => {
   if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
@@ -47,6 +79,10 @@ it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader an
       const [actor] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid' }).returning();
       const save = (draft: ReturnType<typeof emptyDraft>) =>
         saveDraft(draftInputFor('ru').parse(draft), actor!.id, 'ru');
+      const channelId = await save(draftInputFor('ru').parse(channel));
+      expect((await getWorkshopWord(channelId, 'ru')).draft.paradigm).toBe(channel.paradigm);
+      for (const form of ['ютуб-каналами', 'YouTube-каналов', 'канале на ютубе'])
+        expect((await searchWorkshop('ru', form, 5)).map(row => row.id)).toContain(channelId);
       const common = { gender: 'common', animacy: 'animate' } as const;
       const id = await save({
         ...emptyDraft('тест-сирота́'), ...common,

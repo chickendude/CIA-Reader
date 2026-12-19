@@ -9,6 +9,7 @@
   import { workshop as send } from '$lib/dictionary/workshop-client';
   import {
     type Draft,
+    type Inventory,
     type WorkshopWord as Word,
     type Match,
     type ReviewItem,
@@ -69,8 +70,21 @@
   let alternativeHeadwordsText = $state<string | null>(null);
   let otherFormsText = $state<string | null>(null);
   let addPOS = $state('VERB');
-  const patterns = $derived(profile.patterns(draft.lemma, draft.pos, word.draft.paradigm));
-  const selectedForms = $derived(Object.keys(preview));
+  const patterns = $derived(profile.patterns(draft.lemma, draft.pos, word.draft.paradigm, draft));
+  let declension = $state<Inventory | undefined>();
+  const rows = $derived.by(() => {
+    const slots = declension?.slots;
+    if (!slots || declension?.paradigm !== draft.paradigm || declension.lemma !== draft.lemma) return [];
+    return slots.filter(s => s.id.endsWith('-sg')).map(singular => ({
+      name: singular.label.replace(/ singular$/, ''),
+      singular: singular.forms,
+      plural: slots.find(s => s.id === singular.id.replace(/-sg$/, '-pl'))?.forms ?? [],
+    }));
+  });
+  const extraForms = $derived.by(() => {
+    const shown = new Set(rows.flatMap(row => [...row.singular, ...row.plural]));
+    return Object.keys(preview).filter(form => !shown.has(form));
+  });
   const split = (s: string, delim: RegExp) => [
     ...new Set(
       s
@@ -81,7 +95,7 @@
   ];
   function identity() {
     draft.lemma = draft.lemma.normalize('NFC');
-    if (!profile.patterns(draft.lemma, draft.pos, '').some((p) => p.id === draft.paradigm))
+    if (!profile.patterns(draft.lemma, draft.pos, '', draft).some((p) => p.id === draft.paradigm))
       draft.paradigm = 'invariant';
     preserveReviewedForms();
   }
@@ -104,17 +118,19 @@
     const timer = setTimeout(async () => {
       if (!d.lemma.trim()) {
         preview = {};
+        declension = undefined;
         previewError = '';
         return;
       }
       try {
-        const r = await workshop<{ forms: Record<string, string[]> }>(
+        const r = await workshop<{ forms: Record<string, string[]>; inventory?: Inventory }>(
           'preview',
-          { draft: d, inventory: false },
+          { draft: d, inventory: language === 'ru' && d.paradigm !== 'invariant' },
           ctrl.signal,
         );
         if (ctrl.signal.aborted) return;
         preview = r.forms;
+        declension = r.inventory;
         previewError = '';
       } catch (e) {
         if (!ctrl.signal.aborted) previewError = (e as Error).message;
@@ -294,7 +310,7 @@
       ></label
     >
     {#if grammar?.gender}
-      <label>Gender<select bind:value={draft.gender}>
+      <label>Gender<select bind:value={() => draft.gender, (gender) => { draft = { ...draft, gender }; identity(); }}>
         <option value={null}>Unspecified</option>
         {#each grammar.gender as gender}
           <option value={gender}>{genderLabels[gender]} ({gender})</option>
@@ -302,7 +318,7 @@
       </select></label>
     {/if}
     {#if grammar?.animacy}
-      <label>Animacy<select bind:value={draft.animacy}>
+      <label>Animacy<select bind:value={() => draft.animacy, (animacy) => { draft = { ...draft, animacy }; identity(); }}>
         <option value={null}>Unspecified</option>
         {#each grammar.animacy as value}<option {value}>{value}</option>{/each}
       </select></label>
@@ -396,7 +412,7 @@
     <nav>
       {#each patterns as p}<label class="check"
           ><input type="radio" checked={draft.paradigm === p.id} name="inflection-pattern" value={p.id}
-          onchange={() => { draft.paradigm = p.id; preserveReviewedForms(); }} />{p.label}</label
+          onchange={() => { draft = { ...draft, paradigm: p.id }; preserveReviewedForms(); }} />{p.label}</label
         >{/each}
     </nav>
     {#if savedPatterns.length}
@@ -410,19 +426,41 @@
       </div>{/if}
     {/if}
   </fieldset>
-  <div class="chips" lang={language} dir="auto">
-    {#each selectedForms as f}<button
+  {#snippet spelling(f: string)}
+    <button
         disabled={f === draft.lemma || draft.alternatives.includes(f)}
         title={'Exclude ' + f}
         onclick={() => (draft.excluded = [...new Set([...draft.excluded, f])])}>{f}</button
-      >{/each}
+      >
+  {/snippet}
+  {#if rows.length}
+    <table aria-label="Declension">
+      <thead><tr><th scope="col">Case</th><th scope="col">Singular</th><th scope="col">Plural</th></tr></thead>
+      <tbody>
+        {#each rows as row}
+          <tr>
+            <th scope="row">{row.name}</th>
+            {#each [row.singular, row.plural] as forms}
+              <td lang="ru"><div class="chips">
+                {#each forms as form}
+                  {#if Object.hasOwn(preview, form)}{@render spelling(form)}{/if}
+                {/each}
+              </div></td>
+            {/each}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  <div class="chips" lang={language} dir="auto">
+    {#each extraForms as f}{@render spelling(f)}{/each}
     {#each draft.excluded as f}<button
         title={'Restore ' + f}
         onclick={() => (draft.excluded = draft.excluded.filter((x) => x !== f))}
         ><s>{f}</s> ↶</button
       >{/each}
   </div>
-  {#if observed && !selectedForms.includes(observed)}<p>
+  {#if observed && !Object.hasOwn(preview, observed)}<p>
       Observed form <strong lang={language} dir="auto">{observed}</strong>
       <button
         onclick={() => {
@@ -556,6 +594,26 @@
   }
   .chips button {
     padding: 0.15rem 0.45rem;
+  }
+  table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+  th, td {
+    text-align: start;
+    padding: 0.35rem 0.15rem;
+    border-bottom: 1px solid var(--rule);
+    overflow-wrap: anywhere;
+  }
+  td .chips {
+    margin: 0;
+    gap: 0.25rem;
+  }
+  td button:disabled {
+    opacity: 1;
+    border-color: transparent;
   }
   .result {
     display: block;

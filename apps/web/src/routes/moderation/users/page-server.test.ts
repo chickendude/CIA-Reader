@@ -3,6 +3,12 @@ import { expect, it, vi } from 'vitest';
 import { deleteReviewedUsers, listUsers, reviewDeletion } from '$lib/server/auth/user-directory.js';
 import { actions, load } from './+page.server.js';
 import { blockNetwork, networkKey, unblockNetwork } from '$lib/server/auth/user-networks.js';
+import { LastAdminError, setUserRole } from '$lib/server/dictionary/admin.js';
+
+vi.mock('$lib/server/dictionary/admin.js', async importOriginal => ({
+  ...await importOriginal<typeof import('$lib/server/dictionary/admin.js')>(),
+  setUserRole: vi.fn(),
+}));
 
 vi.mock('$lib/server/auth/user-networks.js', async importOriginal => ({
   ...await importOriginal<typeof import('$lib/server/auth/user-networks.js')>(),
@@ -41,6 +47,47 @@ function post(role: string, fields = new URLSearchParams()) {
     request: new Request(url, { method: 'POST', body: fields }),
   } as unknown as Parameters<typeof actions.delete>[0];
 }
+
+const user = 'f0aa81e7-ad9b-4927-a72a-b4d63c5f3027';
+
+it('only accepts valid permission changes from admins', async () => {
+  const valid = { user, previousRole: 'user', role: 'curator' };
+  await expect(actions.access(post('curator', new URLSearchParams(valid)))).rejects.toMatchObject({ status: 403 });
+  const self = post('admin', new URLSearchParams(valid));
+  self.locals.user!.id = user;
+  expect(await actions.access(self)).toMatchObject({ status: 403 });
+  const invalid: Record<string, string>[] = [{ user: '' }, { role: 'staff' }, { language: 'unknown' }, { role: 'admin', language: 'hi' }];
+  for (const field of invalid) {
+    const values = new URLSearchParams({ ...valid, ...field });
+    expect(await actions.access(post('admin', values))).toMatchObject({ status: 400 });
+  }
+  expect(setUserRole).not.toHaveBeenCalled();
+});
+
+it('saves the role and selected languages together, including clearing all grants', async () => {
+  const fields = new URLSearchParams({ user, previousRole: 'user', role: 'curator', language: 'hi' });
+  fields.append('language', 'ru');
+  expect(await actions.access(post('admin', fields))).toMatchObject({ notice: 'Permissions saved.' });
+  expect(setUserRole).toHaveBeenCalledWith(user, 'curator', {
+    adminId: 'moderator', previousRole: 'user', previousLanguages: [], languages: ['hi', 'ru'],
+  });
+  fields.set('previousRole', 'curator');
+  fields.append('previousLanguage', 'hi');
+  fields.append('previousLanguage', 'ru');
+  fields.delete('language');
+  await actions.access(post('admin', fields));
+  expect(setUserRole).toHaveBeenLastCalledWith(user, 'curator', {
+    adminId: 'moderator', previousRole: 'curator', previousLanguages: ['hi', 'ru'], languages: [],
+  });
+});
+
+it('returns the last admin error to the permission editor', async () => {
+  vi.mocked(setUserRole).mockRejectedValueOnce(new LastAdminError());
+  const fields = new URLSearchParams({ user, previousRole: 'admin', role: 'user' });
+  expect(await actions.access(post('admin', fields))).toMatchObject({
+    status: 409, data: { message: 'At least one admin must remain.' },
+  });
+});
 
 it('rejects direct delete and review submissions from a curator', async () => {
   await expect(actions.delete(post('curator'))).rejects.toMatchObject({ status: 403 });

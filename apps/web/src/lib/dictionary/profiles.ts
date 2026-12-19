@@ -1,21 +1,24 @@
 import type { LanguageCode } from '@ciareader/shared-types';
-import { genders, animacies, aspects, motions, type GrammarChoices } from './grammar';
+import { genders, animacies, aspects, motions, type GrammarChoices, type LemmaGrammar } from './grammar';
+import { russianPatterns } from './russian-patterns';
 import { reviewHref } from './context-review';
 import { hindiPatterns, normalizeHindiForm } from './hindi-patterns';
 import { partsOfSpeech, type Inventory } from './workshop';
 import { relatedWord, russianCounterparts, type RelationRule } from './relations';
 
+export type PatternOptions = LemmaGrammar & { alternatives?: string[] };
+
 export interface DictionaryPattern {
   id: string;
   label: string;
-  applies: (lemma: string, pos: string) => boolean;
-  forms: (lemma: string) => string[];
-  slots?: (lemma: string) => { id: string; label: string; forms?: string[] }[];
+  applies: (lemma: string, pos: string, grammar?: LemmaGrammar) => boolean;
+  forms: (lemma: string, options?: PatternOptions) => string[];
+  slots?: (lemma: string, options?: PatternOptions) => { id: string; label: string; forms?: string[] }[];
 }
 
 interface DictionaryProfile {
   relations: RelationRule[];
-  patterns: (lemma: string, pos: string, current: string) => { id: string; label: string }[];
+  patterns: (lemma: string, pos: string, current: string, grammar?: LemmaGrammar) => { id: string; label: string }[];
   normalize: (word: string) => string;
   partsOfSpeech: Record<string, string>;
   grammar: Record<string, GrammarChoices>;
@@ -29,8 +32,8 @@ interface DictionaryProfile {
   negativeVariants?: readonly string[];
   reviewHref?: (from: URL, textId?: string) => string;
   preferenceKey?: string;
-  inventory: (lemma: string, pos: string, paradigm: string) => Inventory;
-  generate: (lemma: string, pos: string, paradigm: string) => string[];
+  inventory: (lemma: string, pos: string, paradigm: string, options?: PatternOptions) => Inventory;
+  generate: (lemma: string, pos: string, paradigm: string, options?: PatternOptions) => string[];
 }
 
 export function savedFormProfile(rules: DictionaryPattern[] = []): DictionaryProfile {
@@ -46,17 +49,17 @@ export function savedFormProfile(rules: DictionaryPattern[] = []): DictionaryPro
     partsOfSpeech: Object.fromEntries(
       Object.entries(partsOfSpeech).filter(([pos]) => pos !== 'VBASE' && pos !== 'ONOM'),
     ),
-    patterns: (lemma, pos, current) => [
+    patterns: (lemma, pos, _current, grammar) => [
       { id: 'invariant', label: 'No generated forms' },
-      ...rules.filter((rule) => rule.id === current || rule.applies(lemma, pos)),
+      ...rules.filter((rule) => rule.applies(lemma, pos, grammar)),
     ],
-    inventory: (lemma, pos, paradigm) => ({
+    inventory: (lemma, pos, paradigm, options) => ({
       version: '1',
       lemma,
       pos,
       paradigm,
       slots: (
-        rules.find((rule) => rule.id === paradigm && rule.applies(lemma, pos))?.slots?.(lemma) ?? []
+        rules.find((rule) => rule.id === paradigm && rule.applies(lemma, pos, options))?.slots?.(lemma, options) ?? []
       ).map(({ id, label, forms = [] }) => ({
         id,
         label,
@@ -65,11 +68,11 @@ export function savedFormProfile(rules: DictionaryPattern[] = []): DictionaryPro
         applicability: 'unknown',
       })),
     }),
-    generate: (lemma, pos, paradigm) => {
+    generate: (lemma, pos, paradigm, options) => {
       if (paradigm === 'invariant') return [];
-      const rule = rules.find((rule) => rule.id === paradigm && rule.applies(lemma, pos));
+      const rule = rules.find((rule) => rule.id === paradigm && rule.applies(lemma, pos, options));
       if (!rule) throw new Error('Choose a pattern for this part of speech and spelling');
-      return rule.forms(lemma);
+      return rule.forms(lemma, options);
     },
   };
 }
@@ -81,7 +84,7 @@ const russianVerb = { aspect: aspects, motion: motions };
 
 const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
   ru: {
-    ...savedForms,
+    ...savedFormProfile(russianPatterns),
     reviewHref: (from, textId) => reviewHref('ru', from, textId),
     relations: [...russianCounterparts, relatedWord],
     grammar: { NOUN: russianNoun, PROPN: russianNoun, VERB: russianVerb, AUX: russianVerb },

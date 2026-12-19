@@ -4,6 +4,7 @@
   import { enhance } from '$app/forms';
   import { accountColumns, groupColumns, activeDirection } from '$lib/moderation/directory-sort';
   import ReviewDeletion from './ReviewDeletion.svelte';
+  import UserPermissions from './UserPermissions.svelte';
   import Button from '$lib/components/input/Button.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
@@ -53,18 +54,19 @@
     const url = new URL(href({ page: String(filters.page) }), page.url);
     return `?/${action}&${url.searchParams}`;
   }
+  function selectable(form: HTMLFormElement) {
+    return Array.from(form.elements).filter((el): el is HTMLInputElement => el.hasAttribute('data-selectable'));
+  }
   function selectPage(event: Event) {
     const checkbox = event.currentTarget as HTMLInputElement;
-    for (const input of checkbox.form!.querySelectorAll<HTMLInputElement>('[data-selectable]')) {
-      input.checked = checkbox.checked;
-    }
+    for (const input of selectable(checkbox.form!)) input.checked = checkbox.checked;
   }
   function syncSelectPage(event: Event) {
-    const box = event.target as HTMLInputElement;
-    if (!box.hasAttribute('data-selectable') || !box.form) return;
-    const all = box.form.elements.namedItem('selectPage') as HTMLInputElement;
-    const selected = box.form.querySelectorAll('[data-selectable]:checked').length;
-    all.checked = selected === box.form.querySelectorAll('[data-selectable]').length;
+    const form = (event.currentTarget as HTMLInputElement).form!;
+    const all = form.elements.namedItem('selectPage') as HTMLInputElement;
+    const boxes = selectable(form);
+    const selected = boxes.filter(box => box.checked).length;
+    all.checked = selected === boxes.length;
     all.indeterminate = selected > 0 && !all.checked;
   }
   function groupHref(network: string) { return href({ view: null, network, groupOrder: null }); }
@@ -84,7 +86,7 @@
   <thead><tr>
     <th scope="col" class="select-column">
       {#key page.url.search}
-        <input type="checkbox" name="selectPage" aria-label="Select page" title="Select page" onchange={selectPage} />
+        <input type="checkbox" form="review-deletion" name="selectPage" aria-label="Select page" title="Select page" onchange={selectPage} />
       {/key}
     </th>
     {#each columns as column (column.key)}
@@ -180,12 +182,14 @@
       </details>
     {/if}
     <p class="count">{data.total.toLocaleString('en-US')} {filters.grouped ? (data.total === 1 ? 'IP group' : 'IP groups') : (data.total === 1 ? 'user' : 'users')}</p>
-    <form method="post" action={actionUrl('review')} use:enhance onchange={syncSelectPage}>
+    <form id="review-deletion" method="post" action={actionUrl('review')} use:enhance>
       {#if data.total}
         <div class="controls select-controls">
           <Button type="submit">Review deletion</Button>
         </div>
       {/if}
+    </form>
+    <div class="directory">
       {#if 'groups' in data && data.groups}
         {#if data.groups.length}
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -196,7 +200,7 @@
                 <tbody>
                   {#each data.groups as group (group.network)}
                     <tr>
-                      <td>{#if group.members}<input type="checkbox" data-selectable name="network" value={group.network} aria-label={'Select ' + networkLabel(group.network)} />{/if}</td>
+                      <td>{#if group.members}<input type="checkbox" form="review-deletion" data-selectable onchange={syncSelectPage} name="network" value={group.network} aria-label={'Select ' + networkLabel(group.network)} />{/if}</td>
                       <td><a href={groupHref(group.network)}>{networkLabel(group.network)}</a></td>
                       <td>{group.members}</td>
                       <td>{group.signups}</td>
@@ -221,12 +225,20 @@
                   <tr>
                     <td>
                       {#if account.role !== 'admin'}
-                        <input type="checkbox" data-selectable name="user" value={account.id} aria-label={'Select ' + account.email} />
+                        <input type="checkbox" form="review-deletion" data-selectable onchange={syncSelectPage} name="user" value={account.id} aria-label={'Select ' + account.email} />
                       {/if}
                     </td>
                     <td class="identity">{account.email}</td>
                     <td class="identity">{account.displayName ?? ''}</td>
-                    <td>{account.role}</td>
+                    <td>
+                      {#if account.role === 'admin'}
+                        Admin
+                      {:else}
+                        {#key account.role + '/' + account.languages.join(',')}
+                          <UserPermissions {account} action={actionUrl('access')} />
+                        {/key}
+                      {/if}
+                    </td>
                     <td>{@render timestamp(account.createdAt)}</td>
                     <td>{@render status(!!account.emailVerifiedAt, account.emailVerifiedAt ? 'Email verified' : 'Email unverified')}</td>
                     <td>{@render status(!!account.onboardedAt, account.onboardedAt ? 'Onboarding complete' : 'Onboarding incomplete')}</td>
@@ -248,7 +260,7 @@
           </table>
         </div>
       {:else}<p>No users match these filters.</p>{/if}
-    </form>
+    </div>
     <Pagination offset={data.offset} limit={data.limit} total={data.total} hrefFor={offset => href({ page: String(Math.floor(offset / data.limit) + 1) })} />
   {/if}
 </PageLayout>

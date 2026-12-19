@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { emptyDraft } from '$lib/dictionary/workshop';
+import { dictionaryProfile } from '$lib/dictionary/profiles';
 import { workshop } from '$lib/dictionary/workshop-client';
 import WorkshopEditor from './WorkshopEditor.svelte';
 
@@ -85,6 +86,43 @@ it('shows the pattern word list without a separate inflected forms section', asy
   expect(screen.queryByText('Inflected forms')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('textbox', { name: 'Other forms' })).toBeTruthy();
+});
+
+it('offers a compatible Russian noun pattern and clears it if the grammar changes', async () => {
+  const draft = { ...emptyDraft('юту́б-кана́л'), gender: 'masculine', animacy: 'inanimate' } as const;
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const pattern = screen.getByRole('radio', { name: /канал, каналы/ }) as HTMLInputElement;
+  expect(pattern.checked).toBe(false);
+  await fireEvent.click(pattern);
+  expect(pattern.checked).toBe(true);
+  await fireEvent.change(screen.getByRole('combobox', { name: 'Gender' }), { target: { value: 'feminine' } });
+  expect(screen.queryByRole('radio', { name: /канал, каналы/ })).toBeNull();
+  expect((screen.getByRole('radio', { name: 'No generated forms' }) as HTMLInputElement).checked).toBe(true);
+});
+
+it('previews both numbers for all six cases, keeping excluded forms restorable', async () => {
+  const draft = {
+    ...emptyDraft('земля́'), gender: 'feminine' as const, animacy: 'inanimate' as const,
+    paradigm: 'ru-noun-f-lya', excluded: ['земе́ль'],
+  };
+  const profile = dictionaryProfile('ru');
+  const inventory = profile.inventory(draft.lemma, draft.pos, draft.paradigm, draft);
+  const forms = Object.fromEntries(inventory.slots.flatMap(slot => slot.forms)
+    .filter(form => !draft.excluded.includes(form)).map(form => [form, ['pattern']]));
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const table = await screen.findByRole('table', { name: 'Declension' });
+  expect(table.querySelectorAll('td')).toHaveLength(12);
+  expect(table.querySelectorAll('tbody tr')[1]?.textContent).toContain('земли́');
+  expect(table.textContent).not.toContain('земе́ль');
+  expect(screen.getByTitle('Restore земе́ль')).toBeTruthy();
 });
 
 it('edits Russian noun and verb properties independently', async () => {

@@ -28,6 +28,8 @@ function makeSelectChain() {
   chain.from = vi.fn(() => chain);
   chain.where = vi.fn(() => chain);
   chain.limit = vi.fn(() => chain);
+  chain.orderBy = vi.fn(() => chain);
+  chain.for = vi.fn(() => chain);
   chain.then = (resolve: (v: unknown) => unknown) => resolve(nextStaged());
   return chain;
 }
@@ -87,6 +89,7 @@ const deleteFn = vi.fn(() => makeDeleteChain());
 
 vi.mock('../db/index.js', () => ({
   db: {
+    transaction<T>(run: (tx: unknown) => Promise<T>) { return run(this); },
     select: () => selectFn(),
     update: () => updateFn(),
     insert: () => insertFn(),
@@ -105,6 +108,7 @@ vi.mock('../db/index.js', () => ({
 }));
 
 const {
+  AccessChangedError,
   LastAdminError,
   UserNotFoundError,
   grantCuratorLanguage,
@@ -153,8 +157,7 @@ describe('setUserRole', () => {
   });
 
   it('allows demoting an admin when other admins exist', async () => {
-    stage([{ id: 'a1', role: 'admin' }]); // existing user
-    stage([{ id: 'a1' }, { id: 'a2' }]); // countAdmins -> 2
+    stage([{ id: 'a1', role: 'admin' }, { id: 'a2', role: 'admin' }]);
     stage([{ id: 'a1', email: 'a@b', role: 'curator', updatedAt: new Date() }]);
     const updated = await setUserRole('a1', 'curator');
     expect(updated.role).toBe('curator');
@@ -162,18 +165,50 @@ describe('setUserRole', () => {
 
   it('refuses to demote the very last admin', async () => {
     stage([{ id: 'a1', role: 'admin' }]);
-    stage([{ id: 'a1' }]); // countAdmins -> 1
     await expect(setUserRole('a1', 'user')).rejects.toBeInstanceOf(LastAdminError);
     expect(updateFn).not.toHaveBeenCalled();
   });
 
-  it('does NOT count admins when the target role is admin (no demotion)', async () => {
+  it('promotes a user to admin', async () => {
     stage([{ id: 'u1', role: 'user' }]);
     stage([{ id: 'u1', email: 'a@b', role: 'admin', updatedAt: new Date() }]);
     const updated = await setUserRole('u1', 'admin');
     expect(updated.role).toBe('admin');
-    // Exactly one SELECT (the user lookup) — no countAdmins select.
     expect(calls.filter((c) => c.kind === 'select')).toHaveLength(1);
+  });
+
+  it('updates only changed grants and preserves existing attribution', async () => {
+    stage([{ id: 'a', role: 'admin' }, { id: 'u', role: 'curator' }]);
+    stage([{ language: 'hi' }, { language: 'mr' }]);
+    stage([{ id: 'u' }]);
+    stage([{ id: 'u', role: 'curator' }]);
+    await setUserRole('u', 'curator', {
+      adminId: 'a', previousRole: 'curator', previousLanguages: ['mr', 'hi'], languages: ['hi', 'ru'],
+    });
+    expect(deleteFn).toHaveBeenCalledTimes(1);
+    expect(insertFn).toHaveBeenCalledTimes(1);
+    expect(calls.find(c => c.kind === 'insert')?.values).toEqual({ userId: 'u', language: 'ru', grantedBy: 'a' });
+  });
+
+  it('protects admin accounts even if a directory form reports an old role', async () => {
+    stage([{ id: 'a', role: 'admin' }, { id: 'other', role: 'admin' }]);
+    await expect(setUserRole('other', 'user', {
+      adminId: 'a', previousRole: 'curator', previousLanguages: [], languages: [],
+    })).rejects.toThrow('Admin accounts are read-only here.');
+    expect(updateFn).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale permissions and rechecks the acting admin before editing', async () => {
+    const edit = { adminId: 'a', previousRole: 'curator' as const, previousLanguages: [], languages: [] };
+    stage([{ id: 'u', role: 'curator' }]);
+    await expect(setUserRole('u', 'curator', edit)).rejects.toThrow('Admin role required');
+    stage([{ id: 'a', role: 'admin' }, { id: 'u', role: 'user' }]);
+    await expect(setUserRole('u', 'curator', edit)).rejects.toBeInstanceOf(AccessChangedError);
+    stage([{ id: 'a', role: 'admin' }, { id: 'u', role: 'curator' }]);
+    stage([{ language: 'ru' }]);
+    await expect(setUserRole('u', 'curator', edit)).rejects.toBeInstanceOf(AccessChangedError);
+    expect(updateFn).not.toHaveBeenCalled();
+    expect(deleteFn).not.toHaveBeenCalled();
   });
 });
 

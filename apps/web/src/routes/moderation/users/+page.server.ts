@@ -1,5 +1,8 @@
 import { error, fail } from '@sveltejs/kit';
+import { isSupportedLanguage } from '@ciareader/shared-types';
 import { z } from 'zod';
+import { AccessChangedError, LastAdminError, setUserRole, UserNotFoundError } from '$lib/server/dictionary/admin.js';
+import { ForbiddenError } from '$lib/server/dictionary/permissions.js';
 import { blockNetwork, isNetworkBlocked, listBlockedNetworks, networkKey, unblockNetwork } from '$lib/server/auth/user-networks.js';
 import {
   deleteReviewedUsers, directoryFilters, listIpGroups, listUsers, reviewDeletion, selectedSignupRetries,
@@ -29,8 +32,36 @@ function adminId(locals: App.Locals) {
 const idsSchema = z.array(z.string().uuid());
 const networkSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const networksSchema = z.array(networkSchema);
+const roleSchema = z.enum(['user', 'curator', 'admin']);
+const languagesSchema = z.array(z.string().refine(isSupportedLanguage)).transform(values => [...new Set(values)]);
+const accessSchema = z.object({
+  user: z.string().uuid(), role: roleSchema, previousRole: roleSchema,
+  languages: languagesSchema, previousLanguages: languagesSchema,
+});
 
 export const actions = {
+  access: async ({ locals, request }) => {
+    const actor = adminId(locals);
+    const fields = await request.formData();
+    const input = accessSchema.safeParse({
+      user: fields.get('user'), role: fields.get('role'), previousRole: fields.get('previousRole'),
+      languages: fields.getAll('language'), previousLanguages: fields.getAll('previousLanguage'),
+    });
+    if (!input.success || (input.data.role !== 'curator' && input.data.languages.length))
+      return fail(400, { message: 'Invalid role or dictionary languages.' });
+    const { user, role, ...edit } = input.data;
+    if (user === actor) return fail(403, { message: 'Admin accounts are read-only here.' });
+    try {
+      await setUserRole(user, role, { ...edit, adminId: actor });
+    } catch (cause) {
+      if (cause instanceof LastAdminError) return fail(409, { message: 'At least one admin must remain.' });
+      if (cause instanceof UserNotFoundError) return fail(404, { message: 'This account no longer exists.' });
+      if (cause instanceof AccessChangedError) return fail(409, { message: 'Permissions changed. Refresh the page and try again.' });
+      if (cause instanceof ForbiddenError) return fail(403, { message: cause.message });
+      throw cause;
+    }
+    return { notice: 'Permissions saved.' };
+  },
   block: async ({ locals, request, getClientAddress }) => {
     adminId(locals);
     const network = networkSchema.safeParse((await request.formData()).get('network'));

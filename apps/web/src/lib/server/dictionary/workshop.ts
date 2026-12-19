@@ -207,9 +207,9 @@ export async function searchWorkshop(
 function lexicalEntry(language: LanguageCode, d: Draft, raw: Source) {
   if (
     !dictionaryProfile(language)
-      .patterns(d.lemma, d.pos, '')
+      .patterns(d.lemma, d.pos, '', d)
       .some((p) => p.id === d.paradigm) &&
-    d.paradigm !== raw.paradigm
+    (language === 'ru' || d.paradigm !== raw.paradigm)
   )
     error(400, 'Choose a pattern for this part of speech and spelling');
   const forms = [
@@ -240,11 +240,13 @@ type LexicalEntry = ReturnType<typeof lexicalEntry>;
 async function previewEntry(
   language: LanguageCode,
   entry: LexicalEntry,
-  options: { inventory?: boolean; validate_inventory?: boolean } = {},
+  options: { inventory?: boolean; validate_inventory?: boolean; grammar?: LemmaGrammar } = {},
 ) {
   const profile = dictionaryProfile(language);
   const adapter = workshopAdapter(language);
-  if (adapter.preview) return adapter.preview(entry, options);
+  const { grammar, ...previewOptions } = options;
+  if (adapter.preview) return adapter.preview(entry, previewOptions);
+  const pattern = { ...grammar, alternatives: entry.alternative_headwords };
   const forms = new Map<string, string[]>();
   function add(surface: string, rule: string) {
     const key = profile.normalize(surface.trim().replace(/\s+/gu, ' '));
@@ -253,7 +255,7 @@ async function previewEntry(
   add(entry.lemma, 'citation');
   for (const alias of entry.alternative_headwords) add(alias, 'alternative-headword');
   for (const surface of entry.forms) add(surface, 'explicit-form');
-  for (const surface of profile.generate(entry.lemma, entry.pos, entry.paradigm))
+  for (const surface of profile.generate(entry.lemma, entry.pos, entry.paradigm, pattern))
     add(surface, entry.paradigm);
   const excluded = new Set(
     entry.excluded_forms.map((surface) => profile.spellingKey(profile.normalize(surface))),
@@ -264,8 +266,10 @@ async function previewEntry(
       error(400, 'Restore the form before using it as a headword');
     forms.delete(surface);
   }
-  const inventory = profile.inventory(entry.lemma, entry.pos, entry.paradigm);
   const saved = entry.form_inventory;
+  if (!options.inventory && !(options.validate_inventory && saved))
+    return { forms: Object.fromEntries(forms), inventory: undefined };
+  const inventory = profile.inventory(entry.lemma, entry.pos, entry.paradigm, pattern);
   if (
     options.validate_inventory &&
     saved &&
@@ -297,7 +301,7 @@ export async function previewDraft(language: LanguageCode, d: Draft, inventory: 
     }
     return previewEntry(language, { ...entry, form_evidence: evidence }, { inventory });
   }
-  return previewEntry(language, entry, { inventory });
+  return previewEntry(language, entry, { inventory, grammar: lemmaGrammar(d) });
 }
 export async function previewPhrase(
   language: LanguageCode,
@@ -400,7 +404,7 @@ export async function saveDraft(d: Draft, actor: string, language: LanguageCode)
         error(409, 'An entry with this dictionary form, part of speech, and meaning already exists.');
     }
     const entry = lexicalEntry(language, d, current?.entry ?? {});
-    const preview = await previewEntry(language, entry, { validate_inventory: true });
+    const preview = await previewEntry(language, entry, { validate_inventory: true, grammar: lemmaGrammar(d) });
     if (current?.entry.group_id && (d.lemma !== current.draft.lemma || d.pos !== current.draft.pos))
       error(409, 'Ungroup this POS use before changing its identity.');
     if (current)
@@ -548,7 +552,7 @@ export async function mergeWorkshopWords(
   if (version && from.draft.version !== version)
     error(409, 'The source entry changed. Reopen it before merging.');
   if (from.entry.group_id) error(409, 'Ungroup the source POS use before merging.');
-  const fromForms = await previewEntry(language, lexicalEntry(language, from.draft, from.entry));
+  const fromForms = await previewEntry(language, lexicalEntry(language, from.draft, from.entry), { grammar: lemmaGrammar(from.draft) });
   const profile = dictionaryProfile(language);
   const key = (s: string) => profile.spellingKey(profile.normalize(s));
   const excluded = new Set(to.draft.excluded.map(key));
