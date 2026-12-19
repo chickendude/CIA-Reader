@@ -6,6 +6,7 @@
  */
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
+import { userRoles } from '$lib/roles';
 
 import { requireUser } from '$lib/server/auth/require-user.js';
 import {
@@ -18,7 +19,7 @@ import type { RequestHandler } from './$types';
 import { parseJson } from '../../../../auth/_helpers.js';
 
 const body = z.object({
-  role: z.enum(['user', 'curator', 'admin']),
+  role: z.enum(userRoles),
 });
 
 export const POST: RequestHandler = async (event) => {

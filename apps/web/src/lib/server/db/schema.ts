@@ -17,11 +17,12 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { userRoles } from '../../roles.js';
 import { mediaTypes } from '../../library/media.js';
 import { genders, animacies, aspects, motions } from '../../dictionary/grammar.js';
 import { sql, type InferSelectModel } from 'drizzle-orm';
 
-export const userRole = pgEnum('user_role', ['user', 'curator', 'admin']);
+export const userRole = pgEnum('user_role', [...userRoles]);
 export const themePreference = pgEnum('theme_preference', ['system', 'light', 'dark']);
 
 // MVP languages. Kept in sync with @ciareader/shared-types' LanguageCode;
@@ -874,11 +875,8 @@ export const sentenceTranslations = pgTable(
  * Per-language curator grants.
  *
  * A user with `role='curator'` has edit rights on a language only when a
- * row exists here. A user with `role='admin'` is treated as a curator on
- * every language without needing rows — admin is a superset. Keeping the
- * grants explicit (rather than baking language lists into `users`) means
- * add/remove is a single row write and carries its own audit columns
- * (`granted_by`, `granted_at`).
+ * row exists here. Staff and admins can edit every language without a grant.
+ * Each grant records who added it and when.
  */
 export const curatorLanguages = pgTable(
   'curator_languages',

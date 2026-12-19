@@ -16,7 +16,7 @@ it('shows the reanalysis notice only to staff viewing an outdated analysis', asy
       knownWords: 0, learningWords: 0, knownHeadwords: 0, learningHeadwords: 0,
       knownPct: null, learningPct: null, uniquePct: null, personalTextId: null, analysisStale: true,
     },
-    isStaff: false, isAuthenticated: false, deckBands: [], books: [], deckPreferences: null,
+    isStaff: false, canReview: false, isAuthenticated: false, deckBands: [], books: [], deckPreferences: null,
     comparison: { source: undefined, known: 98, goal: 98, result: null },
   };
   const view = render(BookPage, { data, params: { textId: 'book' }, form: null });
@@ -24,9 +24,11 @@ it('shows the reanalysis notice only to staff viewing an outdated analysis', asy
   expect(notice()).toBeNull();
   await view.rerender({ data: { ...data, isAuthenticated: true } });
   expect(notice()).toBeNull();
-  const staff = { ...data, isAuthenticated: true, isStaff: true };
+  const staff = { ...data, isAuthenticated: true, isStaff: true, book: { ...data.book, staffOnly: true } };
   await view.rerender({ data: staff });
   expect(notice()).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Read book' })).toBeTruthy();
+  expect(screen.queryByText('Review dictionary matches')).toBeNull();
   await view.rerender({ data: { ...staff, book: { ...staff.book, analysisStale: false } } });
   expect(notice()).toBeNull();
 });

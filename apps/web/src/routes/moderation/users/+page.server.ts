@@ -1,6 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { isSupportedLanguage } from '@ciareader/shared-types';
 import { z } from 'zod';
+import { userRoles } from '$lib/roles';
 import { AccessChangedError, LastAdminError, setUserRole, UserNotFoundError } from '$lib/server/dictionary/admin.js';
 import { ForbiddenError } from '$lib/server/dictionary/permissions.js';
 import { blockNetwork, isNetworkBlocked, listBlockedNetworks, networkKey, unblockNetwork } from '$lib/server/auth/user-networks.js';
@@ -32,7 +33,7 @@ function adminId(locals: App.Locals) {
 const idsSchema = z.array(z.string().uuid());
 const networkSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const networksSchema = z.array(networkSchema);
-const roleSchema = z.enum(['user', 'curator', 'admin']);
+const roleSchema = z.enum(userRoles);
 const languagesSchema = z.array(z.string().refine(isSupportedLanguage)).transform(values => [...new Set(values)]);
 const accessSchema = z.object({
   user: z.string().uuid(), role: roleSchema, previousRole: roleSchema,

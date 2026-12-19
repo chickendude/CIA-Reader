@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canModerate } from '$lib/roles';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { tick } from 'svelte';
@@ -15,7 +16,8 @@
   let workshop: Workshop | undefined = $state();
   let retained = $state.raw<NonNullable<PageProps['data']['staff']> | null>(null);
   const editor = $derived(data.staff ?? (data.canEdit && retained?.language.code === data.language.code ? retained : null));
-  const reviewHref = $derived(data.staff && dictionaryProfile(data.language.code).reviewHref?.(
+  const moderator = $derived(canModerate(data.user?.role));
+  const reviewHref = $derived(moderator && data.staff && dictionaryProfile(data.language.code).reviewHref?.(
     page.url, workshop?.selectedReviewBook() ?? page.url.searchParams.get('textId') ?? undefined,
   ));
 
@@ -70,7 +72,7 @@
       {#if data.canEdit}
         <div class="actions">
           {#if reviewHref}<Button href={reviewHref}>Book review</Button>{/if}
-          {#if data.staff && data.language.code !== 'hi' && workshop?.previewSelection().id}
+          {#if moderator && data.staff && data.language.code !== 'hi' && workshop?.previewSelection().id}
             <Button href={`/moderation/dictionary/${workshop.previewSelection().id}`}>Manage entry</Button>
           {/if}
           <Button variant="toggle" aria-pressed={!!data.staff} onclick={toggleStaff}>Staff</Button>

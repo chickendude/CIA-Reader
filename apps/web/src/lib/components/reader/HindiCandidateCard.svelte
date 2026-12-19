@@ -28,6 +28,7 @@
   let frequency = $state<number | null>(null);
   let canonical = $state<{ id: string; body: string } | null>(null);
   let canEdit = $state(false);
+  let editHref = $state('');
   $effect(() => {
     status = candidate.status ?? 'unknown';
   });
@@ -59,6 +60,7 @@
         const data = await res.json();
         if (controller.signal.aborted) return;
         canEdit = data.canEdit === true;
+        editHref = data.editHref ?? `/moderation/dictionary/${id}`;
         canonical =
           data.translations?.official?.find(
             (row: { targetLanguage: string; hidden?: boolean }) =>
@@ -135,7 +137,7 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if canEdit}<a class="edit" href={`/moderation/dictionary/${candidate.lemmaId}`}>Edit forms</a
+  {#if canEdit}<a class="edit" href={editHref}>Edit forms</a
     >{/if}
 </section>
 

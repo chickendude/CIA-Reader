@@ -40,6 +40,13 @@ describe('visibleTabs', () => {
     expect(visibleTabs(TABS, USER).map((t) => t.id)).not.toContain('moderation');
   });
 
+  it('shows Staff the library and dictionary without a moderation tab', () => {
+    const ids = visibleTabs(TABS, { authenticated: true, role: 'staff' }).map(t => t.id);
+    expect(ids).toContain('library');
+    expect(ids).toContain('dictionary');
+    expect(ids).not.toContain('moderation');
+  });
+
   it('shows the moderation tab to curators and admins', () => {
     expect(visibleTabs(TABS, CURATOR).map((t) => t.id)).toContain('moderation');
     expect(visibleTabs(TABS, ADMIN).map((t) => t.id)).toContain('moderation');

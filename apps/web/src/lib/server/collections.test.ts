@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // service calls await the chain 1–4 times.
 const queue: unknown[][] = [];
 type ChainMock = {
+  for: ReturnType<typeof vi.fn>;
   from: ReturnType<typeof vi.fn>;
   where: ReturnType<typeof vi.fn>;
   limit: ReturnType<typeof vi.fn>;
@@ -24,6 +25,7 @@ type ChainMock = {
   then: (resolve: (v: unknown) => void) => void;
 };
 const chain = {} as ChainMock;
+chain.for = vi.fn(() => chain);
 chain.from = vi.fn(() => chain);
 chain.where = vi.fn(() => chain);
 chain.limit = vi.fn(() => chain);
@@ -532,6 +534,18 @@ describe('updateCollection', () => {
 });
 
 describe('deleteCollection', () => {
+  it('allows Staff to delete Official chapter books only outside their own library', async () => {
+    const input = { collectionId: 'col-1', actor: { id: 'staff', role: 'staff' as const } };
+    queue.push([{ ...baseCollection, kind: 'chapter_book', visibility: 'private' }]);
+    await expect(deleteCollection(input)).rejects.toMatchObject({ status: 403 });
+    queue.push([{ ...baseCollection, kind: 'course', visibility: 'official' }]);
+    await expect(deleteCollection(input)).rejects.toMatchObject({ status: 403 });
+    queue.push([{ ...baseCollection, kind: 'chapter_book', visibility: 'official' }],
+      [{ id: 'col-1' }], [{ textId: 'text-1' }], [], []);
+    await deleteCollection(input);
+    expect(fakeDb.delete).toHaveBeenCalledTimes(2);
+  });
+
   it('404s when the collection is missing', async () => {
     queue.push([]);
     await expect(

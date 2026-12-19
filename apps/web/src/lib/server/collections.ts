@@ -357,28 +357,30 @@ export type CollectionActor = {
 export async function deleteCollection(input: CollectionActor): Promise<void> {
   const c = await loadCollection(input.collectionId);
   if (!c) throw new CollectionError('collection not found', 404);
-  if (!canManage(c, input.actor)) {
+  const staffBook = input.actor.role === 'staff' && c.kind === 'chapter_book' && c.visibility === 'official';
+  if (!staffBook && !canManage(c, input.actor)) {
     throw new CollectionError('only the owner can delete', 403);
   }
 
   if (c.kind === 'chapter_book') {
-    // Snapshot member ids before we drop the collection, since the
-    // `collection_items` rows cascade away with the parent.
-    const items = (await db
-      .select({ textId: schema.collectionItems.textId })
-      .from(schema.collectionItems)
-      .where(eq(schema.collectionItems.collectionId, c.id))) as Array<{
-      textId: string;
-    }>;
-    const textIds = items.map((r) => r.textId);
     await db.transaction(async (tx) => {
+      if (staffBook) {
+        const [book] = await tx.select({ id: schema.collections.id }).from(schema.collections)
+          .where(and(eq(schema.collections.id, c.id), eq(schema.collections.visibility, 'official'),
+            eq(schema.collections.kind, 'chapter_book'))).for('update');
+        if (!book) throw new CollectionError('Official book no longer available', 404);
+      }
+      // Read the chapter IDs before deleting the collection cascades to its items.
+      const items = await tx.select({ textId: schema.collectionItems.textId })
+        .from(schema.collectionItems).where(eq(schema.collectionItems.collectionId, c.id));
+      const textIds = items.map(r => r.textId);
       await tx
         .delete(schema.collections)
         .where(eq(schema.collections.id, c.id));
       if (textIds.length > 0) {
         await tx
           .delete(schema.texts)
-          .where(inArray(schema.texts.id, textIds));
+          .where(and(inArray(schema.texts.id, textIds), staffBook ? eq(schema.texts.visibility, 'official') : undefined));
       }
     });
     return;

@@ -1,3 +1,4 @@
+import { isLibraryStaff } from '../../roles.js';
 import { createHash } from 'node:crypto';
 import { reviewReadings } from './review-phrases';
 import { analysisStale } from './analysis-stale';
@@ -20,7 +21,7 @@ import { contextPassage, suggestContext } from '../context-ai.js';
 
 type Actor = Pick<User, 'id' | 'role'>;
 export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
-  if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
+  if (!isLibraryStaff(actor.role)) throw new ContextChoiceError('Staff access required', 403);
   return db
     .select({
       id: schema.texts.id,

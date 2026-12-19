@@ -1,5 +1,5 @@
 /**
- * Curator / admin permission checks.
+ * Dictionary and moderation permission checks.
  *
  * Every dictionary-editing code path routes through one of these helpers
  * so the logic "who can edit this row?" exists exactly once and can be
@@ -9,6 +9,7 @@
  * Rules:
  *  - `admin` — can edit the dictionary in every language, regardless of
  *    `curator_languages`.
+ *  - `staff` can edit all dictionaries without access to moderation.
  *  - `curator` — can edit the dictionary in a language iff
  *    `curator_languages` has a matching row. No row = no edit rights for
  *    that language, even for a curator (the default is opt-in).
@@ -18,6 +19,7 @@
  * reports) is curator-or-admin regardless of language grant, because
  * those flows are not intrinsically tied to a single language.
  */
+import { canModerate } from '../../roles.js';
 import { and, eq } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -36,19 +38,19 @@ export function isAdmin(user: Pick<User, 'role'> | null | undefined): boolean {
 }
 
 export function isCuratorOrAdmin(user: Pick<User, 'role'> | null | undefined): boolean {
-  return user?.role === 'curator' || user?.role === 'admin';
+  return canModerate(user?.role);
 }
 
 /**
  * Does the viewer have edit rights on dictionary content for `language`?
- * Admins always pass; curators need a `curator_languages` grant.
+ * Staff and admins can edit every language. Curators need a language grant.
  */
 export async function canEditDictionary(
   user: Pick<User, 'id' | 'role'> | null | undefined,
   language: LanguageCode,
 ): Promise<boolean> {
   if (!user) return false;
-  if (isAdmin(user)) return true;
+  if (user.role === 'staff' || isAdmin(user)) return true;
   if (user.role !== 'curator') return false;
   const [row] = await db
     .select({ language: schema.curatorLanguages.language })
@@ -78,14 +80,12 @@ export function requireAdmin(
 }
 
 /**
- * Fetch the languages a curator is currently granted on. Admins pass
- * through — they get every MVP language. Used by the dictionary editor's
- * "which languages can I edit?" affordance.
+ * Return the languages available to this dictionary editor.
  */
 export async function listGrantedLanguages(
   user: Pick<User, 'id' | 'role'>,
 ): Promise<LanguageCode[]> {
-  if (isAdmin(user)) return [...SUPPORTED_LANGUAGE_CODES];
+  if (user.role === 'staff' || isAdmin(user)) return [...SUPPORTED_LANGUAGE_CODES];
   if (user.role !== 'curator') return [];
   const rows = await db
     .select({ language: schema.curatorLanguages.language })

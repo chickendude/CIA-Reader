@@ -56,12 +56,24 @@ it('only accepts valid permission changes from admins', async () => {
   const self = post('admin', new URLSearchParams(valid));
   self.locals.user!.id = user;
   expect(await actions.access(self)).toMatchObject({ status: 403 });
-  const invalid: Record<string, string>[] = [{ user: '' }, { role: 'staff' }, { language: 'unknown' }, { role: 'admin', language: 'hi' }];
+  const invalid: Record<string, string>[] = [{ user: '' }, { role: 'unknown' }, { language: 'unknown' },
+    { role: 'admin', language: 'hi' }, { role: 'staff', language: 'ru' }];
   for (const field of invalid) {
     const values = new URLSearchParams({ ...valid, ...field });
     expect(await actions.access(post('admin', values))).toMatchObject({ status: 400 });
   }
   expect(setUserRole).not.toHaveBeenCalled();
+});
+
+it('allows admins to assign Staff without grants and blocks Staff from managing users', async () => {
+  const fields = new URLSearchParams({ user, previousRole: 'user', role: 'staff' });
+  await expect(load(event('staff'))).rejects.toMatchObject({ status: 403 });
+  await expect(actions.access(post('staff', fields))).rejects.toMatchObject({ status: 403 });
+  await expect(actions.delete(post('staff', fields))).rejects.toMatchObject({ status: 403 });
+  await actions.access(post('admin', fields));
+  expect(setUserRole).toHaveBeenCalledWith(user, 'staff', {
+    adminId: 'moderator', previousRole: 'user', previousLanguages: [], languages: [],
+  });
 });
 
 it('saves the role and selected languages together, including clearing all grants', async () => {

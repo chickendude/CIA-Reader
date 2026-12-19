@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isLibraryStaff } from '$lib/roles';
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
@@ -53,7 +54,7 @@
   let editor = $state<Editor>();
   const signedIn = $derived(!!role);
   const admin = $derived(role === 'admin');
-  const staff = $derived(admin || role === 'curator');
+  const staff = $derived(isLibraryStaff(role));
   const personal = $derived(!!personalActions);
   const directionLabel = $derived(direction === 'asc' ? 'Sort descending' : 'Sort ascending');
   const publicPage = $derived(page.url.pathname === '/official');
@@ -330,7 +331,7 @@
           </div>
         {#if personalActions}
           {@render personalActions(card)}
-        {:else if admin || card.isOwner || (staff && card.chapterCount == null)}
+        {:else if admin || role === 'staff' || card.isOwner || (staff && card.chapterCount == null)}
           <BookActions
             id={card.id}
             title={card.title}
@@ -338,7 +339,9 @@
             collection={card.chapterCount != null}
             reparseSource={(admin || card.isOwner) && card.status !== 'processing' ? card.sourceType : undefined}
             copyId={card.personalTextId && card.personalTextId !== card.id ? card.personalTextId : undefined}
-            deleteTarget={staff && card.chapterCount == null ? { kind: 'official', id: card.id, title: card.title } : undefined}
+            deleteTarget={staff && card.chapterCount == null ? { kind: 'official', id: card.id, title: card.title }
+              : (admin || role === 'staff') && card.visibility === 'official'
+                ? { kind: 'collection', id: card.id, title: card.title } : undefined}
             canEdit={admin}
             catalogAction={admin ? 'remove' : undefined}
             media={admin ? card : undefined}

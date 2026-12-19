@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SUPPORTED_LANGUAGE_CODES } from '@ciareader/shared-types';
+import { isLibraryStaff } from '../../roles.js';
 
 const staged: Array<unknown[]> = [];
 function stage(rows: unknown[]) {
@@ -49,6 +51,18 @@ afterEach(() => {
 });
 
 describe('role predicates', () => {
+  it('allows Staff to use the library and every dictionary without moderation rights', async () => {
+    const staff = { id: 's1', role: 'staff' as const };
+    expect(isLibraryStaff(staff.role)).toBe(true);
+    expect(isLibraryStaff('user')).toBe(false);
+    expect(isCuratorOrAdmin(staff)).toBe(false);
+    expect(() => requireAdmin(staff)).toThrow(ForbiddenError);
+    expect(await listGrantedLanguages(staff)).toEqual(SUPPORTED_LANGUAGE_CODES);
+    for (const language of SUPPORTED_LANGUAGE_CODES) {
+      await expect(requireCanEditDictionary(staff, language)).resolves.toBeUndefined();
+    }
+  });
+
   it('isAdmin is true only for role=admin', () => {
     expect(isAdmin(null)).toBe(false);
     expect(isAdmin({ role: 'user' })).toBe(false);

@@ -315,6 +315,14 @@ describe('setLemmaLock', () => {
 // -----------------------------------------------------------------------
 
 describe('updateTranslation', () => {
+  it('does not let Staff moderate community translations', async () => {
+    const staff = { id: 'staff', role: 'staff' as const };
+    stage([translationRow()]);
+    await expect(updateTranslation(staff, 'tr-1', { promoteToCurator: true }, 'promote')).rejects.toThrow('Only moderators');
+    await expect(setTranslationHidden(staff, 'tr-1', true, 'hide')).rejects.toThrow('Only moderators');
+    expect(calls.some(c => c.kind === 'update')).toBe(false);
+  });
+
   it('promotes a user translation to curator and audits it', async () => {
     stage([translationRow()]); // loadTranslation
     stage([lemmaRow()]); // loadLemma via parent

@@ -45,7 +45,7 @@
       {/key}
       {#if data.isStaff || !book.staffOnly}
         <div class="reading">
-          {#if data.isStaff && supportsContextReview(book.language)}<a class="btn" href={reviewHref(book.language, page.url, book.id)}>Review dictionary matches</a>{/if}
+          {#if data.canReview && supportsContextReview(book.language)}<a class="btn" href={reviewHref(book.language, page.url, book.id)}>Review dictionary matches</a>{/if}
           <a class="btn" href={`/reader/${book.id}`}>{book.mediaType === 'book' ? 'Read book' : 'Read transcript'}</a>
           {#if data.isStaff}
             {#if book.personalTextId}<a class="btn" href={`/reader/${book.personalTextId}`}>Open in my library</a>

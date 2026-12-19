@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isLibraryStaff } from '$lib/roles';
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
@@ -17,7 +18,7 @@
 
   let { data }: { data: PageData } = $props();
 
-  const staff = $derived(data.user?.role === 'admin' || data.user?.role === 'curator');
+  const staff = $derived(isLibraryStaff(data.user?.role));
   const personal = $derived(data.tab === 'your' && !data.allBooks);
   const activePage = $derived(data.tab === 'collections' ? data.collectionsPage : data.page);
 

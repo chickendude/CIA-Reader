@@ -48,6 +48,7 @@
     onchange={event => { expanded = event.currentTarget.value === 'curator'; message = ''; }}>
     <option value="user">User</option>
     <option value="curator">Curator</option>
+    <option value="staff">Staff</option>
     <option value="admin">Admin</option>
   </select>
   {#if role === 'curator'}

@@ -1,7 +1,9 @@
+import { canModerate, type UserRole } from '../../roles.js';
+
 /** Desktop and mobile navigation share these destinations and visibility rules. */
 export type TabAuth = 'any' | 'authenticated' | 'anonymous' | 'curator-or-admin';
 
-export type ViewerRole = 'user' | 'curator' | 'admin' | null;
+export type ViewerRole = UserRole | null;
 
 export interface Viewer {
   authenticated: boolean;
@@ -113,10 +115,7 @@ export function visibleTabs(tabs: readonly Tab[], viewer: Viewer): Tab[] {
       case 'anonymous':
         return !viewer.authenticated;
       case 'curator-or-admin':
-        return (
-          viewer.authenticated &&
-          (viewer.role === 'curator' || viewer.role === 'admin')
-        );
+        return viewer.authenticated && canModerate(viewer.role);
     }
   });
 }
