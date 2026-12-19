@@ -37,6 +37,46 @@ _RUSSIAN_TOKENS = regex.compile(
     r"(?![\p{L}\p{M}\d]|[-‐‑]\p{L})|"
     + _TOKENS.pattern
 )
+_RUSSIAN_REPEAT = regex.compile(r"(\p{Cyrillic}+)-\1")
+
+
+def _split_repetitions(
+    tokens: list[Token],
+    keys: dict[int, str],
+    offsets: dict[int, tuple[int, int]],
+    split: dict[str, str],
+):
+    """Reindex once, using the original text for offsets even when lookup removed accents."""
+    result, words, spans = [], {}, {}
+    for token in tokens:
+        index = token.idx
+        key = keys.get(index)
+        if key is None or key not in split:
+            token.idx = len(result)
+            if key is not None:
+                words[token.idx] = key
+                spans[token.idx] = offsets[index]
+            result.append(token)
+            continue
+
+        start = offsets[index][0]
+        for surface in token.surface.partition("-"):
+            word = surface != "-"
+            idx = len(result)
+            result.append(
+                Token(
+                    idx=idx,
+                    sentence_idx=token.sentence_idx,
+                    surface=surface,
+                    is_word=word,
+                    is_oov=word,
+                )
+            )
+            if word:
+                words[idx] = split[key]
+                spans[idx] = (start, start + len(surface))
+            start += len(surface)
+    return result, words, spans
 
 
 # Dictionary readings can change. Only reuse the transliterator's generated word readings.
@@ -250,8 +290,18 @@ class DictionaryPipeline(Pipeline):
         matches = defaultdict(dict)
         readings = {}
         overrides = {}
+        spellings = dict.fromkeys(keys.values())
+        repeats = {}
+        if self.language == "ru":
+            # Fetch the fallback in the same dictionary revision as the full spelling.
+            repeats = {
+                key: repeat[1]
+                for key in spellings
+                if "-" in key and (repeat := _RUSSIAN_REPEAT.fullmatch(key))
+            }
+            spellings.update(dict.fromkeys(repeats.values()))
         rows, revision = (
-            saved_matches(self.language, list(dict.fromkeys(keys.values())))
+            saved_matches(self.language, list(spellings))
             if keys or self.language == "ru" else ([], None)
         )
         for key, uid, root, pos, features, reading, priority in rows:
@@ -300,6 +350,15 @@ class DictionaryPipeline(Pipeline):
                     saved[i] == "ё" for i, letter in enumerate(word) if letter == "ё"
                 ):
                     yield saved
+
+        # Only a complete dictionary entry protects the repetition from splitting.
+        split = {
+            key: part
+            for key, part in repeats.items()
+            if key not in matches and not any(alt in matches for alt in alternatives(key))
+        }
+        if split:
+            tokens, keys, offsets = _split_repetitions(tokens, keys, offsets, split)
 
         def matched_spans():
             for start in keys:

@@ -171,6 +171,46 @@ def test_only_join_russian_ordinal_endings():
     assert get_pipeline("eu").process("2018-й").tokens[0].surface == "2018"
 
 
+def test_russian_repetition_falls_back_to_two_occurrences(monkeypatch):
+    def lookup(language, words):
+        assert language == "ru"
+        assert set(words) == {"очень-очень", "очень", "сложно", "кто-то"}
+        return [
+            ("очень", "very", "очень", "ADV", {}, None, 2),
+            ("сложно", "hard", "сложно", "ADV", {}, None, 2),
+        ], 42
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    text = "Кто-то? О́чень-очень сложно!"
+    result = get_pipeline("ru").process(text)
+    tokens = result.tokens
+    assert [t.surface for t in tokens] == [
+        "Кто-то", "?", " ", "О́чень", "-", "очень", " ", "сложно", "!"
+    ]
+    assert [t.idx for t in tokens] == list(range(len(tokens)))
+    assert not tokens[4].is_word and not tokens[4].is_oov
+    assert tokens[3].sentence_idx == tokens[4].sentence_idx == tokens[5].sentence_idx == 1
+    assert [tokens[i].candidates[0].dictionary_id for i in (3, 5)] == ["very", "very"]
+    assert result.hindi_analysis["stats"] == {"source_words": 4, "unresolved_occurrences": 1}
+    assert [
+        (o["start_idx"], o["end_idx"], text[o["source_start"]:o["source_end"]])
+        for o in result.hindi_analysis["occurrences"]
+    ] == [(3, 4, "О́чень"), (5, 6, "очень"), (7, 8, "сложно")]
+
+
+def test_russian_repetition_prefers_saved_form_including_yo(monkeypatch):
+    rows = [
+        ("всё-всё", "whole", "всё-всё", "PRON", {}, None, 1),
+        ("всё", "part", "всё", "PRON", {}, None, 2),
+    ]
+    monkeypatch.setattr(dictionary, "saved_matches", lambda lang, words: (rows, 42))
+    result = get_pipeline("ru").process("Все-все")
+    (token,) = result.tokens
+    assert token.surface == "Все-все"
+    assert [c.dictionary_id for c in token.candidates] == ["whole"]
+    assert result.hindi_analysis["stats"] == {"source_words": 1, "unresolved_occurrences": 0}
+
+
 def test_russian_occurrences_and_unlisted_forms(monkeypatch):
     def lookup(language, spellings):
         assert language == "ru"
@@ -273,6 +313,19 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
         root("тест-в", "ADP")
         choices = pipeline.process("тест-в").tokens[0].candidates
         assert [c.pos for c in choices] == ["ADP", "NOUN"]
+
+        # Use a distinct spelling so a populated test dictionary cannot supply the pair.
+        part = root("тесточень", "ADV")
+        text = "тесточень-тесточень тесточень"
+        parsed = pipeline.process(text)
+        assert [o["lemma_id"] for o in parsed.hindi_analysis["occurrences"]] == [str(part)] * 3
+
+        whole = root("тесто́чень-тесто́чень", "ADV")
+        parsed = pipeline.process(text)
+        assert [o["lemma_id"] for o in parsed.hindi_analysis["occurrences"]] == [
+            str(whole),
+            str(part),
+        ]
 
 
 def test_russian_overlapping_spans_and_empty_chapter(monkeypatch):
