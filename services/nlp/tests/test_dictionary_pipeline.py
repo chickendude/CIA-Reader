@@ -161,6 +161,24 @@ def test_russian_ordinals_are_numbers_without_dictionary_endings(monkeypatch):
     assert text[year["source_start"]:year["source_end"]] == "году"
 
 
+def test_russian_cardinal_ending_stays_with_the_number(monkeypatch):
+    def lookup(language, words):
+        assert language == "ru"
+        assert words == ["с", "лет", "типный"]
+        return [], 42
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    text = "с 14-ти лет 25‑ти 80‐ТИ 14-типный"
+    result = get_pipeline("ru").process(text)
+    assert "".join(t.surface for t in result.tokens) == text
+    numbers = [t for t in result.tokens if t.number_forms]
+    assert [(t.surface, t.number_forms.value) for t in numbers] == [
+        ("14-ти", "14"), ("25‑ти", "25"), ("80‐ТИ", "80"), ("14", "14")
+    ]
+    assert all(not t.is_word and not t.is_oov for t in numbers)
+    assert result.hindi_analysis["stats"]["source_words"] == 3
+
+
 def test_only_join_russian_ordinal_endings():
     text = "1-я 2‐го 3‑му 90-х 10 м 10-метровый 5-йод 123"
     tokens = get_pipeline("ru").process(text).tokens

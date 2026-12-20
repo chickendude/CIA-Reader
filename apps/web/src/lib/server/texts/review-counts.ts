@@ -1,4 +1,4 @@
-import { russianOrdinalSuffixes } from './russian-ordinals';
+import { russianNumberSuffixes } from './russian-ordinals';
 import { sql } from 'drizzle-orm';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import type { DB } from '../db';
@@ -41,7 +41,7 @@ export async function russianFrequencies(tx: Pick<DB, 'execute'>, ids: string[])
   }>(sql`
     WITH chapters AS MATERIALIZED (
       SELECT id,text_id FROM text_chapters WHERE text_id=ANY(${sql.param(ids)}::uuid[])
-    ), ordinal_suffixes AS MATERIALIZED (${russianOrdinalSuffixes()}), groups AS MATERIALIZED (
+    ), number_suffixes AS MATERIALIZED (${russianNumberSuffixes()}), groups AS MATERIALIZED (
       SELECT lemma_id,coalesce(entry->>'group_id',external_id) AS group_id FROM dictionary_entries
     ), competing AS (
       SELECT o.chapter_id,o.source_start,o.source_end,
@@ -49,7 +49,7 @@ export async function russianFrequencies(tx: Pick<DB, 'execute'>, ids: string[])
         bool_or(o.end_idx>o.start_idx+1)::int AS phrase
       FROM hindi_occurrences o JOIN chapters ch ON ch.id=o.chapter_id
       LEFT JOIN groups g ON g.lemma_id=o.lemma_id
-      WHERE (o.chapter_id,o.start_idx) NOT IN (SELECT * FROM ordinal_suffixes)
+      WHERE (o.chapter_id,o.start_idx) NOT IN (SELECT * FROM number_suffixes)
       GROUP BY o.chapter_id,o.source_start,o.source_end
     ), ambiguous AS (
       SELECT chapter_id,array_agg(ARRAY[source_start,source_end,ambiguous,phrase]
@@ -59,7 +59,7 @@ export async function russianFrequencies(tx: Pick<DB, 'execute'>, ids: string[])
       SELECT t.chapter_id,array_agg(t.surface) AS missing FROM text_tokens t
       JOIN chapters ch ON ch.id=t.chapter_id
       WHERE t.is_word AND t.is_oov AND t.lemma_id IS NULL
-        AND (t.chapter_id,t.idx) NOT IN (SELECT * FROM ordinal_suffixes) GROUP BY t.chapter_id
+        AND (t.chapter_id,t.idx) NOT IN (SELECT * FROM number_suffixes) GROUP BY t.chapter_id
     )
     SELECT ch.text_id,ch.body,a.spans,u.missing FROM chapters c JOIN text_chapters ch ON ch.id=c.id
     LEFT JOIN ambiguous a ON a.chapter_id=c.id LEFT JOIN unparsed u ON u.chapter_id=c.id

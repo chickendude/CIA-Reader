@@ -1,4 +1,4 @@
-import { isRussianOrdinal } from '$lib/text/russian-numbers';
+import { isSuffixedRussianNumber } from '$lib/text/russian-numbers';
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import type { WordMerge } from '$lib/dictionary/word-merge';
 /** One alternate-meaning entry the popup expands when
@@ -50,7 +50,7 @@ export function looksLikeNumberToken(surface: string): boolean {
   // for a regex run.
   if (body.startsWith(',') || body.endsWith(',')) return false;
   if (body.includes(',,')) return false;
-  return _NUMBER_RE.test(surface) || isRussianOrdinal(surface);
+  return _NUMBER_RE.test(surface) || isSuffixedRussianNumber(surface);
 }
 
 /** Spelled-out form and ISO 15919 romanization for a

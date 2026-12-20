@@ -286,6 +286,7 @@ describe('WordTooltip number tokens', () => {
   it.each([
     ['2018-й', 'две тысячи восемнадцатый'],
     ['2010-м', 'две тысячи десятом'],
+    ['14-ти', 'четырнадцати'],
     ['2018', 'две тысячи восемнадцать'],
   ])('shows the reading for Russian %s in the tooltip', (surface, reading) => {
     render(WordTooltip, {

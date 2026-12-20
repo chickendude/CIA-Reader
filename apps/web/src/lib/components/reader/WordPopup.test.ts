@@ -261,6 +261,7 @@ describe('WordPopup number-only token block', () => {
     ['123', '123', 'сто двадцать три'],
     ['2018-й', '2018', 'две тысячи восемнадцатый'],
     ['2010-м', '2010', 'две тысячи десятом'],
+    ['14-ти', '14', 'четырнадцати'],
   ])('reads Russian %s with its printed ending', (surface, value, reading) => {
     render(WordPopup, {
       token: makeToken({ surface, numberForms: makeNumberForms({ value, digitsLatin: value }) }),

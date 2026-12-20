@@ -28,12 +28,12 @@ _TOKENS = regex.compile(
 )
 
 
-# Russian ordinals attach a case ending to the digits. Keep the printed form
+# Russian transcripts attach endings to digits in both 14-ти and 14-й. Keep the printed form
 # intact and pass only the digits to the number converter. A longer word such
 # as 10-метровый must still reach the dictionary.
 _RUSSIAN_TOKENS = regex.compile(
-    r"(?P<ordinal>[+−-]?[0-9]+)[-‐‑]"
-    r"(?i:й|я|е|ю|м|х|го|му|ми|ый|ой|ий|ая|ое|ую|ые|ого|ому|ом|ым|ых|ыми)"
+    r"(?P<digits>[+−-]?[0-9]+)[-‐‑]"
+    r"(?i:й|я|е|ю|м|х|го|му|ми|ти|ый|ой|ий|ая|ое|ую|ые|ого|ому|ом|ым|ых|ыми)"
     r"(?![\p{L}\p{M}\d]|[-‐‑]\p{L})|"
     + _TOKENS.pattern
 )
@@ -280,8 +280,8 @@ class DictionaryPipeline(Pipeline):
                 if self.language == "ru":
                     keys[token.idx] = keys[token.idx].replace("\u0301", "")
                 offsets[token.idx] = match.span()
-            elif match.lastgroup == "ordinal":
-                token.number_forms = number_forms(match["ordinal"])
+            elif match.lastgroup == "digits":
+                token.number_forms = number_forms(match["digits"])
             elif match.lastgroup == "number":
                 token.number_forms = number_forms(surface)
             if surface in (".", "!", "?", "।", "॥") or "\n" in surface:

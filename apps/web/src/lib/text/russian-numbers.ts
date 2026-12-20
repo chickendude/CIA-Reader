@@ -8,13 +8,13 @@ const endings: Record<string, [string, string]> = {
   ого: ['ого', 'ьего'], ому: ['ому', 'ьему'], ом: ['ом', 'ьем'],
   ым: ['ым', 'ьим'], ых: ['ых', 'ьих'], ыми: ['ыми', 'ьими'],
 };
-export const ordinalEndings = Object.keys(endings);
-export const ordinalHyphens = ['-', '‐', '‑'];
-const ordinal = /^([+−-]?\d+)[-‐‑]([а-я]+)$/iu;
+export const russianNumberEndings = [...Object.keys(endings), 'ти'];
+export const numberHyphens = ['-', '‐', '‑'];
+const suffixedNumber = /^([+−-]?\d+)[-‐‑]([а-я]+)$/iu;
 
-export function isRussianOrdinal(surface: string) {
-  const suffix = ordinal.exec(surface)?.[2];
-  return !!suffix && Object.hasOwn(endings, suffix.toLowerCase());
+export function isSuffixedRussianNumber(surface: string) {
+  const suffix = suffixedNumber.exec(surface)?.[2];
+  return !!suffix && russianNumberEndings.includes(suffix.toLowerCase());
 }
 
 const small = 'ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать'.split(' ');
@@ -60,6 +60,29 @@ function cardinal(n: number) {
   ].filter(Boolean).join(' ');
 }
 
+// In transcripts such as "с 14-ти лет", -ти marks a cardinal. All parts
+// of a compound cardinal change case, as in "с двадцати пяти лет".
+const genitiveUnits = 'нуля одного двух трёх четырёх пяти шести семи восьми девяти десяти одиннадцати двенадцати тринадцати четырнадцати пятнадцати шестнадцати семнадцати восемнадцати девятнадцати'.split(' ');
+const genitiveTens = ['', '', 'двадцати', 'тридцати', 'сорока', 'пятидесяти', 'шестидесяти', 'семидесяти', 'восьмидесяти', 'девяноста'];
+const genitiveHundreds = ['', 'ста', 'двухсот', 'трёхсот', 'четырёхсот', 'пятисот', 'шестисот', 'семисот', 'восьмисот', 'девятисот'];
+
+function genitiveCardinal(n: number) {
+  if (!n) return 'нуля';
+  const parts: string[] = [];
+  for (const factor of [1_000_000, 1000, 1]) {
+    const group = Math.floor(n / factor) % 1000;
+    if (!group) continue;
+    const rest = group % 100;
+    const unit = rest < 20 ? rest : rest % 10;
+    if (group >= 100) parts.push(genitiveHundreds[Math.floor(group / 100)]!);
+    if (rest >= 20) parts.push(genitiveTens[Math.floor(rest / 10)]!);
+    if (unit) parts.push(factor === 1000 && unit === 1 ? 'одной' : genitiveUnits[unit]!);
+    if (factor === 1000) parts.push(unit === 1 ? 'тысячи' : 'тысяч');
+    if (factor === 1_000_000) parts.push(unit === 1 ? 'миллиона' : 'миллионов');
+  }
+  return parts.join(' ');
+}
+
 // Only the last nonzero part of a compound ordinal changes case.
 function ordinalParts(n: number): [number, string] {
   if (!n) return [0, 'нулевой'];
@@ -72,20 +95,19 @@ function ordinalParts(n: number): [number, string] {
   const factor = n % 1_000_000 ? 1000 : 1_000_000;
   const count = (n / factor) % 1000;
   // Exact multiples form one word, for example двухтысячный.
-  const units = 'ноль одно двух трёх четырёх пяти шести семи восьми девяти десяти одиннадцати двенадцати тринадцати четырнадцати пятнадцати шестнадцати семнадцати восемнадцати девятнадцати'.split(' ');
-  const decades = ['', '', 'двадцати', 'тридцати', 'сорока', 'пятидесяти', 'шестидесяти', 'семидесяти', 'восьмидесяти', 'девяносто'];
   const first = Math.floor(count / 100);
   const tail = count % 100;
+  const unit = tail < 20 ? tail : tail % 10;
   const prefix = count === 1 ? '' : [
-    first === 1 ? 'сто' : ordinalHundreds[first]!.slice(0, -2),
-    decades[Math.floor(tail / 10)],
-    tail < 20 ? (tail ? units[tail] : '') : tail % 10 ? units[tail % 10] : '',
+    first === 1 ? 'сто' : genitiveHundreds[first],
+    tail >= 90 ? 'девяносто' : genitiveTens[Math.floor(tail / 10)],
+    unit === 1 ? 'одно' : unit ? genitiveUnits[unit] : '',
   ].join('');
   return [n - count * factor, prefix + (factor === 1000 ? 'тысячный' : 'миллионный')];
 }
 
 export function russianNumberReading(surface: string, value?: string): string | null {
-  const match = ordinal.exec(surface);
+  const match = suffixedNumber.exec(surface);
   const digits = match?.[1] ?? value ?? surface;
   if (!/^[+−-]?\d+(?:[.,]\d+)?$/.test(digits)) return null;
   const sign = /^[-−]/.test(digits) ? 'минус ' : digits.startsWith('+') ? 'плюс ' : '';
@@ -97,6 +119,7 @@ export function russianNumberReading(surface: string, value?: string): string | 
     return sign + cardinal(n) + decimal;
   }
   const suffix = match[2]!.toLowerCase();
+  if (suffix === 'ти') return sign + genitiveCardinal(n);
   const ending = endings[suffix];
   const parts = ordinalParts(n);
   if (!ending) return null;
