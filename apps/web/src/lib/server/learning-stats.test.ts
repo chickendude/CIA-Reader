@@ -1,15 +1,13 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// bookComprehensionPct runs one aggregate query and maps the row; mock the
-// db so we exercise the rounding / null-handling logic without a real DB.
 const executeFn = vi.fn();
 
 vi.mock('./db/index.js', () => ({
   db: { execute: (...a: unknown[]) => executeFn(...a) },
 }));
 
-const { bookComprehensionPct } = await import('./learning-stats.js');
+const { bookComprehensionPct, getActivityCounts, getLanguageStats } = await import('./learning-stats.js');
 
 beforeEach(() => {
   executeFn.mockReset();
@@ -17,6 +15,37 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe('language totals', () => {
+  beforeEach(() => {
+    executeFn
+      .mockResolvedValueOnce([{ known: 42, learning: 7 }])
+      .mockResolvedValueOnce([{ known: 3, learning: 2, ignored: 1 }]);
+  });
+
+  it('loads only the known word total and phrase statistics for the web page', async () => {
+    executeFn.mockResolvedValueOnce([{ n: 10 }]);
+    expect(await getActivityCounts('u1', 'ru')).toEqual({
+      knownCount: 42,
+      knownPhrasesCount: 3,
+      learningPhrasesCount: 2,
+      ignoredPhrasesCount: 1,
+      encounteredPhrasesCount: 10,
+    });
+    expect(executeFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the learning and encountered word counts for API clients', async () => {
+    executeFn.mockResolvedValueOnce([{ n: 100 }]);
+    expect(await getLanguageStats('u1', 'ru')).toEqual({
+      knownCount: 42,
+      learningCount: 7,
+      encounteredCount: 100,
+      knownPhrasesCount: 3,
+      learningPhrasesCount: 2,
+    });
+  });
 });
 
 describe('bookComprehensionPct', () => {

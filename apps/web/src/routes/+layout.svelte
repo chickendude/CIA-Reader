@@ -1,5 +1,6 @@
 <script lang="ts">
   import '$lib/styles/tokens.css';
+  import { onMount } from 'svelte';
   import AppShell from '$lib/components/shell/AppShell.svelte';
   import VerifyEmailBanner from '$lib/components/auth/VerifyEmailBanner.svelte';
   import ToastHost from '$lib/components/toast/ToastHost.svelte';
@@ -8,6 +9,12 @@
 
   let { data, children }: LayoutProps = $props();
   setToastStore(createToastStore());
+
+  // Let the stats loader use the browser's local date on the first navigation.
+  onMount(() => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    document.cookie = `reading_zone=${encodeURIComponent(zone)}; Path=/stats; SameSite=Lax; Max-Age=31536000`;
+  });
 </script>
 
 <svelte:head><title>Parhiba</title></svelte:head>

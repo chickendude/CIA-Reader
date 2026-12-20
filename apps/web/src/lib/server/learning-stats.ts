@@ -12,21 +12,9 @@ import type { LanguageCode } from '@ciareader/shared-types';
 export type LanguageStats = {
   knownCount: number;
   learningCount: number;
-  ignoredCount: number;
-  listeningMinutes: number;
-  /** Distinct lemmas seen at least once across the user's owned
-   *  texts in this language. */
   encounteredCount: number;
-  /** parallel counters for phrases. The reader
-   *  surfaces them in a separate "Known phrases" pane alongside
-   *  "Known words" so a learner can see at a glance how their
-   *  multi-word vocabulary is growing. `encounteredPhrasesCount`
-   *  is sourced from `phrase_chapter_spans` joined to texts the
-   *  user owns — paralleling `encounteredCount` for lemmas. */
   knownPhrasesCount: number;
   learningPhrasesCount: number;
-  ignoredPhrasesCount: number;
-  encounteredPhrasesCount: number;
 };
 
 export const STATS_DEFAULT_PAGE_SIZE = 50;
@@ -64,48 +52,19 @@ function msToMinutes(ms: number | string | null | undefined): number {
   return Math.round((Number(ms ?? 0) / 60_000) * 10) / 10;
 }
 
-export async function getLanguageStats(
-  userId: string,
-  language: LanguageCode,
-): Promise<LanguageStats> {
+async function getVocabularyCounts(userId: string, language: LanguageCode) {
   const counts = unwrapRows<{
     known: number;
     learning: number;
-    ignored: number;
   }>(
     await db.execute(sql`
       SELECT
         SUM(CASE WHEN ukl.status = 'known' THEN 1 ELSE 0 END)::int AS known,
-        SUM(CASE WHEN ukl.status = 'learning' THEN 1 ELSE 0 END)::int AS learning,
-        SUM(CASE WHEN ukl.status = 'ignored' THEN 1 ELSE 0 END)::int AS ignored
+        SUM(CASE WHEN ukl.status = 'learning' THEN 1 ELSE 0 END)::int AS learning
       FROM user_known_lemmas ukl
       INNER JOIN lemmas l ON l.id = ukl.lemma_id
       WHERE ukl.user_id = ${userId}
         AND l.language = ${language}
-    `),
-  );
-  const row = counts[0] ?? { known: 0, learning: 0, ignored: 0 };
-
-  // Count texts in the requested language even when the reader has shares in other languages.
-  const encountered = unwrapRows<{ n: number }>(
-    await db.execute(sql`
-      SELECT COUNT(DISTINCT tt.lemma_id)::int AS n
-      FROM ${readerFrequencies('book', userId)} tt
-      INNER JOIN texts tx ON tx.id = tt.text_id
-      WHERE tx.owner_id = ${userId}
-        AND tx.language = ${language}
-        AND tt.lemma_id IS NOT NULL
-    `),
-  );
-  const encounteredCount = encountered[0]?.n ?? 0;
-
-  const listening = unwrapRows<{ listened_ms: number | string | null }>(
-    await db.execute(sql`
-      SELECT COALESCE(SUM(ual.listened_ms), 0)::bigint AS listened_ms
-      FROM user_audio_listening ual
-      INNER JOIN texts tx ON tx.id = ual.text_id
-      WHERE ual.user_id = ${userId}
-        AND tx.language = ${language}
     `),
   );
 
@@ -126,16 +85,18 @@ export async function getLanguageStats(
         AND p.language = ${language}
     `),
   );
-  const phraseRow = phraseCounts[0] ?? {
-    known: 0,
-    learning: 0,
-    ignored: 0,
-  };
 
-  // Distinct phrases the user has *encountered* — joined through
-  // `phrase_chapter_spans` against texts the user owns. Mirrors
-  // the lemma-encounters query above; rows the worker hasn't
-  // resolved yet (no spans for the chapter) simply don't show up.
+  return {
+    knownCount: counts[0]?.known ?? 0,
+    learningCount: counts[0]?.learning ?? 0,
+    knownPhrasesCount: phraseCounts[0]?.known ?? 0,
+    learningPhrasesCount: phraseCounts[0]?.learning ?? 0,
+    ignoredPhrasesCount: phraseCounts[0]?.ignored ?? 0,
+  };
+}
+
+export async function getActivityCounts(userId: string, language: LanguageCode) {
+  const counts = await getVocabularyCounts(userId, language);
   const encounteredPhrases = unwrapRows<{ n: number }>(
     await db.execute(sql`
       SELECT COUNT(DISTINCT pcs.phrase_id)::int AS n
@@ -147,18 +108,39 @@ export async function getLanguageStats(
         AND p.language = ${language}
     `),
   );
-  const encounteredPhrasesCount = encounteredPhrases[0]?.n ?? 0;
 
   return {
-    knownCount: row.known ?? 0,
-    learningCount: row.learning ?? 0,
-    ignoredCount: row.ignored ?? 0,
-    encounteredCount,
-    knownPhrasesCount: phraseRow.known ?? 0,
-    learningPhrasesCount: phraseRow.learning ?? 0,
-    ignoredPhrasesCount: phraseRow.ignored ?? 0,
-    encounteredPhrasesCount,
-    listeningMinutes: msToMinutes(listening[0]?.listened_ms),
+    knownCount: counts.knownCount,
+    knownPhrasesCount: counts.knownPhrasesCount,
+    learningPhrasesCount: counts.learningPhrasesCount,
+    ignoredPhrasesCount: counts.ignoredPhrasesCount,
+    encounteredPhrasesCount: encounteredPhrases[0]?.n ?? 0,
+  };
+}
+
+export async function getLanguageStats(
+  userId: string,
+  language: LanguageCode,
+): Promise<LanguageStats> {
+  const counts = await getVocabularyCounts(userId, language);
+  // Count texts in the requested language even when the reader has shares in other languages.
+  const encountered = unwrapRows<{ n: number }>(
+    await db.execute(sql`
+      SELECT COUNT(DISTINCT tt.lemma_id)::int AS n
+      FROM ${readerFrequencies('book', userId)} tt
+      INNER JOIN texts tx ON tx.id = tt.text_id
+      WHERE tx.owner_id = ${userId}
+        AND tx.language = ${language}
+        AND tt.lemma_id IS NOT NULL
+    `),
+  );
+
+  return {
+    knownCount: counts.knownCount,
+    learningCount: counts.learningCount,
+    encounteredCount: encountered[0]?.n ?? 0,
+    knownPhrasesCount: counts.knownPhrasesCount,
+    learningPhrasesCount: counts.learningPhrasesCount,
   };
 }
 

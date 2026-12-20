@@ -48,13 +48,9 @@ beforeEach(() => {
   getLanguageStats.mockResolvedValue({
     knownCount: 42,
     learningCount: 7,
-    ignoredCount: 1,
     encounteredCount: 100,
     knownPhrasesCount: 3,
     learningPhrasesCount: 2,
-    ignoredPhrasesCount: 0,
-    encounteredPhrasesCount: 10,
-    listeningMinutes: 0,
   });
   languageComprehensionPct.mockReset();
   languageComprehensionPct.mockResolvedValue(63);

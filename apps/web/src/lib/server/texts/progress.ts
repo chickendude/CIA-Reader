@@ -15,7 +15,7 @@ export class ProgressNotAccessibleError extends Error {
   }
 }
 
-async function requireReadableText(userId: string, textId: string) {
+export async function requireReadableText(userId: string, textId: string) {
   const [text] = await db
     .select()
     .from(schema.texts)
@@ -24,6 +24,7 @@ async function requireReadableText(userId: string, textId: string) {
   if (!text) throw new ProgressNotAccessibleError();
   const ok = await canReadText({ id: userId }, text as Text);
   if (!ok) throw new ProgressNotAccessibleError();
+  return text;
 }
 
 export async function recordTextOpened(userId: string, textId: string) {

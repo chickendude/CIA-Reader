@@ -1,11 +1,6 @@
 /**
- * GET /api/v1/me/stats?language=xx — per-language learning stats for
- * API clients (the Android stats screen).
- *
- * Returns the same known/learning/encountered lemma counts as the web
- * `/stats/:language` page plus a single language-level estimated
- * comprehension figure. Reading TIME is tracked locally on the client
- * (no server column yet), so it is deliberately absent here.
+ * The Android Stats screen uses vocabulary counts and estimated comprehension.
+ * The web Stats page loads daily activity separately.
  *
  * The language is taken from the `language` query param; it falls back
  * to the `cia_lang` cookie (set by POST /me/languages) so a Bearer

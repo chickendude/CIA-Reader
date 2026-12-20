@@ -34,6 +34,7 @@ describe('visibleTabs', () => {
     expect(shown).toContain('signin');
     expect(shown).not.toContain('upload');
     expect(shown).not.toContain('profile');
+    expect(shown).not.toContain('stats');
   });
 
   it('hides the moderation tab from regular signed-in users', () => {
@@ -132,11 +133,12 @@ describe('groupTabsBySection', () => {
     expect(read!.tabs.map((t) => t.id)).toEqual(['library', 'upload', 'dictionary']);
   });
 
-  it("groups Words under 'Stats'", () => {
+  it('groups the Stats and Words links together', () => {
     const groups = groupTabsBySection(visibleTabs(TABS, USER));
     const stats = groups.find((g) => g.section === 'Stats');
     expect(stats).toBeDefined();
-    expect(stats!.tabs.map((t) => t.id)).toEqual(['words']);
+    expect(stats!.tabs.map((t) => t.id)).toEqual(['stats', 'words']);
+    expect(stats!.tabs.map((t) => t.label)).toEqual(['Stats', 'Words']);
   });
 
   it("groups Profile under 'You'", () => {

@@ -18,7 +18,7 @@
 
   import ChapterBody from './ChapterBody.svelte';
   import { computePctRead } from './reader-progress.js';
-  import type { ProgressAnchor } from './progress-client.js';
+  import type { ReportProgress } from './reading-activity.js';
   import type { ChapterView } from './types.js';
   import type { LanguageCode } from '@ciareader/shared-types';
 
@@ -31,6 +31,8 @@
     showRomanization = false,
     isOwner = false,
     isAdmin = false,
+    endAction,
+    onTurn,
     onProgress,
   }: {
     chapters: ChapterView[];
@@ -41,7 +43,9 @@
     showRomanization?: boolean;
     isOwner?: boolean;
     isAdmin?: boolean;
-    onProgress?: (anchor: ProgressAnchor) => void;
+    endAction?: import('svelte').Snippet;
+    onTurn?: () => void;
+    onProgress?: ReportProgress;
   } = $props();
 
   const activeChapter = $derived(chapters[chapterIdx] ?? null);
@@ -65,6 +69,7 @@
   function goToPage(idx: number) {
     const clamped = Math.max(0, Math.min(idx, pageCount - 1));
     if (clamped === chapterIdx) return;
+    if (clamped > chapterIdx) onTurn?.();
     void goto(readerChapterHref(textId, clamped, {}, savePosition), { keepFocus: true });
   }
 
@@ -72,11 +77,12 @@
   // progress track which page the reader is on.
   $effect(() => {
     const idx = chapterIdx;
+    const last = activeChapter?.tokens?.at(-1)?.idx;
     onProgress?.({
       chapterIdx: idx,
       tokenIdx: 0,
       pctRead: computePctRead(chapters, idx, 0),
-    });
+    }, last == null ? [] : [{ chapterIdx: idx, first: 0, last, words: activeChapter?.tokenCount ?? 0 }]);
   });
   const swipe = pageSwipe(() => goToPage(chapterIdx - 1), () => goToPage(chapterIdx + 1));
 </script>
@@ -101,6 +107,7 @@
         class="page-arrow"
         aria-label="Next page"
       >›</button>
+      {#if chapterIdx === pageCount - 1}{@render endAction?.()}{/if}
     </div>
 
     {#if hasImage && activeChapter?.body?.trim()}

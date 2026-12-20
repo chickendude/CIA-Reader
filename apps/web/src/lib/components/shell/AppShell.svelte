@@ -133,8 +133,7 @@
       }
     } else if (route === '/stats/[language]' && page.params.language !== code) {
       url.pathname = `/stats/${code}`;
-      url.searchParams.delete('textOffset');
-      url.searchParams.delete('collectionOffset');
+      url.search = '';
     } else if (route === '/library' || route === '/library/all' || route === '/words') {
       url.searchParams.delete('offset');
     }
@@ -182,6 +181,7 @@
     about: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 11v5', 'M12 8h.01'],
     library: ['M4 5h4v14H4z', 'M10 5h4v14h-4z', 'M16 6l3.5 1-2.5 13L13.5 19'],
     upload: ['M12 4v12', 'M7 9l5-5 5 5', 'M4 18v2h16v-2'],
+    stats: ['M4 20h16', 'M6 16v-5', 'M12 16V4', 'M18 16V8'],
     words: ['M5 5h14v14H5z', 'M5 9h14', 'M9 5v14'],
     profile: [
       'M12 12a4 4 0 100-8 4 4 0 000 8z',
@@ -313,7 +313,7 @@
       {/if}
       {#each group.tabs as tab (tab.id)}
         <a
-          href={tab.href}
+          href={tab.id === 'stats' && currentLanguage ? `${tab.href}/${currentLanguage}` : tab.href}
           class="nav-item"
           class:active={activeId === tab.id}
           aria-current={activeId === tab.id ? 'page' : undefined}

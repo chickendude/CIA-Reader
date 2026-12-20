@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   bigint,
+  customType,
   date,
   index,
   integer,
@@ -1494,6 +1495,31 @@ export const userKnownPhrases = pgTable(
     userIdx: index('user_known_phrases_user_idx').on(t.userId, t.status),
   }),
 );
+
+const timeIntervals = customType<{ data: string }>({ dataType: () => 'tstzmultirange' });
+const tokenIntervals = customType<{ data: string }>({ dataType: () => 'int4multirange' });
+
+export const userReadingDays = pgTable('user_reading_days', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  language: language('language').notNull(),
+  day: date('day').notNull(),
+  active: timeIntervals('active').notNull(),
+  wordsRead: integer('words_read').notNull().default(0),
+}, (t) => ({ pk: primaryKey({ columns: [t.userId, t.language, t.day] }) }));
+
+export const userReadingPassages = pgTable('user_reading_passages', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  day: date('day').notNull(),
+  chapterId: uuid('chapter_id').notNull().references(() => textChapters.id, { onDelete: 'cascade' }),
+  positions: tokenIntervals('positions').notNull(),
+}, (t) => ({ pk: primaryKey({ columns: [t.userId, t.day, t.chapterId] }) }));
+
+export const userKnownWordChanges = pgTable('user_known_word_changes', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  language: language('language').notNull(),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
+  delta: integer('delta').notNull(),
+}, (t) => ({ pk: primaryKey({ columns: [t.userId, t.language, t.changedAt] }) }));
 
 /**
  * Per-user reading progress.

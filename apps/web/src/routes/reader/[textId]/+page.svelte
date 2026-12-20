@@ -18,6 +18,7 @@
   import { readerOccurrenceIgnores } from '$lib/components/reader/ignored-occurrences';
   import ReaderSettings from '$lib/components/reader/ReaderSettings.svelte';
   import { ProgressWriter, type ProgressAnchor } from '$lib/components/reader/progress-client.js';
+  import { ReadingActivity, type Passage } from '$lib/components/reader/reading-activity.js';
   import { computePctRead } from '$lib/components/reader/reader-progress.js';
   import { buildReaderAnchorUrl, readerChapterHref } from '$lib/components/reader/url-anchor.js';
   import { buildReaderToc } from '$lib/components/reader/reader-toc.js';
@@ -222,7 +223,8 @@
     }
   }
 
-  function onReaderProgress(anchor: ProgressAnchor) {
+  function onReaderProgress(anchor: ProgressAnchor, passages: Passage[]) {
+    activity?.show(passages, !usesPageImages && data.mode !== 'page');
     currentProgressAnchor = anchor;
     mirrorAnchorToUrl(anchor);
     progressWriter?.schedule(anchor);
@@ -260,6 +262,46 @@
   // Only signed-in readers have an account in which to save progress.
   const progressTextId = $derived(data.canPersistSettings && data.savePosition ? data.text.id : null);
   const progressWriter = $derived(progressTextId ? new ProgressWriter(progressTextId) : null);
+
+  const activity = $derived(progressTextId && data.text.status === 'ready' && data.chapters.length
+    ? new ReadingActivity(progressTextId) : null);
+  $effect(() => activity?.start());
+
+  const nextSection = $derived.by(() => {
+    if (!usesPageImages && data.mode === 'continuous') {
+      return data.collectionContext?.nextTextId
+        ? readerChapterHref(data.collectionContext.nextTextId, null, { mode: data.mode, token: '0' }, data.savePosition)
+        : null;
+    }
+    return toc.entries[toc.currentIndex + 1]?.href ?? null;
+  });
+
+  let finishing = $state(false);
+  function onTurn() {
+    void activity?.turn();
+  }
+
+  async function finishSection() {
+    if (!activity || finishing) return;
+    finishing = true;
+    try {
+      if (nextSection) {
+        onTurn();
+        await goto(nextSection);
+        return;
+      }
+      if (!await activity.turn(true)) {
+        toastStore.pushToast({ kind: 'error', message: 'Could not save stats. Try again.' });
+        return;
+      }
+      progressWriter?.schedule({ ...currentProgressAnchor, pctRead: 100 });
+      await progressWriter?.flush();
+      toastStore.pushToast({ kind: 'success', message: 'Book finished.' });
+      await goto('/library', { invalidateAll: true });
+    } finally {
+      finishing = false;
+    }
+  }
 
   // The reader's top bar is a full-width fixed element. We measure
   // its height into a `--reader-top-h` CSS variable so the AppShell
@@ -380,6 +422,12 @@
   {/if}
 {/snippet}
 
+{#snippet endAction()}
+  <Button variant="text" onclick={finishSection} disabled={finishing}>
+    {nextSection ? 'Next chapter' : 'Finish book'}
+  </Button>
+{/snippet}
+
 {#snippet mobileChapterPicker()}
   <div class="mobile-picker">
     <ChapterNav entries={toc.entries} currentIndex={toc.currentIndex} footer />
@@ -495,6 +543,8 @@
       {showRomanization}
       isOwner={data.isOwner}
       isAdmin={data.isAdmin}
+      {onTurn}
+      endAction={activity ? endAction : undefined}
       onProgress={onReaderProgress}
     />
   {:else if data.mode === 'page'}
@@ -510,6 +560,8 @@
       {showRomanization}
       isOwner={data.isOwner}
       isAdmin={data.isAdmin}
+      {onTurn}
+      endAction={activity ? endAction : undefined}
       onProgress={onReaderProgress}
       fontSize={readerSettings.fontSize}
       lineSpacing={readerSettings.lineSpacing}
@@ -534,6 +586,8 @@
       {showRomanization}
       isOwner={data.isOwner}
       isAdmin={data.isAdmin}
+      {onTurn}
+      endAction={activity ? endAction : undefined}
       onProgress={onReaderProgress}
     />
   {:else}
@@ -547,6 +601,7 @@
         {showRomanization}
         isOwner={data.isOwner}
         isAdmin={data.isAdmin}
+        endAction={activity ? endAction : undefined}
         onProgress={onReaderProgress}
       />
     {/key}

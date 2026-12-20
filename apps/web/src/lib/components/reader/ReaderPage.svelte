@@ -10,6 +10,7 @@
   import ChapterBody from './ChapterBody.svelte';
   import { clampPage, pageCountFor, pageOffset } from './paginate.js';
   import type { ProgressAnchor } from './progress-client.js';
+  import type { Passage, ReportProgress } from './reading-activity.js';
   import {
     bookProgressPct,
     buildPageWordIndex,
@@ -34,6 +35,8 @@
     showRomanization = false,
     isOwner = false,
     isAdmin = false,
+    endAction,
+    onTurn,
     onProgress,
     fontSize,
     lineSpacing,
@@ -58,7 +61,9 @@
     showRomanization?: boolean;
     isOwner?: boolean;
     isAdmin?: boolean;
-    onProgress?: (anchor: ProgressAnchor) => void;
+    endAction?: import('svelte').Snippet;
+    onTurn?: () => void;
+    onProgress?: ReportProgress;
     fontSize?: number;
     lineSpacing?: number;
     fontFamily?: string | null;
@@ -209,6 +214,7 @@
   }
 
   function nextPage() {
+    if (hasNext) onTurn?.();
     if (hasNextPage) {
       turnTo(pageInChapter + 1);
     } else if (nextChapterHref) {
@@ -416,10 +422,12 @@
       chapters[chapterIdx]?.tokenCount ?? 0,
     );
 
+    let last = anchor.tokenIdx;
     let domBeforePage = 0;
     let domThroughPage = 0;
     let domTotal = 0;
     for (const entry of index.entries) {
+      if (entry.columnIndex === pageInChapter) last = entry.lastTokenIdx;
       domTotal += 1;
       if (entry.columnIndex < pageInChapter) domBeforePage += 1;
       if (entry.columnIndex <= pageInChapter) domThroughPage += 1;
@@ -460,10 +468,13 @@
       tokenIdx: !alignToEnd && positionToken > 0 ? positionToken : anchor.tokenIdx,
       pctRead: endPctPersist,
     };
-    const key = `${next.chapterIdx}:${next.tokenIdx}:${next.pctRead}`;
+    const passage: Passage = {
+      chapterIdx, first: anchor.tokenIdx, last, words: domThroughPage - domBeforePage,
+    };
+    const key = `${next.chapterIdx}:${next.tokenIdx}:${next.pctRead}:${anchor.tokenIdx}:${last}`;
     if (key === lastReportedKey) return;
     lastReportedKey = key;
-    untrack(() => onProgress?.(next));
+    untrack(() => onProgress?.(next, [passage]));
   }
 
   $effect(reportProgress);
@@ -591,11 +602,15 @@
 </div>
 
 <footer class="reader-foot" aria-label="Reading progress">
-  <div class="reader-foot-meta">
+  <div class="reader-foot-meta" class:can-finish={!!endAction}>
     <span class="pager-pages">Page {pageInChapter + 1} of {pageCount}</span>
-    <span class="pager-pct" aria-label="Progress through the book">
-      {formatPctRange(startPct, endPct, pctPrecision)}
-    </span>
+    {#if !hasNext && endAction && wordIndex && !isRestoringInitialToken}
+      {@render endAction()}
+    {:else}
+      <span class="pager-pct" aria-label="Progress through the book">
+        {formatPctRange(startPct, endPct, pctPrecision)}
+      </span>
+    {/if}
     <div class="pager-chapter">
       <span class:desktop-counter={!!chapterPicker}>Ch. {counterCurrent} / {counterTotal}</span>
       {#if chapterPicker}{@render chapterPicker()}{/if}
@@ -821,10 +836,15 @@
   .reader-foot-meta {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
-    align-items: baseline;
+    align-items: center;
     font-size: 0.72rem;
     color: var(--ink-3, var(--color-fg-muted));
     margin-bottom: 0.5rem;
+  }
+  /* Reserve the button height on every page so finishing cannot change pagination. */
+  .can-finish { min-height: 1.875rem; }
+  @media (max-width: 959.98px) {
+    .can-finish { min-height: var(--touch-target); }
   }
   .pager-pages {
     justify-self: start;

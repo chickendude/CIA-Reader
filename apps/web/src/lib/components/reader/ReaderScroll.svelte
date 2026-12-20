@@ -8,6 +8,7 @@
   import TokenSpan from './TokenSpan.svelte';
   import { wordReturnOutline } from './word-return-outline';
   import type { ProgressAnchor } from './progress-client.js';
+  import type { Passage, ReportProgress } from './reading-activity.js';
   import {
     computePctRead,
     findFirstVisibleWordAnchor,
@@ -41,6 +42,8 @@
     isAdmin = false,
     textId,
     language,
+    endAction,
+    onTurn,
     onProgress,
   }: {
     chapters: ChapterView[];
@@ -52,7 +55,9 @@
     isAdmin?: boolean;
     textId: string;
     language: import('@ciareader/shared-types').LanguageCode;
-    onProgress?: (anchor: ProgressAnchor) => void;
+    endAction?: import('svelte').Snippet;
+    onTurn?: () => void;
+    onProgress?: ReportProgress;
   } = $props();
 
   let page = $state(0);
@@ -179,7 +184,10 @@
     if (hasPrev) page = clampedPage - 1;
   }
   function next() {
-    if (hasNext) page = clampedPage + 1;
+    if (hasNext) {
+      onTurn?.();
+      page = clampedPage + 1;
+    }
   }
 
   $effect(() => {
@@ -218,10 +226,12 @@
     // viewport mask is up; the page might still be 0 before the
     // restore-jump effect runs.
     if (isRestoringInitialToken) return;
+    const passages: Passage[] = [];
     const anchor = findFirstVisibleWordAnchor(articleEl, {
       clip: readableRect(articleEl),
       fallbackChapterIdx: chapterIdx,
       minVisiblePx: 4,
+      passages,
     });
     if (!anchor) return;
     const next: ProgressAnchor = {
@@ -230,10 +240,10 @@
         completedText: anchor.chapterIdx >= chapters.length - 1 && clampedPage >= pageCount - 1,
       }),
     };
-    const key = `${next.chapterIdx}:${next.tokenIdx}:${next.pctRead}`;
+    const key = `${next.chapterIdx}:${next.tokenIdx}:${next.pctRead}:${passages.at(-1)?.last}`;
     if (key === lastReportedKey) return;
     lastReportedKey = key;
-    onProgress(next);
+    onProgress(next, passages);
   }
 
   function queueProgressReport() {
@@ -483,6 +493,7 @@
         {/each}
       {/if}
     </article>
+    {#if !hasNext}{@render endAction?.()}{/if}
   </div>
 
   <button

@@ -9,6 +9,7 @@
     type ChapterTokensResponse,
   } from './lazy-tokens.js';
   import type { ProgressAnchor } from './progress-client.js';
+  import type { Passage, ReportProgress } from './reading-activity.js';
   import {
     computePctRead,
     findFirstVisibleWordAnchor,
@@ -27,6 +28,7 @@
     isAdmin = false,
     textId,
     language,
+    endAction,
     onProgress,
     /** Override hook for tests — defaults to a real fetch when omitted. */
     fetcher,
@@ -39,7 +41,8 @@
     isAdmin?: boolean;
     textId: string;
     language: import('@ciareader/shared-types').LanguageCode;
-    onProgress?: (anchor: ProgressAnchor) => void;
+    endAction?: import('svelte').Snippet;
+    onProgress?: ReportProgress;
     fetcher?: ChapterTokenFetcher;
   } = $props();
 
@@ -137,9 +140,11 @@
   function reportProgress() {
     reportRaf = 0;
     if (!onProgress || !rootEl) return;
+    const passages: Passage[] = [];
     const anchor = findFirstVisibleWordAnchor(rootEl, {
       clip: readableRect(rootEl),
       minVisiblePx: 4,
+      passages,
     });
     if (!anchor) return;
     const next: ProgressAnchor = {
@@ -148,10 +153,10 @@
         completedText: isAtDocumentEnd(),
       }),
     };
-    const key = `${next.chapterIdx}:${next.tokenIdx}:${next.pctRead}`;
+    const key = `${next.chapterIdx}:${next.tokenIdx}:${next.pctRead}:${passages.at(-1)?.last}`;
     if (key === lastReportedKey) return;
     lastReportedKey = key;
-    onProgress(next);
+    onProgress(next, passages);
   }
 
   function queueProgressReport() {
@@ -230,6 +235,7 @@
       <ChapterBody {chapter} {language} {showRomanization} {isOwner} {isAdmin} {textId} />
     </section>
   {/each}
+  {@render endAction?.()}
 </div>
 
 <style>

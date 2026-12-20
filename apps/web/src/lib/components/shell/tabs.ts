@@ -15,6 +15,7 @@ export interface Viewer {
 export type TabIcon =
   | 'library'
   | 'upload'
+  | 'stats'
   | 'words'
   | 'profile'
   | 'signin'
@@ -57,6 +58,15 @@ export const TABS: readonly Tab[] = [
     match: ['/upload'],
     icon: 'upload',
     section: 'Read',
+  },
+  {
+    id: 'stats',
+    label: 'Stats',
+    href: '/stats',
+    auth: 'authenticated',
+    match: ['/stats'],
+    icon: 'stats',
+    section: 'Stats',
   },
   {
     id: 'words',

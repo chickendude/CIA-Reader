@@ -1,3 +1,4 @@
+import type { Passage } from './reading-activity.js';
 import type { ProgressAnchor } from './progress-client.js';
 import type { ChapterView } from './types.js';
 
@@ -67,6 +68,7 @@ export function findFirstVisibleWordAnchor(
     clip: VisibleRect;
     fallbackChapterIdx?: number;
     minVisiblePx?: number;
+    passages?: Passage[];
   },
 ): Pick<ProgressAnchor, 'chapterIdx' | 'tokenIdx'> | null {
   const minVisiblePx = args.minVisiblePx ?? 2;
@@ -91,6 +93,18 @@ export function findFirstVisibleWordAnchor(
     const chapterIdx =
       rawChapterIdx == null ? args.fallbackChapterIdx : Number.parseInt(rawChapterIdx, 10);
     if (chapterIdx == null || !Number.isFinite(chapterIdx)) continue;
+
+    // Reuse the progress scan so scrolling needs only one layout read per word.
+    if (args.passages && el.dataset.tokenId) {
+      const tail = args.passages.at(-1);
+      const last = Number(el.dataset.tokenLast ?? tokenIdx);
+      if (tail && tail.chapterIdx === chapterIdx && last - tail.first <= 20_000) {
+        tail.last = Math.max(tail.last, last);
+        tail.words++;
+      } else {
+        args.passages.push({ chapterIdx, first: tokenIdx, last, words: 1 });
+      }
+    }
 
     const top = Math.max(rect.top, args.clip.top);
     const left = Math.max(rect.left, args.clip.left);
@@ -124,7 +138,7 @@ export interface PageWordIndex {
   // Document-order entries — column index is monotonically
   // non-decreasing in left-to-right column flow, so consumers can
   // short-circuit once they pass the target column.
-  entries: ReadonlyArray<{ chapterIdx: number; tokenIdx: number; columnIndex: number }>;
+  entries: ReadonlyArray<{ chapterIdx: number; tokenIdx: number; lastTokenIdx: number; columnIndex: number }>;
 }
 
 export function buildPageWordIndex(args: {
@@ -143,7 +157,7 @@ export function buildPageWordIndex(args: {
   if (args.pageWidth <= 0) return empty;
 
   const contentRect = args.contentEl.getBoundingClientRect();
-  const entries: Array<{ chapterIdx: number; tokenIdx: number; columnIndex: number }> = [];
+  const entries: Array<{ chapterIdx: number; tokenIdx: number; lastTokenIdx: number; columnIndex: number }> = [];
   for (const el of Array.from(args.root.querySelectorAll<HTMLElement>(WORD_SELECTOR))) {
     const rawTokenIdx = el.dataset.tokenIdx;
     if (rawTokenIdx == null) continue;
@@ -156,7 +170,7 @@ export function buildPageWordIndex(args: {
     const firstRect = el.getClientRects()[0] ?? el.getBoundingClientRect();
     const x = Math.max(0, firstRect.left - contentRect.left);
     const columnIndex = Math.max(0, Math.floor((x + 1) / args.pageWidth));
-    entries.push({ chapterIdx, tokenIdx, columnIndex });
+    entries.push({ chapterIdx, tokenIdx, lastTokenIdx: Number(el.dataset.tokenLast ?? tokenIdx), columnIndex });
   }
   return {
     pageWidth: args.pageWidth,

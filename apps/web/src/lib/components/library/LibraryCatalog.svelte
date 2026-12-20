@@ -284,14 +284,13 @@
               {#if reading}
                 {@const unit = group.mediaType === 'book' ? 'Book' : seriesUnit(group.mediaType, 1)}
                 <span class="part">{unit} {reading.number}{reading.number <= group.count ? ' of ' + group.count : ''}</span>
-                <span>{reading.percent}% read</span>
               {:else}
                 <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
               {/if}
             </div>
             {#if reading}
               <div class="current-reading" id={`reading-${reading.textId}`}>
-                <span>Currently reading</span>
+                <span>Currently reading ({reading.percent}%)</span>
                 <span class="section-title" dir="auto">{reading.title}</span>
               </div>
             {/if}
@@ -630,7 +629,9 @@
   }
   @container catalog (width < 52rem) {
     .group { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-inline-end: 1.2rem; }
-    .identity { padding-inline-end: 2.25rem; gap: .75rem; }
+    .identity { gap: .75rem; }
+    .identity .info { flex: 1; min-width: 0; }
+    .identity :is(h2, .meta) { padding-inline-end: 2.25rem; }
     .group.stacked .identity { min-height: calc(2 * var(--touch-target) - .55rem); }
     .group-footer { padding-inline-start: 0; }
   }

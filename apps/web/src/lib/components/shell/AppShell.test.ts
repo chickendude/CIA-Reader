@@ -24,7 +24,7 @@ afterEach(() => {
 it.each([
   ['/dictionary/[language]', '/dictionary/ru', 'ru', '/dictionary/hi'],
   ['/dictionary/[language]', '/dictionary/ru?id=old&q=слово&offset=30&textId=old&mode=public', 'hi', '/dictionary/hi?mode=public'],
-  ['/stats/[language]', '/stats/ru?textLimit=5&textOffset=10&collectionOffset=5', 'ru', '/stats/hi?textLimit=5'],
+  ['/stats/[language]', '/stats/ru?textLimit=5&textOffset=10&collectionOffset=5', 'ru', '/stats/hi'],
   ['/words', '/words?status=known&offset=200', 'ru', '/words?status=known'],
   ['/library/all', '/library/all?offset=20&limit=10', 'ru', '/library/all?limit=10'],
   ['/profile', '/profile?keep=1', 'ru', null],
