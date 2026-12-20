@@ -19,6 +19,7 @@ vi.mock('../db/index.js', async () => ({
   schema: await import('../db/schema.js'),
 }));
 
+import { importOfficialBook, importOfficialSeries, removeLibrarySave } from './official';
 import { libraryDetails, librarySelection } from './library-details';
 import { libraryDeckRows, studyCards } from './study-deck';
 import { studyDeckPlan } from '../../library/study-deck';
@@ -255,7 +256,12 @@ it.skipIf(!url)('combines series coverage and deck frequencies across volumes, c
       const expected = { words: 8, uniqueWords: 3, unparsedWords: 1, knownPct: 62.5, learningPct: 75,
         uniquePct: 33.3, knownHeadwords: 1, learningHeadwords: 1, seenOnce: 2 };
       const groups = await listSeries({ language: 'eu', query: 'Collected', limit: 1, offset: 0 }, { ownerId: reader.id });
-      expect(groups.cards).toMatchObject([{ count: 21, stats: expected }]);
+      expect(groups.cards).toMatchObject([{
+        count: 21, stats: expected, reading: { title: 'Part 0', textId: texts[0]!.id },
+      }]);
+      await tx.insert(schema.userTextProgress).values({ userId: reader.id, textId: texts[1]!.id, pctRead: 30 });
+      const resumed = await listSeries({ language: 'eu', series, limit: 1, offset: 0 }, { ownerId: reader.id });
+      expect(resumed.cards[0]?.reading).toMatchObject({ title: 'Part 1', textId: texts[1]!.id });
       const page = await libraryDetails(params, reader);
       expect(page.stats).toMatchObject(expected);
       expect(page.parts).toMatchObject([{ position: 21, stats: { words: 4 } }]);
@@ -291,6 +297,78 @@ it.skipIf(!url)('combines series coverage and deck frequencies across volumes, c
       await expect(librarySelection(params, { ...reader, id: randomUUID() })).rejects.toMatchObject({ status: 404 });
       params.set('catalog', 'official');
       await expect(librarySelection(params, reader)).rejects.toMatchObject({ status: 404 });
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
+
+it.skipIf(!url)('adds every eligible title in an official series once, including later pages', async () => {
+  if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)) {
+    throw new Error('Use a local test database');
+  }
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback import fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const staff = randomUUID();
+      const reader = randomUUID();
+      await tx.insert(schema.users).values([
+        { id: staff, email: staff + '@example.invalid', role: 'staff' },
+        { id: reader, email: reader + '@example.invalid', role: 'user' },
+      ]);
+      const series = 'Stories ' + randomUUID();
+      const selection = { series, mediaType: 'show' as const, language: 'ru' as const };
+      const common = {
+        title: 'Episode', seriesTitle: series, seriesPosition: 1, mediaType: selection.mediaType,
+        language: selection.language, visibility: 'official' as const, sourceType: 'txt' as const,
+        status: 'ready' as const, ownerId: reader,
+      };
+      const episodes = await tx.insert(schema.texts).values([
+        ...Array.from({ length: 21 }, (_, i) => ({ ...common, seriesPosition: i + 1, title: 'Part ' + (i + 1) })),
+        { ...common, seriesPosition: 22, seriesTitle: series.toLowerCase() },
+        { ...common, seriesPosition: 23, ownerId: staff },
+        { ...common, seriesPosition: 24, sourceType: 'pdf' },
+        { ...common, seriesPosition: 25, status: 'processing' },
+        { ...common, visibility: 'private' },
+        { ...common, mediaType: 'podcast' },
+        { ...common, language: 'eu' },
+      ]).returning();
+      await tx.insert(schema.textChapters).values({ textId: episodes[21]!.id, idx: 0, body: 'Sample' });
+      const [collection] = await tx.insert(schema.collections).values({
+        title: 'Chapters', ownerId: reader, language: 'ru', visibility: 'official', kind: 'chapter_book',
+        mediaType: 'show', seriesTitle: series, seriesPosition: 26,
+      }).returning();
+      const [chapter] = await tx.insert(schema.texts).values({ ...common, seriesPosition: 27 }).returning();
+      await tx.insert(schema.collectionItems).values({ collectionId: collection!.id, textId: chapter!.id, position: 1 });
+
+      await expect(importOfficialSeries(selection, reader)).rejects.toMatchObject({ status: 403 });
+      const first = await importOfficialBook(episodes[0]!.id, staff);
+      const cards = async () => (await listSeries({ ...selection, query: 'Part 1', userId: staff, limit: 1, offset: 0 })).cards;
+      expect(first).toBe(episodes[0]!.id);
+      expect(await cards()).toMatchObject([{ count: 26, inLibrary: false }]);
+      expect(await importOfficialSeries(selection, staff)).toEqual({ added: 24 });
+      expect(await cards()).toMatchObject([{ inLibrary: true }]);
+      expect(await importOfficialSeries(selection, staff)).toEqual({ added: 0 });
+      expect(await importOfficialBook(collection!.id, staff, true)).toBe(collection!.id);
+      const owned = await tx.select().from(schema.texts).where(eq(schema.texts.ownerId, staff));
+      expect(owned).toHaveLength(1);
+      const personal = async () => (await listSeries({ ...selection, limit: 1, offset: 0 }, { ownerId: staff })).cards;
+      expect(await personal()).toMatchObject([{ count: 26, reading: { number: 1, percent: 0, textId: first } }]);
+      await tx.update(schema.texts).set({ title: 'Updated episode' }).where(eq(schema.texts.id, first));
+      await tx.insert(schema.userTextProgress).values({ userId: staff, textId: first, pctRead: 37 });
+      expect(await personal()).toMatchObject([{ reading: { title: 'Updated episode', percent: 37 } }]);
+      expect((await listPersonalLibrary({ id: staff }, {})).cards[0]).toMatchObject({ id: first, isSaved: true });
+      await tx.update(schema.userTextProgress).set({ pctRead: 100 }).where(eq(schema.userTextProgress.userId, staff));
+      expect(await personal()).toMatchObject([{ reading: { number: 2, percent: 0, textId: episodes[1]!.id } }]);
+      await removeLibrarySave(first, staff);
+      expect(await cards()).toMatchObject([{ inLibrary: false }]);
+      expect(await personal()).toMatchObject([{ count: 25 }]);
+      expect(await importOfficialSeries(selection, staff)).toEqual({ added: 1 });
+      const savedProgress = await tx.select().from(schema.userTextProgress).where(eq(schema.userTextProgress.userId, staff));
+      expect(savedProgress).toMatchObject([{ textId: first, pctRead: 100 }]);
       throw rollback;
     })).rejects.toBe(rollback);
   } finally {

@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { onDestroy, type ComponentProps, type Snippet } from 'svelte';
   import { LANGUAGES, isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
-  import { seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
+  import { seriesParams, seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
   import type { User } from '$lib/server/db/schema';
   import type { CoverageSort, LibraryGridCard, SeriesCard, SortDirection } from '$lib/server/texts/library';
   import type { BookWordStats } from '$lib/server/texts/book-stats';
@@ -266,28 +266,58 @@
 
 {#if series}
   <div class="groups">
-    {#each series as group}
+    {#each series as group (`${group.language}/${group.mediaType}/${group.seriesTitle}`)}
       {@const details = seriesDetailsHref(group.seriesTitle, group.mediaType, group.language, personal)}
-      <article class="group">
+      {@const showLibraryShortcut = !personal && staff}
+      {@const reading = personal && signedIn && group.reading && (staff || !group.reading.staffOnly) ? group.reading : null}
+      <article class="group" class:stacked={showLibraryShortcut}>
         <div class="identity">
           <MediaMark type={group.mediaType} />
           <div class="info">
-            <h2><a href={details} dir="auto">{group.seriesTitle}</a></h2>
+            <h2>
+              <a href={reading ? `/reader/${reading.textId}` : details} dir="auto"
+                aria-describedby={reading ? `reading-${reading.textId}` : undefined}>{group.seriesTitle}</a>
+            </h2>
             <div class="meta">
               <span>{mediaLabels[group.mediaType][0]}</span>
               {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
-              <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
+              {#if reading}
+                {@const unit = group.mediaType === 'book' ? 'Book' : seriesUnit(group.mediaType, 1)}
+                <span class="part">{unit} {reading.number}{reading.number <= group.count ? ' of ' + group.count : ''}</span>
+                <span>{reading.percent}% read</span>
+              {:else}
+                <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
+              {/if}
             </div>
+            {#if reading}
+              <div class="current-reading" id={`reading-${reading.textId}`}>
+                <span>Currently reading</span>
+                <span class="section-title" dir="auto">{reading.title}</span>
+              </div>
+            {/if}
           </div>
         </div>
         <VocabularySummary stats={group.stats} {signedIn} />
-        <div class="group-footer">
-          <a class="open" href={seriesHref(group.seriesTitle, group.mediaType, group.language)}>View series →</a>
-          {#if group.ready < group.count}
-            <span role="status">{group.ready} of {group.count} analyzed{group.failed ? ', ' + group.failed + ' failed' : ''}</span>
-          {/if}
+        {#if group.ready < group.count}
+          <div class="group-footer" role="status">
+            {group.ready} of {group.count} analyzed{group.failed ? ', ' + group.failed + ' failed' : ''}
+          </div>
+        {/if}
+        <div class="shortcuts">
+          <div class="title-links">
+            <DetailsLink href={details} title={group.seriesTitle} />
+            {#if showLibraryShortcut}
+              {@const params = seriesParams(group.seriesTitle, group.mediaType, group.language, false)}
+              <AddToLibrary
+                series
+                title={group.seriesTitle}
+                action={'/library?/importSeries&' + new URLSearchParams(params)}
+                personalHref={group.inLibrary
+                  ? seriesDetailsHref(group.seriesTitle, group.mediaType, group.language, true) : null}
+              />
+            {/if}
+          </div>
         </div>
-        <div class="shortcuts"><DetailsLink href={details} title={group.seriesTitle} /></div>
       </article>
     {/each}
   </div>
@@ -297,8 +327,7 @@
       {@const media = card.mediaType ?? 'book'}
       {@const path = card.chapterCount != null ? '/collections/' + card.id
         : personal ? '/reader/' + card.id : '/library/' + card.id}
-      {@const showLibraryShortcut = !personal && staff && card.chapterCount == null
-        && (!!card.personalTextId || (card.status === 'ready' && card.sourceType !== 'pdf'))}
+      {@const showLibraryShortcut = !personal && staff}
       <article class="title-card" class:stacked={showLibraryShortcut}>
         <div class="info">
           <h2><a href={path} dir="auto">{card.title}</a></h2>
@@ -326,19 +355,24 @@
           <div class="title-links">
             <DetailsLink href={titleDetailsHref(card.id, card.chapterCount != null, card.visibility)} title={card.title} />
             {#if showLibraryShortcut}
-              <AddToLibrary id={card.id} title={card.title} personalTextId={card.personalTextId} />
+              <AddToLibrary
+                action={`/library/${card.id}?/import` + (card.chapterCount != null ? '&collection=true' : '')}
+                title={card.title}
+                personalHref={card.isSaved || card.isOwner
+                  ? card.chapterCount != null ? path : `/reader/${card.id}` : null}
+              />
             {/if}
           </div>
         {#if personalActions}
           {@render personalActions(card)}
-        {:else if admin || role === 'staff' || card.isOwner || (staff && card.chapterCount == null)}
+        {:else if staff || card.isOwner}
           <BookActions
             id={card.id}
             title={card.title}
             englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
             collection={card.chapterCount != null}
             reparseSource={(admin || card.isOwner) && card.status !== 'processing' ? card.sourceType : undefined}
-            copyId={card.personalTextId && card.personalTextId !== card.id ? card.personalTextId : undefined}
+            saved={card.isSaved && !card.isOwner}
             deleteTarget={staff && card.chapterCount == null ? { kind: 'official', id: card.id, title: card.title }
               : (admin || role === 'staff') && card.visibility === 'official'
                 ? { kind: 'collection', id: card.id, title: card.title } : undefined}
@@ -501,18 +535,27 @@
   .shortcuts :global(.book-actions) { position: relative; inset: auto; }
   .identity { display: flex; gap: 1rem; align-items: center; min-width: 0; }
   .identity > :global(div:first-child) { flex: none; }
+  .part::first-letter { text-transform: uppercase; }
+  .current-reading {
+    display: grid;
+    justify-items: start;
+    gap: .15rem;
+    margin-top: .65rem;
+    font-size: .78rem;
+    color: var(--ink-3);
+  }
+  .section-title {
+    color: var(--ink);
+    font-size: .85rem;
+    line-height: 1.45;
+  }
   .identity .meta { margin-top: .3rem; }
   .group-footer {
     grid-column: 1;
     padding-inline-start: 4.4rem;
     font-size: .78rem;
-    display: flex;
-    flex-wrap: wrap;
-    gap: .6rem;
-    align-items: baseline;
     color: var(--ink-3);
   }
-  .group :global(.vocabulary) { grid-column: 2; grid-row: 1 / 3; }
   article:has(:global(.book-actions.open)) {
     z-index: 4;
   }
@@ -525,6 +568,7 @@
     gap: .5rem 2rem;
     align-items: center;
   }
+  .group.stacked { min-height: calc(2 * var(--touch-target) + 1rem); }
   article:hover {
     border-color: var(--accent);
   }
@@ -540,7 +584,7 @@
     color: inherit;
     text-decoration: none;
   }
-  h2 a:hover {
+  .title-card h2 a:hover {
     text-decoration: underline;
   }
   h2 a::after {
@@ -553,13 +597,12 @@
     outline: 2px solid var(--accent);
   }
   .series,
-  .open,
   .count a {
     position: relative;
     color: var(--accent-ink, var(--ink));
     font-size: 0.85rem;
   }
-  :global([data-theme='dark']) :is(.series, .open, .count a) {
+  :global([data-theme='dark']) :is(.series, .count a) {
     color: var(--accent);
   }
   .series {
@@ -582,10 +625,13 @@
     text-align: center;
     margin: 2.5rem 0;
   }
+  @container catalog (width >= 52rem) {
+    .group:has(.group-footer) :global(.vocabulary) { grid-column: 2; grid-row: 1 / 3; }
+  }
   @container catalog (width < 52rem) {
     .group { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-inline-end: 1.2rem; }
-    .group :global(.vocabulary) { grid-column: auto; grid-row: auto; }
     .identity { padding-inline-end: 2.25rem; gap: .75rem; }
+    .group.stacked .identity { min-height: calc(2 * var(--touch-target) - .55rem); }
     .group-footer { padding-inline-start: 0; }
   }
   .groups { container: catalog / inline-size; }

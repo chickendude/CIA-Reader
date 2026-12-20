@@ -1,15 +1,15 @@
 <script module lang="ts">
   export type RemovalTarget = {
-    kind: 'copy' | 'text' | 'collection' | 'official';
+    kind: 'save' | 'text' | 'collection' | 'official';
     id: string;
     title: string;
   };
 
   const options = {
-    copy: { path: 'texts', heading: 'Remove from library', confirm: 'Remove', success: 'Removed from your library.' },
+    save: { path: 'library/saves', heading: 'Remove from library', confirm: 'Remove', success: 'Removed from your library.' },
     text: { path: 'texts', heading: 'Delete text', confirm: 'Delete', success: 'Text deleted.' },
     collection: { path: 'collections', heading: 'Delete chapter book', confirm: 'Delete', success: 'Chapter book deleted.' },
-    official: { path: 'library/official', heading: 'Delete for everyone', confirm: 'Delete all copies', success: 'Deleted the Official original and all copies.' },
+    official: { path: 'library/official', heading: 'Delete for everyone', confirm: 'Delete for everyone', success: 'Deleted the Official title.' },
   };
 </script>
 
@@ -51,12 +51,12 @@
 <div use:portal>
   <Modal open title={action.heading} width={420} onClose={() => { if (!busy) onClose(); }}>
     <p>
-      {#if target.kind === 'copy'}
+      {#if target.kind === 'save'}
         Remove <strong>“{target.title}”</strong> from your library?
-        This deletes only your personal copy and its reading progress. The Official original and other readers’ copies stay available.
+        Your reading progress will be kept.
       {:else if target.kind === 'official'}
         Delete <strong>“{target.title}”</strong> from the Official library and every reader’s library?
-        This permanently deletes the original, all personal copies, and everyone’s reading progress.
+        This permanently deletes the title and everyone’s reading progress.
       {:else}
         Delete <strong>“{target.title}”</strong>?
         This permanently deletes {target.kind === 'collection' ? 'every chapter' : 'the text'}, its audio, and reading progress.
@@ -67,7 +67,7 @@
       <Button disabled={busy} onclick={onClose}>Cancel</Button>
       <Button disabled={busy} onclick={confirm} variant="primary"
         style="background: var(--err, #b94545); border-color: transparent; color: white">
-        {busy ? (target.kind === 'copy' ? 'Removing…' : 'Deleting…') : action.confirm}
+        {busy ? (target.kind === 'save' ? 'Removing…' : 'Deleting…') : action.confirm}
       </Button>
     {/snippet}
   </Modal>

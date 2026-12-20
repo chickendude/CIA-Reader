@@ -299,6 +299,13 @@ describe('updateText', () => {
     expect(updateCall?.values?.title).toBe('New title');
   });
 
+  it('prevents a regular user from renaming a published title they originally owned', async () => {
+    stage([{ ownerId: 'owner-1', visibility: 'official' }]);
+    await expect(updateText('tx1', { id: 'owner-1', role: 'user' }, { title: 'x' }))
+      .rejects.toThrow(TextValidationError);
+    expect(calls.some(c => c.kind === 'update')).toBe(false);
+  });
+
   it('lets an admin rename a text they do not own', async () => {
     stage([{ id: 'tx1', ownerId: 'someone-else' }]);
     stage([{ id: 'tx1', title: 'Admin renamed' }]);

@@ -6,6 +6,10 @@ import {
   jsonPayloadBytes,
 } from '$lib/server/payload-budget.js';
 
+const officialSourceForBookmark = vi.fn();
+vi.mock('$lib/server/texts/official.js', () => ({
+  officialSourceForBookmark: (...args: unknown[]) => officialSourceForBookmark(...args),
+}));
 const getReadableText = vi.fn();
 const loadChapterTokens = vi.fn();
 const loadChapterPhraseSpans = vi.fn();
@@ -157,6 +161,14 @@ afterEach(() => {
 });
 
 describe('/reader/[textId] loader', () => {
+  it('opens old personal bookmarks on the Official text with the same anchor', async () => {
+    getReadableText.mockResolvedValue(ownedTextWithChapters(1));
+    const source = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    officialSourceForBookmark.mockResolvedValueOnce(source);
+    expect(await callLoad('https://example.com/reader/' + VALID_ID + '?token=3'))
+      .toMatchObject({ status: 307, location: '/reader/' + source + '?token=3' });
+  });
+
   it('returns text + chapters + default anchor + default mode', async () => {
     getReadableText.mockResolvedValueOnce(ownedTextWithChapters(2));
     const data = (await callLoad(`http://x/reader/${VALID_ID}`)) as {

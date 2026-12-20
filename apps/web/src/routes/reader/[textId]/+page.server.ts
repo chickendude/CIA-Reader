@@ -6,6 +6,7 @@ import { error, redirect } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 
 import { canEditDictionary, isModerator } from '$lib/server/dictionary/permissions';
+import { officialSourceForBookmark } from '$lib/server/texts/official.js';
 import { getReadableText } from '$lib/server/texts/upload.js';
 import { getPdfStorage } from '$lib/server/pdf/storage.js';
 import { loadChapterTokens, type RenderedToken } from '$lib/server/texts/tokens.js';
@@ -81,6 +82,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   const viewer = locals.user ? { id: locals.user.id } : null;
   const result = await getReadableText(viewer, params.textId);
   if (!result) throw error(404, 'Text not found');
+
+  if (viewer && result.text.visibility === 'private' && result.text.ownerId === viewer.id) {
+    const source = await officialSourceForBookmark(params.textId, viewer.id);
+    if (source) redirect(307, `/reader/${source}${url.search}`);
+  }
 
   // An explicit location in the URL takes priority over the saved reading position.
   let savedProgress: Awaited<ReturnType<typeof getTextProgress>> = null;

@@ -12,7 +12,7 @@
   const toastStore = getToastStore();
   const { pushToast } = toastStore;
 
-  let { id, title, englishTitle, romanizedTitle, collection = false, canEdit = false, reparseSource, catalogAction, copyId, deleteTarget, media }: {
+  let { id, title, englishTitle, romanizedTitle, collection = false, canEdit = false, reparseSource, catalogAction, saved, deleteTarget, media }: {
     id: string;
     title: string;
     englishTitle?: string | null;
@@ -21,7 +21,7 @@
     canEdit?: boolean;
     reparseSource?: string;
     catalogAction?: 'publish' | 'remove';
-    copyId?: string;
+    saved?: boolean;
     deleteTarget?: RemovalTarget;
     media?: Partial<Media> & { language: string; visibility: string };
   } = $props();
@@ -107,7 +107,7 @@
   }
 </script>
 
-{#if canEdit || reparseSource || catalogAction || copyId || deleteTarget}
+{#if canEdit || reparseSource || catalogAction || saved || deleteTarget}
   <div class="book-actions" class:open bind:this={container}>
     <button type="button" class="trigger" bind:this={trigger} aria-label={`Actions for ${title}`}
       aria-expanded={open} disabled={busy} onclick={() => open = !open}>
@@ -129,10 +129,10 @@
         {#if catalogAction}
           <button type="button" onclick={updateCatalog}>{catalogAction === 'publish' ? 'Publish to Official library' : 'Unpublish from Official'}</button>
         {/if}
-        {#if copyId}
+        {#if saved}
           <button type="button" onclick={() => {
             close();
-            if (copyId) pendingRemoval = { kind: 'copy', id: copyId, title };
+            pendingRemoval = { kind: 'save', id, title };
           }}>Remove from library</button>
         {/if}
         {#if deleteTarget}

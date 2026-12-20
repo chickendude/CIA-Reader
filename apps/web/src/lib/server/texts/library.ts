@@ -1,8 +1,9 @@
 import { mediaFilter, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
-import { catalogTitles, catalogEntries, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
+import { seriesReadingPositions, type SeriesPosition } from './series-progress.js';
+import { catalogTitles, catalogEntries, NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
 import { groupWordStats, scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
-import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import type { Text, User } from '../db/schema.js';
@@ -101,18 +102,8 @@ export type LibraryGridCard = Pick<LibraryCard,
   chapterCount?: number | null;
   progressPct?: number;
   isOwner?: boolean;
-  personalTextId?: string | null;
-  officialSource?: { id: string; title: string } | null;
+  isSaved?: boolean;
 };
-
-// A personal copy can be renamed independently of the published title.
-function officialSource(textId: SQL, userId: string) {
-  return sql`(
-    SELECT jsonb_build_object('id', source.id, 'title', source.title)
-    FROM official_text_copies copy JOIN texts source ON source.id = copy.source_text_id
-    WHERE copy.text_id = ${textId} AND copy.user_id = ${userId} AND source.visibility = 'official'
-  )`;
-}
 
 function titleMatches(query: string) {
   return sql`(strpos(lower(title), lower(${query})) > 0
@@ -143,6 +134,7 @@ export type SeriesPart = {
   textIds: string[];
   pending: boolean;
   failed: boolean;
+  inLibrary: boolean;
 };
 
 type Group = {
@@ -153,6 +145,8 @@ type Group = {
 };
 
 export type SeriesCard = Omit<Group, 'parts'> & {
+  inLibrary: boolean;
+  reading: SeriesPosition | null;
   count: number;
   titles: string[];
   ready: number;
@@ -164,12 +158,13 @@ export type SeriesCard = Omit<Group, 'parts'> & {
 // selects the entire group, including volumes outside the current titles page.
 export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
   const { limit, offset } = clampPage(opts);
+  const viewer = scope === 'official' ? opts.userId : undefined;
   const direction = sortDirection(opts.sort ?? 'title', opts.direction);
   const order = sql`${opts.sort === 'recent' ? sql`created_at ${direction},` : sql``}
     lower("seriesTitle") ${direction}, language, "mediaType"`;
   const [result] = await db.execute<{ total: number; cards: Group[] }>(sql`
     WITH items AS MATERIALIZED (
-      SELECT * FROM (${catalogTitles(scope, opts.language)}) catalog
+      SELECT * FROM (${catalogTitles(scope, opts.language, viewer)}) catalog
       WHERE "seriesTitle" IS NOT NULL
         ${opts.mediaType ? sql`AND "mediaType" = ${opts.mediaType}` : sql``}
         ${opts.series ? sql`AND lower("seriesTitle")=lower(${opts.series})` : sql``}
@@ -184,6 +179,7 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
       SELECT p.*, jsonb_agg(jsonb_build_object(
         'id', i.id, 'title', i.title, 'position', i."seriesPosition",
         'visibility', i.visibility, 'collection', i."chapterCount" IS NOT NULL,
+        'inLibrary', i."isOwner" OR i."isSaved",
         'textIds', CASE WHEN i."chapterCount" IS NULL THEN ARRAY[i.id] ELSE coalesce(ch.ids,'{}') END,
         'pending', i.status IN ('pending','processing') OR coalesce(ch.pending,false),
         'failed', i.status='failed' OR coalesce(ch.failed,false)
@@ -216,12 +212,15 @@ export function seriesMembers(parts: Pick<SeriesPart, 'pending' | 'failed' | 'te
 
 export async function listSeries(opts: SeriesOptions, scope: CatalogScope = 'official') {
   const page = await seriesGroups(opts, scope);
-  const groups = page.cards.map(({ parts, ...group }) => ({
-    ...group, count: parts.length, titles: parts.slice(0, 3).map(part => part.title), ...seriesMembers(parts),
-  }));
-  const stats = await groupWordStats(groups.map(g => g.textIds), scope === 'official' ? opts.userId : scope.ownerId);
-  const cards: SeriesCard[] = groups.map(({ seriesTitle, mediaType, language, count, ready, failed, titles }, i) => ({
-    seriesTitle, mediaType, language, count, ready, failed, titles, stats: stats[i] ?? null,
+  const members = page.cards.map(group => seriesMembers(group.parts));
+  const [stats, positions] = await Promise.all([
+    groupWordStats(members.map(g => g.textIds), scope === 'official' ? opts.userId : scope.ownerId),
+    scope === 'official' ? [] : seriesReadingPositions(scope.ownerId, page.cards),
+  ]);
+  const cards: SeriesCard[] = page.cards.map(({ parts, ...group }, i) => ({
+    ...group, count: parts.length, titles: parts.slice(0, 3).map(part => part.title),
+    ready: members[i]!.ready, failed: members[i]!.failed, stats: stats[i] ?? null,
+    inLibrary: parts.every(part => part.inLibrary), reading: positions[i] ?? null,
   }));
   return { ...page, cards };
 }
@@ -235,33 +234,20 @@ export async function listPersonalLibrary(
   const language = opts.language;
   const rows = await db.execute<{ total: number; cards: LibraryGridCard[] }>(sql`
     WITH items AS (
-      SELECT texts.id, texts.title, texts.language, texts.visibility::text, texts.source_type::text AS "sourceType",
-             texts.status::text, NULL::int AS "chapterCount", coalesce(p.pct_read, 0) AS "progressPct", texts.created_at,
-             coalesce(p.last_opened_at, p.updated_at) AS opened,
-             NULL::text AS "englishTitle", NULL::text AS "romanizedTitle",
-             texts.media_type AS "mediaType", texts.series_title AS "seriesTitle", texts.series_position AS "seriesPosition"
-      FROM texts LEFT JOIN user_text_progress p ON p.text_id = texts.id AND p.user_id = ${viewer.id}
-      WHERE texts.owner_id = ${viewer.id} AND ${NOT_A_CHAPTER_BOOK_MEMBER}
-        ${language ? sql`AND texts.language = ${language}` : sql``}
-      UNION ALL
-      SELECT c.id, c.title, c.language, c.visibility::text, 'book', '', count(ci.text_id)::int, NULL,
-             c.created_at, max(coalesce(p.last_opened_at, p.updated_at)), c.english_title, c.romanized_title,
-             c.media_type, c.series_title, c.series_position
-      FROM collections c LEFT JOIN collection_items ci ON ci.collection_id = c.id
-      LEFT JOIN user_text_progress p ON p.text_id = ci.text_id AND p.user_id = ${viewer.id}
-      WHERE c.owner_id = ${viewer.id} AND c.kind = 'chapter_book'
-        ${language ? sql`AND c.language = ${language}` : sql``}
-      GROUP BY c.id
-    ), matches AS (
-      SELECT * FROM items
+      SELECT c.*, coalesce(p.pct_read, 0) AS "progressPct",
+        CASE WHEN c."chapterCount" IS NULL THEN coalesce(p.last_opened_at, p.updated_at)
+          ELSE (SELECT max(coalesce(cp.last_opened_at, cp.updated_at))
+            FROM collection_items ci JOIN user_text_progress cp ON cp.text_id=ci.text_id
+            WHERE ci.collection_id=c.id AND cp.user_id=${viewer.id}) END AS opened
+      FROM (${catalogTitles({ ownerId: viewer.id }, language)}) c
+      LEFT JOIN user_text_progress p ON p.text_id=c.id AND p.user_id=${viewer.id}
       ${opts.query ? sql`WHERE ${titleMatches(opts.query)}` : sql``}
     ), page AS (
-      SELECT * FROM matches ORDER BY opened DESC NULLS LAST, created_at DESC, id
+      SELECT * FROM items ORDER BY opened DESC NULLS LAST, created_at DESC, id
       LIMIT ${limit} OFFSET ${offset}
     )
-    SELECT (SELECT count(*)::int FROM matches) AS total,
-      coalesce(jsonb_agg((to_jsonb(page) - 'opened' - 'created_at') ||
-        jsonb_build_object('officialSource', ${officialSource(sql`page.id`, viewer.id)})
+    SELECT (SELECT count(*)::int FROM items) AS total,
+      coalesce(jsonb_agg(to_jsonb(page) - 'opened' - 'created_at'
         ORDER BY opened DESC NULLS LAST, created_at DESC, id), '[]'::jsonb) AS cards
     FROM page
   `);
@@ -276,7 +262,7 @@ export async function listOwnedTexts(
   opts: { limit?: number; offset?: number; language?: LanguageCode } = {},
 ): Promise<ListPage> {
   const { limit, offset } = clampPage(opts);
-  const conditions = [eq(schema.texts.ownerId, viewer.id), NOT_A_CHAPTER_BOOK_MEMBER];
+  const conditions = [eq(schema.texts.ownerId, viewer.id), NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER];
   if (opts.language) {
     conditions.push(eq(schema.texts.language, opts.language));
   }
@@ -505,11 +491,6 @@ async function listCatalogBooks(scope: CatalogScope, opts: CatalogOptions, userI
         (to_jsonb(c) - 'created_at' - 'learning_ratio' - 'unique_ratio' - 'base_stats') ||
         jsonb_build_object(
           'stats', c.base_stats || jsonb_build_object('unparsedWords', coalesce(unparsed.n,0))
-          ${scope !== 'official' ? sql`, 'officialSource', ${officialSource(sql`c.id`, scope.ownerId)}` : sql``}
-          ${cached ? sql`, 'personalTextId', coalesce(
-            (SELECT text_id FROM official_text_copies WHERE source_text_id=c.id AND user_id=${cached}),
-            CASE WHEN c."isOwner" THEN c.id END
-          )` : sql``}
         )
         ORDER BY ${order}), '[]') AS cards
     FROM selected c LEFT JOIN unparsed USING (id)

@@ -771,14 +771,11 @@ export async function updateText(
   actor: Pick<User, 'id' | 'role'>,
   patch: { title?: string },
 ): Promise<Text> {
-  const [row] = (await db
-    .select({ id: schema.texts.id, ownerId: schema.texts.ownerId })
-    .from(schema.texts)
-    .where(eq(schema.texts.id, textId))
-    .limit(1)) as Array<{ id: string; ownerId: string | null }>;
-  if (!row) throw new TextValidationError('Text not found', 404);
-  const isOwner = row.ownerId !== null && row.ownerId === actor.id;
-  if (!isOwner && actor.role !== 'admin') {
+  const [row] = await db.select({ ownerId: schema.texts.ownerId, visibility: schema.texts.visibility })
+    .from(schema.texts).where(eq(schema.texts.id, textId)).limit(1);
+  const canRenameOfficial = actor.role === 'admin' || actor.role === 'staff';
+  if (!row || (actor.role !== 'admin' && row.ownerId !== actor.id) ||
+      (row.visibility === 'official' && !canRenameOfficial)) {
     throw new TextValidationError('Text not found', 404);
   }
 
@@ -795,7 +792,9 @@ export async function updateText(
   const [updated] = (await db
     .update(schema.texts)
     .set(updates)
-    .where(eq(schema.texts.id, textId))
+    .where(and(eq(schema.texts.id, textId),
+      actor.role === 'admin' ? undefined : eq(schema.texts.ownerId, actor.id),
+      canRenameOfficial ? undefined : ne(schema.texts.visibility, 'official')))
     .returning()) as Text[];
   if (!updated) throw new TextValidationError('Text not found', 404);
   return updated;

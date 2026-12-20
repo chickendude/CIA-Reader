@@ -120,28 +120,28 @@
   {/snippet}
 
   {#snippet personalActions(card: PageData['page']['cards'][number])}
-    {@const official = card.visibility === 'official' ? card : card.officialSource}
+    {@const official = card.visibility === 'official'}
+    {@const saved = data.tab === 'your' && card.isSaved && !card.isOwner}
     <BookActions
-      media={data.tab === 'your' && (card.visibility !== 'official' || data.user?.role === 'admin') ? card : undefined}
+      media={data.tab === 'your' && !saved && (!official || data.user?.role === 'admin') ? card : undefined}
       id={card.id}
       title={card.title}
       englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
       collection={card.chapterCount != null}
-      reparseSource={(data.user?.role === 'admin' || data.tab === 'your' || card.isOwner) && card.status !== 'processing'
+      reparseSource={!saved && (data.user?.role === 'admin' || data.tab === 'your' || card.isOwner) && card.status !== 'processing'
         ? card.sourceType : undefined}
-      canEdit={data.user?.role === 'admin' || (data.tab === 'your' &&
-        (card.chapterCount == null || card.visibility !== 'official'))}
-      catalogAction={data.user?.role !== 'admin'
+      canEdit={!saved && (data.user?.role === 'admin' || (data.tab === 'your' && !official))}
+      catalogAction={saved || data.user?.role !== 'admin'
         ? undefined
         : card.visibility === 'official'
           ? 'remove'
-          : data.tab === 'your' && !card.officialSource && card.chapterCount == null && card.status === 'ready'
+          : data.tab === 'your' && card.chapterCount == null && card.status === 'ready'
             ? 'publish'
             : undefined}
-      copyId={data.tab === 'your' && card.officialSource && card.visibility !== 'official' ? card.id : undefined}
-      deleteTarget={data.tab !== 'your' || (official && !staff) ? undefined
+      {saved}
+      deleteTarget={saved || data.tab !== 'your' || (official && !staff) ? undefined
         : card.chapterCount != null ? { kind: 'collection', id: card.id, title: card.title }
-        : official ? { kind: 'official', id: official.id, title: official.title }
+        : official ? { kind: 'official', id: card.id, title: card.title }
         : { kind: 'text', id: card.id, title: card.title }}
     />
   {/snippet}

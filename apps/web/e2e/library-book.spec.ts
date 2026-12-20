@@ -155,8 +155,14 @@ test('personal catalog filters independently of a single row of recent books', a
     await allMedia.click();
     await expect(allMedia).toHaveAttribute('aria-current', 'page');
     await page.getByRole('radio', { name: 'Series', exact: true }).check();
-    await page.getByRole('link', { name: /View series/ }).click();
+    await expect(result.getByRole('link', { name: /View series/ })).toHaveCount(0);
+    await result.getByRole('link', { name: 'Details for ' + series, exact: true }).press('Enter');
+    await expect(page).toHaveURL(/\/library\/details\?.*catalog=personal/);
     await expect(page.getByRole('heading', { name: series, exact: true })).toBeVisible();
+    await expect(page.getByRole('table').locator('.row-link')).toHaveText([series + ' 1', series + ' 2']);
+    await page.goBack();
+    await page.getByRole('radio', { name: 'Titles', exact: true }).check();
+    await result.getByRole('link', { name: /#[12]$/ }).click();
     await expect(result).toContainText(series + ' 1');
     await expect(page).toHaveURL(/\/library\?.*tab=your/);
     await page.getByRole('button', { name: 'Add to series' }).click();

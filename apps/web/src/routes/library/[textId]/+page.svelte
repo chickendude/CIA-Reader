@@ -52,7 +52,7 @@
             {:else}<form method="POST" action="?/import" use:enhance={() => {
               importing = true;
               return async ({ update }) => { try { await update(); } finally { importing = false; } };
-            }}><button class="btn" disabled={importing}>{importing ? 'Importing…' : 'Import to my library'}</button></form>{/if}
+            }}><button class="btn" disabled={importing}>{importing ? 'Adding…' : 'Add to my library'}</button></form>{/if}
           {/if}
         </div>
       {/if}

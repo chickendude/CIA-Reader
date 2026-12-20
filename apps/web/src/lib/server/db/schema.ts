@@ -1,6 +1,7 @@
 import {
   type AnyPgColumn,
   boolean,
+  check,
   bigint,
   date,
   index,
@@ -2211,6 +2212,18 @@ export const hindiImportedBooks = pgTable('hindi_imported_books', {
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull(),
 });
 
+export const librarySaves = pgTable('library_saves', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  textId: uuid('text_id').references(() => texts.id, { onDelete: 'cascade' }),
+  collectionId: uuid('collection_id').references(() => collections.id, { onDelete: 'cascade' }),
+  savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => ({
+  oneTitle: check('library_saves_one_title', sql`num_nonnulls(${t.textId}, ${t.collectionId}) = 1`),
+  text: unique().on(t.userId, t.textId),
+  collection: unique().on(t.userId, t.collectionId),
+}));
+
+// Records from imports made before library saves pointed to the published title.
 export const officialTextCopies = pgTable('official_text_copies', {
   sourceTextId: uuid('source_text_id').notNull().references(() => texts.id, { onDelete: 'cascade' }),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
