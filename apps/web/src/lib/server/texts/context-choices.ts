@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { canReadText } from '../auth/can-read.js';
-import { isCuratorOrAdmin } from '../dictionary/permissions.js';
+import { isModerator } from '../dictionary/permissions.js';
 import type { User } from '../db/schema.js';
 
 export type ContextChoice = {
@@ -31,12 +31,16 @@ export async function canVerifyContextChoice(
   userId: string | null,
 ): Promise<boolean> {
   if (!userId) return false;
-  const [row] = await db.execute(sql`SELECT t.owner_id,t.visibility,u.role FROM text_chapters c
+  const [row] = await db.execute<{
+    owner_id: string | null;
+    visibility: string;
+    role: User['role'];
+  }>(sql`SELECT t.owner_id,t.visibility,u.role FROM text_chapters c
     JOIN texts t ON t.id=c.text_id JOIN users u ON u.id=${userId} WHERE c.id=${chapterId} AND t.language IN ('hi','ru')`);
   return Boolean(
     row &&
     (row.visibility === 'official'
-      ? ['admin', 'curator'].includes(String(row.role))
+      ? isModerator(row)
       : row.owner_id === userId),
   );
 }
@@ -75,13 +79,13 @@ export async function saveContextChoice(
     if (!row || !supportsContextReview(row.text.language) || !(await canReadText(actor, row.text)))
       throw new ContextChoiceError('Word not found', 404);
     if (
-      row.text.visibility === 'official' ? !isCuratorOrAdmin(actor) : row.text.ownerId !== actor.id
+      row.text.visibility === 'official' ? !isModerator(actor) : row.text.ownerId !== actor.id
     )
       throw new ContextChoiceError(
         'Only the owner or Official library staff can verify this occurrence',
         403,
       );
-    if (ai && !isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
+    if (ai && !isModerator(actor)) throw new ContextChoiceError('Staff access required', 403);
     const [analysis] =
       await tx.execute(sql`SELECT a.revision=d.revision AS current FROM hindi_chapter_analyses a
       JOIN hindi_dictionary_state d ON d.language=${row.text.language} WHERE a.chapter_id=${token.chapterId} FOR SHARE OF d`);

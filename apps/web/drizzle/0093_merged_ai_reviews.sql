@@ -14,7 +14,9 @@ WHERE c.chapter_id=r.chapter_id AND c.source_occurrence_id=r.source_occurrence_i
   AND r.review->>'origin'='ai' AND r.review->>'outcome'=c.status
   AND EXISTS (
     SELECT FROM lemma_edit_history h
-    WHERE h.lemma_id=r.target::uuid AND h.change_type='lemma_merge' AND h.reason='Dictionary workshop'
+    -- On a fresh PostgreSQL 16 database, migration 0005 adds this enum value
+    -- in the same transaction. Compare as text until the transaction commits.
+    WHERE h.lemma_id=r.target::uuid AND h.change_type::text='lemma_merge' AND h.reason='Dictionary workshop'
       AND h.created_at > CASE WHEN pg_input_is_valid(r.review->>'at','timestamptz')
         THEN (r.review->>'at')::timestamptz END
   );

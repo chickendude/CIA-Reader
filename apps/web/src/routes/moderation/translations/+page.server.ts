@@ -25,7 +25,7 @@ import { error, fail } from '@sveltejs/kit';
 import {
   ForbiddenError,
   isAdmin,
-  isCuratorOrAdmin,
+  isModerator,
   listGrantedLanguages,
 } from '$lib/server/dictionary/permissions.js';
 import {
@@ -65,7 +65,7 @@ export const load: PageServerLoad = async ({ url, parent }) => {
   // Defense-in-depth — the layout already gates curator+ but we re-check
   // because `listReports` would also throw, and re-checking here lets us
   // emit a friendlier 403 instead of bubbling the service exception.
-  if (!isCuratorOrAdmin(moderator)) throw error(403, 'Curator or admin role required');
+  if (!isModerator(moderator)) throw error(403, 'Moderator access required');
 
   const langParam = url.searchParams.get('language');
   let language: LanguageCode | null = null;
@@ -125,8 +125,8 @@ function mapServiceError(err: unknown): { status: number; message: string } | nu
 
 export const actions: Actions = {
   hide: async ({ request, locals }) => {
-    if (!locals.user || !isCuratorOrAdmin(locals.user)) {
-      return fail(403, { error: 'Curator or admin role required' });
+    if (!locals.user || !isModerator(locals.user)) {
+      return fail(403, { error: 'Moderator access required' });
     }
     const form = await request.formData();
     const translationId = readField(form, 'translationId');
@@ -154,8 +154,8 @@ export const actions: Actions = {
   },
 
   keep: async ({ request, locals }) => {
-    if (!locals.user || !isCuratorOrAdmin(locals.user)) {
-      return fail(403, { error: 'Curator or admin role required' });
+    if (!locals.user || !isModerator(locals.user)) {
+      return fail(403, { error: 'Moderator access required' });
     }
     const form = await request.formData();
     const translationId = readField(form, 'translationId');
@@ -180,8 +180,8 @@ export const actions: Actions = {
   },
 
   dismiss: async ({ request, locals }) => {
-    if (!locals.user || !isCuratorOrAdmin(locals.user)) {
-      return fail(403, { error: 'Curator or admin role required' });
+    if (!locals.user || !isModerator(locals.user)) {
+      return fail(403, { error: 'Moderator access required' });
     }
     const form = await request.formData();
     const reportId = readField(form, 'reportId');

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { SUPPORTED_LANGUAGE_CODES } from '@ciareader/shared-types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const listGrantedLanguages = vi.fn();
@@ -63,12 +64,10 @@ describe('/moderation layout guard', () => {
     expect(data.moderator.grantedLanguages).toEqual(['hi', 'mr']);
   });
 
-  it('returns all MVP languages for an admin', async () => {
-    listGrantedLanguages.mockResolvedValueOnce(['hi', 'mr', 'or']);
-    const data = (await callLoad({ id: 'a1', role: 'admin' })) as {
-      moderator: { grantedLanguages: string[]; role: string };
-    };
-    expect(data.moderator.role).toBe('admin');
-    expect(data.moderator.grantedLanguages).toEqual(['hi', 'mr', 'or']);
+  it.each(['staff', 'admin'])('opens moderation in all languages for %s', async (role) => {
+    listGrantedLanguages.mockResolvedValueOnce([...SUPPORTED_LANGUAGE_CODES]);
+    expect(await callLoad({ id: 'a1', role })).toMatchObject({
+      moderator: { role, grantedLanguages: SUPPORTED_LANGUAGE_CODES },
+    });
   });
 });

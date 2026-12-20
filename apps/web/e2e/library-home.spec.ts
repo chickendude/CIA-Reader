@@ -25,7 +25,7 @@ test('opens About from the desktop sidebar', async ({ page }) => {
 
 test('keeps the account and language controls inside the mobile drawer', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto('/library');
+  await page.goto('/library', { waitUntil: 'networkidle' });
   const opener = page.getByRole('button', { name: 'Open navigation' });
   const title = page.getByRole('banner').getByRole('heading', { level: 1, name: 'Library' });
   await expect(title).toBeVisible();
@@ -38,8 +38,7 @@ test('keeps the account and language controls inside the mobile drawer', async (
   await expect(signOut).toBeHidden();
   await opener.click();
   const drawer = page.getByRole('dialog', { name: 'Navigation' });
-  await expect(drawer.getByRole('button', { name: /Switch language/ })
-    .or(drawer.getByRole('link', { name: 'Add a language' }))).toBeVisible();
+  await expect(drawer.getByRole('button', { name: /Switch language|Manage languages/ })).toBeVisible();
   await signOut.scrollIntoViewIfNeeded();
   await expect(signOut).toBeInViewport();
   await expect(signOut.locator('..')).toHaveAttribute('action', '/logout');

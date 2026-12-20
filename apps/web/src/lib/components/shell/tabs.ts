@@ -1,4 +1,4 @@
-import { canModerate, type UserRole } from '../../roles.js';
+import type { UserRole } from '../../roles.js';
 
 /** Desktop and mobile navigation share these destinations and visibility rules. */
 export type TabAuth = 'any' | 'authenticated' | 'anonymous' | 'curator-or-admin';
@@ -115,7 +115,8 @@ export function visibleTabs(tabs: readonly Tab[], viewer: Viewer): Tab[] {
       case 'anonymous':
         return !viewer.authenticated;
       case 'curator-or-admin':
-        return viewer.authenticated && canModerate(viewer.role);
+        // Staff can open moderation tools directly without a sidebar item.
+        return viewer.authenticated && (viewer.role === 'curator' || viewer.role === 'admin');
     }
   });
 }

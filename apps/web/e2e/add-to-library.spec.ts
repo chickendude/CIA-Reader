@@ -47,7 +47,7 @@ test('adds an official title from its card and opens the same copy from either c
     await page.goto('/library?tab=official&q=' + id);
     await expect(open).toHaveAttribute('href', '/reader/' + copy!.text_id);
     await expect(add).toHaveCount(0);
-    await page.goto('/library?tab=your&media=podcast&q=' + id);
+    await page.goto('/library?tab=your&media=podcast&q=' + id, { waitUntil: 'networkidle' });
     const personal = page.getByRole('article').getByRole('link', { name: title, exact: true });
     await expect(personal).toHaveAttribute('href', '/reader/' + copy!.text_id);
 

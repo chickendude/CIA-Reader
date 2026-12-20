@@ -36,7 +36,7 @@ const {
   ForbiddenError,
   canEditDictionary,
   isAdmin,
-  isCuratorOrAdmin,
+  isModerator,
   listGrantedLanguages,
   requireAdmin,
   requireCanEditDictionary,
@@ -51,11 +51,11 @@ afterEach(() => {
 });
 
 describe('role predicates', () => {
-  it('allows Staff to use the library and every dictionary without moderation rights', async () => {
+  it('allows Staff to moderate and edit every dictionary while reserving administration for Admins', async () => {
     const staff = { id: 's1', role: 'staff' as const };
     expect(isLibraryStaff(staff.role)).toBe(true);
     expect(isLibraryStaff('user')).toBe(false);
-    expect(isCuratorOrAdmin(staff)).toBe(false);
+    expect(isModerator(staff)).toBe(true);
     expect(() => requireAdmin(staff)).toThrow(ForbiddenError);
     expect(await listGrantedLanguages(staff)).toEqual(SUPPORTED_LANGUAGE_CODES);
     for (const language of SUPPORTED_LANGUAGE_CODES) {
@@ -70,11 +70,11 @@ describe('role predicates', () => {
     expect(isAdmin({ role: 'admin' })).toBe(true);
   });
 
-  it('isCuratorOrAdmin is true for curator + admin', () => {
-    expect(isCuratorOrAdmin(null)).toBe(false);
-    expect(isCuratorOrAdmin({ role: 'user' })).toBe(false);
-    expect(isCuratorOrAdmin({ role: 'curator' })).toBe(true);
-    expect(isCuratorOrAdmin({ role: 'admin' })).toBe(true);
+  it('allows Curators and Admins to moderate and excludes regular users', () => {
+    expect(isModerator(null)).toBe(false);
+    expect(isModerator({ role: 'user' })).toBe(false);
+    expect(isModerator({ role: 'curator' })).toBe(true);
+    expect(isModerator({ role: 'admin' })).toBe(true);
   });
 
   it('requireAdmin throws ForbiddenError for non-admins', () => {

@@ -121,14 +121,6 @@ const handleRequest: Handle = async ({ event, resolve }) => {
   }
 
   event.locals.user = await resolveUser(event);
-  // Page actions run before the moderation layout guard. Staff use the
-  // dictionary workshop and reader directly, outside moderation.
-  const route = event.route.id;
-  if (event.locals.user?.role === 'staff' && route &&
-    (route === '/moderation' || route.startsWith('/moderation/') ||
-      route === '/api/v1/admin/phrases' || route.startsWith('/api/v1/admin/phrases/'))) {
-    return new Response('Moderator access required', { status: 403, headers: { 'cache-control': 'private, no-store' } });
-  }
   if (shouldRedirectToOnboarding(event.locals.user, event.url.pathname)) {
     throw redirect(303, '/onboarding');
   }

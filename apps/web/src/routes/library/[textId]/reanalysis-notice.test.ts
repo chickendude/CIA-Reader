@@ -24,11 +24,12 @@ it('shows the reanalysis notice only to staff viewing an outdated analysis', asy
   expect(notice()).toBeNull();
   await view.rerender({ data: { ...data, isAuthenticated: true } });
   expect(notice()).toBeNull();
-  const staff = { ...data, isAuthenticated: true, isStaff: true, book: { ...data.book, staffOnly: true } };
+  expect(screen.queryByText('Review dictionary matches')).toBeNull();
+  const staff = { ...data, isAuthenticated: true, isStaff: true, canReview: true, book: { ...data.book, staffOnly: true } };
   await view.rerender({ data: staff });
   expect(notice()).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Read book' })).toBeTruthy();
-  expect(screen.queryByText('Review dictionary matches')).toBeNull();
+  expect(screen.getByText('Review dictionary matches')).toBeTruthy();
   await view.rerender({ data: { ...staff, book: { ...staff.book, analysisStale: false } } });
   expect(notice()).toBeNull();
 });

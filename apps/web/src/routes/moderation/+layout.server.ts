@@ -1,12 +1,5 @@
-/**
- * Moderation section guard.
- *
- * Blocks unauthenticated and non-curator visitors from every route under
- * /moderation. The curator/admin distinction (and per-language scope) is
- * enforced again in the service layer — this guard is cosmetic / UX,
- * not a security boundary. It exists so an ordinary user never sees a
- * half-rendered moderation page.
- */
+// Actions and services also enforce permissions because actions run before layout loads.
+import { canModerate } from '$lib/roles';
 import { error, redirect } from '@sveltejs/kit';
 import { listGrantedLanguages } from '$lib/server/dictionary/permissions.js';
 import type { LayoutServerLoad } from './$types';
@@ -16,8 +9,8 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
     throw redirect(303, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
   }
   const role = locals.user.role;
-  if (role !== 'curator' && role !== 'admin') {
-    throw error(403, 'Curator or admin role required');
+  if (!canModerate(role)) {
+    throw error(403, 'Moderator access required');
   }
   const grantedLanguages = await listGrantedLanguages({
     id: locals.user.id,

@@ -1,24 +1,5 @@
-/**
- * Dictionary and moderation permission checks.
- *
- * Every dictionary-editing code path routes through one of these helpers
- * so the logic "who can edit this row?" exists exactly once and can be
- * tightened (e.g. adding a language-scoped admin role later) without
- * chasing callsites.
- *
- * Rules:
- *  - `admin` — can edit the dictionary in every language, regardless of
- *    `curator_languages`.
- *  - `staff` can edit all dictionaries without access to moderation.
- *  - `curator` — can edit the dictionary in a language iff
- *    `curator_languages` has a matching row. No row = no edit rights for
- *    that language, even for a curator (the default is opt-in).
- *  - `user` — cannot edit the dictionary.
- *
- * Community moderation (hiding community translations, reviewing parse
- * reports) is curator-or-admin regardless of language grant, because
- * those flows are not intrinsically tied to a single language.
- */
+// Curators, Staff and Admins can moderate community content. Curators need
+// a grant for each dictionary they edit. Staff and Admins can edit all languages.
 import { canModerate } from '../../roles.js';
 import { and, eq } from 'drizzle-orm';
 
@@ -37,7 +18,7 @@ export function isAdmin(user: Pick<User, 'role'> | null | undefined): boolean {
   return user?.role === 'admin';
 }
 
-export function isCuratorOrAdmin(user: Pick<User, 'role'> | null | undefined): boolean {
+export function isModerator(user: Pick<User, 'role'> | null | undefined): boolean {
   return canModerate(user?.role);
 }
 

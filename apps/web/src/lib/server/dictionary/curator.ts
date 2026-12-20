@@ -7,7 +7,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import { recordLemmaEdit } from './audit.js';
-import { ForbiddenError, isCuratorOrAdmin, requireCanEditDictionary } from './permissions.js';
+import { ForbiddenError, isModerator, requireCanEditDictionary } from './permissions.js';
 import type {
   Lemma,
   LemmaForm,
@@ -327,7 +327,7 @@ export async function updateTranslation(
 ): Promise<Translation> {
   validateTranslationPatch(patch);
   const existing = await loadTranslation(translationId);
-  if (existing.source === 'user' && !isCuratorOrAdmin(editor))
+  if (existing.source === 'user' && !isModerator(editor))
     throw new ForbiddenError('Only moderators can change community translations.');
   // Phrase translations belong in the phrase editor.
   if (existing.targetType !== 'lemma') {
@@ -393,7 +393,7 @@ export async function setTranslationHidden(
   reason: string,
   now: Date = new Date(),
 ): Promise<Translation> {
-  if (!isCuratorOrAdmin(editor)) throw new ForbiddenError('Only moderators can hide community translations.');
+  if (!isModerator(editor)) throw new ForbiddenError('Only moderators can hide community translations.');
   const existing = await loadTranslation(translationId);
   if (existing.targetType !== 'lemma') {
     throw new CuratorValidationError(
@@ -893,7 +893,7 @@ export async function getLemmaEditorView(
     editorId: string | null;
   }>;
 }> {
-  if (!isCuratorOrAdmin(editor)) throw new ForbiddenError('Only moderators can view hidden translations.');
+  if (!isModerator(editor)) throw new ForbiddenError('Only moderators can view hidden translations.');
   const lemma = await loadLemma(lemmaId);
   await requireCanEditDictionary(editor, lemma.language);
   // Editor view sorts by curator-set rank ascending (Postgres default

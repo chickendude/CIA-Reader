@@ -134,6 +134,7 @@ const {
 const { ForbiddenError } = await import('./permissions.js');
 
 const ADMIN = { id: 'admin-1', role: 'admin' as const };
+const STAFF = { id: 'staff-1', role: 'staff' as const };
 
 function lemmaRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -315,15 +316,15 @@ describe('setLemmaLock', () => {
 // -----------------------------------------------------------------------
 
 describe('updateTranslation', () => {
-  it('does not let Staff moderate community translations', async () => {
-    const staff = { id: 'staff', role: 'staff' as const };
+  it('does not let regular users moderate community translations', async () => {
+    const user = { id: 'user', role: 'user' as const };
     stage([translationRow()]);
-    await expect(updateTranslation(staff, 'tr-1', { promoteToCurator: true }, 'promote')).rejects.toThrow('Only moderators');
-    await expect(setTranslationHidden(staff, 'tr-1', true, 'hide')).rejects.toThrow('Only moderators');
+    await expect(updateTranslation(user, 'tr-1', { promoteToCurator: true }, 'promote')).rejects.toThrow('Only moderators');
+    await expect(setTranslationHidden(user, 'tr-1', true, 'hide')).rejects.toThrow('Only moderators');
     expect(calls.some(c => c.kind === 'update')).toBe(false);
   });
 
-  it('promotes a user translation to curator and audits it', async () => {
+  it.each([ADMIN, STAFF])('$role promotes a user translation to curator and audits it', async (actor) => {
     stage([translationRow()]); // loadTranslation
     stage([lemmaRow()]); // loadLemma via parent
     const updated = { ...translationRow(), source: 'curator', body: 'to speak' };
@@ -331,7 +332,7 @@ describe('updateTranslation', () => {
     stage([{ id: 'hist-1' }]);
 
     const row = await updateTranslation(
-      ADMIN,
+      actor,
       'tr-1',
       { promoteToCurator: true },
       'Endorsing a strong community gloss',
@@ -381,13 +382,13 @@ describe('setTranslationHidden', () => {
     ).rejects.toMatchObject({ status: 409 });
   });
 
-  it('hides a community translation and audits it', async () => {
+  it.each([ADMIN, STAFF])('$role hides a community translation and audits it', async (actor) => {
     stage([translationRow()]);
     stage([lemmaRow()]);
     stage([translationRow({ hidden: true })]);
     stage([{ id: 'hist-1' }]);
 
-    await setTranslationHidden(ADMIN, 'tr-1', true, 'Spam submission');
+    await setTranslationHidden(actor, 'tr-1', true, 'Spam submission');
     const histInsert = calls.find(
       (c): c is Extract<Call, { kind: 'insert' }> =>
         c.kind === 'insert' &&

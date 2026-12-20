@@ -13,7 +13,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { resolveUser } from '$lib/server/auth/require-user.js';
-import { isCuratorOrAdmin } from '$lib/server/dictionary/permissions.js';
+import { isModerator } from '$lib/server/dictionary/permissions.js';
 import { MIME_BY_EXT, isScanKey } from '$lib/server/pdf/storage.js';
 import type { RequestHandler } from './$types';
 
@@ -27,7 +27,7 @@ export const GET: RequestHandler = async (event) => {
   if (!isScanKey(key)) throw error(404, 'not found');
 
   const viewer = await resolveUser(event);
-  if (!isCuratorOrAdmin(viewer)) throw error(404, 'not found');
+  if (!isModerator(viewer)) throw error(404, 'not found');
 
   // Defense-in-depth against path traversal: refuse keys that resolve
   // outside LOCAL_ROOT.

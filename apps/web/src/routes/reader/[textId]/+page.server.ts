@@ -5,7 +5,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 
-import { canEditDictionary, isCuratorOrAdmin } from '$lib/server/dictionary/permissions';
+import { canEditDictionary, isModerator } from '$lib/server/dictionary/permissions';
 import { getReadableText } from '$lib/server/texts/upload.js';
 import { getPdfStorage } from '$lib/server/pdf/storage.js';
 import { loadChapterTokens, type RenderedToken } from '$lib/server/texts/tokens.js';
@@ -244,7 +244,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // Persist the popover's per-language state for any signed-in
     // reader; anonymous viewers (anon reads of an official text) get
     // a session-only live preview.
-    canReview: isCuratorOrAdmin(locals.user)
+    canReview: isModerator(locals.user)
       && (result.text.visibility === 'official' || result.text.ownerId === locals.user?.id),
     savePosition: url.searchParams.get('sp') !== '0',
     canPersistSettings: locals.user != null,

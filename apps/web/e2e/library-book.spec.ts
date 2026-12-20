@@ -151,7 +151,9 @@ test('personal catalog filters independently of a single row of recent books', a
     await media.getByRole('link', { name: 'Movies' }).click();
     await expect(page.getByText('No matching titles.')).toBeVisible();
     await expect(links).toHaveCount(2);
-    await media.getByRole('link', { name: 'All' }).click();
+    const allMedia = media.getByRole('link', { name: 'All', exact: true });
+    await allMedia.click();
+    await expect(allMedia).toHaveAttribute('aria-current', 'page');
     await page.getByRole('radio', { name: 'Series', exact: true }).check();
     await page.getByRole('link', { name: /View series/ }).click();
     await expect(page.getByRole('heading', { name: series, exact: true })).toBeVisible();

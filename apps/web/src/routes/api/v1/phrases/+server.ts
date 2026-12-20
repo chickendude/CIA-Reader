@@ -5,6 +5,7 @@
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 
+import { canModerate } from '$lib/roles';
 import { requireUser } from '$lib/server/auth/require-user.js';
 import { parseJson } from '../auth/_helpers.js';
 import {
@@ -36,18 +37,9 @@ export const POST: RequestHandler = async (event) => {
   const user = await requireUser(event);
   const input = await parseJson(event.request, createBody);
 
-  // Source policy: regular users are locked to source='user'.
-  // Curator / admin may set any allowed source. The role check
-  // mirrors the existing dictionary editor.
-  const sourceAllowed =
-    input.source === 'user' ||
-    user.role === 'curator' ||
-    user.role === 'admin';
-  if (!sourceAllowed) {
-    throw error(
-      403,
-      'Only curators or admins may submit phrases under that source',
-    );
+  const moderator = canModerate(user.role);
+  if (input.source !== 'user' && !moderator) {
+    throw error(403, 'Only moderators may submit phrases under that source');
   }
 
   try {
@@ -62,7 +54,7 @@ export const POST: RequestHandler = async (event) => {
       source: input.source ?? 'user',
       submittedBy: user.id,
       sourceAttribution: input.sourceAttribution ?? null,
-      bypassTokenCap: user.role === 'curator' || user.role === 'admin',
+      bypassTokenCap: moderator,
     });
     return json(
       { phrase: publicPhrase(result.phrase, result.tokens), reused: result.reused },

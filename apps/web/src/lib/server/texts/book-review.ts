@@ -14,7 +14,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { User } from '../db/schema.js';
 import { canReadText } from '../auth/can-read.js';
-import { isCuratorOrAdmin } from '../dictionary/permissions.js';
+import { isModerator } from '../dictionary/permissions.js';
 import { ContextChoiceError, currentChoiceStatus, saveContextChoice } from './context-choices.js';
 import { loadChapterTokens, type RenderedToken } from './tokens.js';
 import { contextPassage, suggestContext } from '../context-ai.js';
@@ -38,7 +38,7 @@ export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
 }
 
 async function reviewBook(textId: string, actor: Actor, language?: ReviewLanguage) {
-  if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
+  if (!isModerator(actor)) throw new ContextChoiceError('Staff access required', 403);
   const [text] = await db
     .select()
     .from(schema.texts)
@@ -200,7 +200,7 @@ async function renderReview(
 }
 
 export async function reviewTokenWithAi(tokenId: string, actor: Actor, expectedVersion?: string) {
-  if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
+  if (!isModerator(actor)) throw new ContextChoiceError('Staff access required', 403);
   const [row] = await db
     .select({ token: schema.textTokens, text: schema.texts })
     .from(schema.textTokens)

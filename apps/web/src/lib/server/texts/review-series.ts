@@ -3,7 +3,7 @@ import type { ReviewLanguage } from '$lib/dictionary/context-review';
 import type { MediaType } from '$lib/library/media';
 import { db } from '../db';
 import type { User } from '../db/schema';
-import { isCuratorOrAdmin } from '../dictionary/permissions';
+import { isModerator } from '../dictionary/permissions';
 import { ContextChoiceError } from './context-choices';
 import { catalogTitles } from './official-catalog';
 
@@ -18,7 +18,7 @@ export type ReviewSeries = {
 // Chapter books store the series on the collection. Expand them in reading
 // order and check each text independently, just as the review picker does.
 export async function reviewSeries(actor: Pick<User, 'id' | 'role'>, language: ReviewLanguage) {
-  if (!isCuratorOrAdmin(actor)) throw new ContextChoiceError('Staff access required', 403);
+  if (!isModerator(actor)) throw new ContextChoiceError('Staff access required', 403);
   const rows = await db.execute<ReviewSeries>(sql`
     WITH titles AS (
       SELECT * FROM (${catalogTitles('official', language)}) published

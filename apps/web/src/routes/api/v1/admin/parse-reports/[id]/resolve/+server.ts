@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 
+import { canModerate } from '$lib/roles';
 import { requireUser } from '$lib/server/auth/require-user.js';
 import {
   ParseReportValidationError,
@@ -28,8 +29,8 @@ const bodySchema = z
 
 export const POST: RequestHandler = async (event) => {
   const user = await requireUser(event);
-  if (user.role !== 'curator' && user.role !== 'admin') {
-    throw error(403, 'Curator or admin required');
+  if (!canModerate(user.role)) {
+    throw error(403, 'Moderator access required');
   }
   const id = event.params.id;
   if (!id || !UUID_RE.test(id)) throw error(400, 'Invalid report id');

@@ -9,7 +9,7 @@ import {
   CuratorValidationError,
   setTranslationHidden,
 } from '../dictionary/curator.js';
-import { ForbiddenError, isAdmin, isCuratorOrAdmin } from '../dictionary/permissions.js';
+import { ForbiddenError, isAdmin, isModerator } from '../dictionary/permissions.js';
 import { MissingReasonError } from '../dictionary/audit.js';
 import type {
   Lemma,
@@ -219,8 +219,8 @@ export async function listReports(
   viewer: Viewer,
   filter: ListReportsFilter = {},
 ): Promise<ListedReport[]> {
-  if (!isCuratorOrAdmin(viewer)) {
-    throw new ForbiddenError('Curator or admin role required');
+  if (!isModerator(viewer)) {
+    throw new ForbiddenError('Moderator access required');
   }
   const status: ReportStatus = filter.status ?? 'open';
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
@@ -360,8 +360,8 @@ async function requireViewerScope(
   viewer: Viewer,
   language: LanguageCode,
 ): Promise<void> {
-  if (!isCuratorOrAdmin(viewer)) {
-    throw new ForbiddenError('Curator or admin role required');
+  if (!isModerator(viewer)) {
+    throw new ForbiddenError('Moderator access required');
   }
   if (!isViewerScopedToLanguage(viewer, language)) {
     throw new ForbiddenError(`Not granted curator rights on ${language}`);
@@ -383,8 +383,8 @@ export async function resolveReport(
   resolutionNote?: string | null,
   now: Date = new Date(),
 ): Promise<TranslationReport> {
-  if (!isCuratorOrAdmin(viewer)) {
-    throw new ForbiddenError('Curator or admin role required');
+  if (!isModerator(viewer)) {
+    throw new ForbiddenError('Moderator access required');
   }
   if (action !== 'dismiss') {
     throw new ReportValidationError(`Unsupported action: ${action}`);
@@ -438,8 +438,8 @@ export async function bulkResolveByTranslation(
   resolutionNote?: string | null,
   now: Date = new Date(),
 ): Promise<BulkResolveResult> {
-  if (!isCuratorOrAdmin(viewer)) {
-    throw new ForbiddenError('Curator or admin role required');
+  if (!isModerator(viewer)) {
+    throw new ForbiddenError('Moderator access required');
   }
   if (!RESOLVABLE_BY_TRANSLATION.includes(action)) {
     throw new ReportValidationError(`Unsupported action: ${action}`);

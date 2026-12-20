@@ -35,7 +35,6 @@ export const GET: RequestHandler = async (event) => {
       relatedWords(db, id),
     ]);
     return json({ ...result, lemma: { ...result.lemma, romanization }, canEdit,
-      ...(user?.role === 'staff' && { editHref: `/dictionary/${result.lemma.language}?id=${id}` }),
       ...(relations.length && { relations }),
       ...(statuses && { studyStatus: statuses.get(id) ?? 'unknown' }) });
   } catch (err) {

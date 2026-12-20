@@ -11,7 +11,7 @@ import { mergeWorkshopWords } from '../dictionary/workshop';
 import { workshopQueue } from '../dictionary/workshop-queue';
 import { lemmaBookFrequency } from './book-frequency';
 import { libraryBookStats } from './book-stats';
-import { saveContextChoice } from './context-choices';
+import { canVerifyContextChoice, saveContextChoice } from './context-choices';
 import { seriesReviewCounts } from './review-index';
 import { reviewAiQueue, reviewCatalog, reviewPage, reviewTokenWithAi } from './book-review';
 import { persistTokens } from './in-process-dispatcher';
@@ -33,7 +33,7 @@ vi.mock('../db/index.js', async () => ({
 
 const url = process.env.DICTIONARY_TEST_DATABASE_URL;
 
-it.skipIf(!url)('merges Russian fragments one occurrence at a time and restores the original reviews on undo', async () => {
+it.skipIf(!url).each(['admin', 'staff'] as const)('%s can merge Russian fragments and restore reviews on undo', async (role) => {
   if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
     throw new Error('Use a local test database');
   const client = postgres(url, { max: 1 });
@@ -41,12 +41,16 @@ it.skipIf(!url)('merges Russian fragments one occurrence at a time and restores 
   try {
     await expect(drizzle(client, { schema }).transaction(async tx => {
       state.db = tx as unknown as DB;
-      const actor = { id: randomUUID(), role: 'admin' as const };
+      const actor = { id: randomUUID(), role };
       const textId = randomUUID(), chapterId = randomUUID();
       const body = 'про дуло. про дуло. про\nдуло. про ду ло. про. ду. ло.';
       await tx.insert(schema.users).values({ ...actor, email: actor.id + '@example.invalid' });
-      await tx.insert(schema.texts).values({ id: textId, ownerId: actor.id, language: 'ru', title: 'Test', sourceType: 'paste' });
+      const access = role === 'staff'
+        ? { visibility: 'official' as const, staffOnly: true, ownerId: null }
+        : { ownerId: actor.id };
+      await tx.insert(schema.texts).values({ id: textId, ...access, language: 'ru', title: 'Test', sourceType: 'paste' });
       await tx.insert(schema.textChapters).values({ id: chapterId, textId, idx: 0, body });
+      expect(await canVerifyContextChoice(chapterId, actor.id)).toBe(true);
       const entries = await tx.insert(schema.lemmas).values([
         { headword: 'про', pos: 'ADP' }, { headword: 'ПРО', pos: 'NOUN' },
         { headword: 'дуло', pos: 'NOUN' }, { headword: 'проду́ть', pos: 'VERB' },

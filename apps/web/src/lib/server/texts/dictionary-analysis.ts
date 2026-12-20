@@ -20,7 +20,7 @@ import {
 } from './word-merge-projection.js';
 import { matchWordMerges } from './word-merges.js';
 import { canReadText } from '../auth/can-read.js';
-import { isCuratorOrAdmin } from '../dictionary/permissions.js';
+import { isModerator } from '../dictionary/permissions.js';
 import type { User } from '../db/schema.js';
 import type { MergeSelection } from '$lib/dictionary/word-merge';
 import { nlpClient, type DictionaryAnalysis, type NlpToken, type OcrBBox } from '../nlp-client.js';
@@ -119,7 +119,7 @@ async function editableChapter(tx: Tx, chapterId: string, actor: Pick<User, 'id'
     .for('share');
   if (!book || !supportsContextReview(book.language) || !(await canReadText(actor, book)))
     error(404, 'Book not found');
-  if (book.visibility === 'official' ? !isCuratorOrAdmin(actor) : actor.id !== book.ownerId)
+  if (book.visibility === 'official' ? !isModerator(actor) : actor.id !== book.ownerId)
     error(403, 'Only the owner or Official library staff can change this grouping.');
   return { ...locked, language: book.language };
 }

@@ -84,15 +84,13 @@ describe('bucketTranslations — privacy', () => {
     expect(anon.community.map((t) => t.body)).toEqual(['mine-public']);
   });
 
-  it('hides a private note even from curators/admins — it is privacy, not moderation', () => {
+  it.each(['curator', 'staff', 'admin'] as const)('keeps private notes hidden from %s', (role) => {
     const rows: Translation[] = [
       row({ source: 'user', submittedBy: 'u1', body: 'secret', isPrivate: true }),
     ];
-    const asCurator = bucketTranslations(rows, { id: 'c1', role: 'curator' });
-    expect(asCurator.personal).toEqual([]);
-    expect(asCurator.community).toEqual([]);
-    const asAdmin = bucketTranslations(rows, { id: 'a1', role: 'admin' });
-    expect(asAdmin.community).toEqual([]);
+    const result = bucketTranslations(rows, { id: 'mod', role });
+    expect(result.personal).toEqual([]);
+    expect(result.community).toEqual([]);
   });
 });
 
@@ -342,15 +340,13 @@ describe('bucketTranslations — moderation visibility', () => {
     expect(out.community.map((t) => t.body)).toEqual(['visible']);
   });
 
-  it('shows hidden rows to curators and admins so they can review', () => {
+  it.each(['curator', 'staff', 'admin'] as const)('shows hidden community translations to %s', (role) => {
     const rows: Translation[] = [
       row({ source: 'user', submittedBy: 'u2', body: 'visible' }),
       row({ source: 'user', submittedBy: 'u3', body: 'hidden', hidden: true }),
     ];
-    const curator = bucketTranslations(rows, { id: 'mod', role: 'curator' });
-    expect(curator.community.map((t) => t.body).sort()).toEqual(['hidden', 'visible']);
-    const admin = bucketTranslations(rows, { id: 'adm', role: 'admin' });
-    expect(admin.community.map((t) => t.body).sort()).toEqual(['hidden', 'visible']);
+    const result = bucketTranslations(rows, { id: 'mod', role });
+    expect(result.community.map((t) => t.body).sort()).toEqual(['hidden', 'visible']);
   });
 });
 

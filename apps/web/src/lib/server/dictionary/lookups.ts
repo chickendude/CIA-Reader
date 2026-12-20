@@ -2,6 +2,7 @@
  * Keep a reader's personal translations together and give curator-reviewed definitions priority
  * over raw dictionary imports.
  */
+import { canModerate } from '../../roles.js';
 import { supportsContextReview } from '$lib/dictionary/context-review';
 import { lemmaGrammar, type LemmaGrammar } from '../../dictionary/grammar.js';
 import { and, eq, ne, sql } from 'drizzle-orm';
@@ -139,12 +140,10 @@ export function bucketTranslations(
   rows: TranslationWithVotes[],
   viewer: { id: string; role: User['role'] } | null,
 ): LemmaTranslationBuckets['translations'] {
-  const canSeeHidden = viewer?.role === 'curator' || viewer?.role === 'admin';
+  const canSeeHidden = canModerate(viewer?.role);
   const visible = rows.filter((r) => {
-    // Moderation: hidden rows are curator/admin-only.
     if (r.hidden && !canSeeHidden) return false;
-    // Privacy: a private note is visible only to its author — never to
-    // other viewers, and never to curators/admins (it's not moderation).
+    // Private notes stay visible only to their author, even during moderation.
     if (r.isPrivate && (!viewer || r.submittedBy !== viewer.id)) return false;
     return true;
   });
