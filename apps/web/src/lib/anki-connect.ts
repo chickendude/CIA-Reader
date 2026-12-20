@@ -1,3 +1,5 @@
+import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
+
 const connectionKey = 'parhiba.anki.connected';
 
 export function hasConnectedToAnki(): boolean {
@@ -75,8 +77,11 @@ function classify(card: DesktopCard): CardType {
   return 'young';
 }
 
-const wordFields = ['lemma', 'headword', 'word', 'expression', 'hindi', 'front'];
-const importFields = new Set(['parhiba_id', ...wordFields]);
+const wordFields = ['lemma', 'headword', 'word', 'expression'];
+const importFields = new Set([
+  'parhiba_id', ...wordFields, 'front',
+  ...Object.values(LANGUAGES).map((language) => language.displayName.toLowerCase()),
+]);
 
 type EntryIdentity = {
   parhibaId?: string;
@@ -103,7 +108,13 @@ function fieldText(value: string | undefined) {
   return decoded.replace(/\s+/g, ' ').trim().normalize('NFC');
 }
 
-export function collectEntries(cards: DesktopCard[], decks: string[], mapping: CardMapping) {
+export function collectEntries(
+  cards: DesktopCard[],
+  decks: string[],
+  mapping: CardMapping,
+  language: LanguageCode = 'hi',
+) {
+  const fieldNames = [...wordFields, LANGUAGES[language].displayName.toLowerCase(), 'front'];
   const selectedDecks = new Set(decks);
   const entries = new Map<string, ImportEntry>();
   let missingWord = 0;
@@ -111,7 +122,7 @@ export function collectEntries(cards: DesktopCard[], decks: string[], mapping: C
     if (!selectedDecks.has(card.deckName)) continue;
     const fields = new Map(Object.entries(card.fields).map(([k, v]) => [k.toLowerCase(), v.value]));
     const parhibaId = fieldText(fields.get('parhiba_id'));
-    const word = wordFields.map((name) => fieldText(fields.get(name))).find(Boolean);
+    const word = fieldNames.map((name) => fieldText(fields.get(name))).find(Boolean);
     const headword = word && word.length <= 500 ? word : undefined;
     const status = mapping[classify(card)];
     if (!parhibaId && !headword) {

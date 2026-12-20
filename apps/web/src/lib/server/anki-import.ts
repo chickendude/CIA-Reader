@@ -1,8 +1,11 @@
+import { isSupportedLanguage } from '@ciareader/shared-types';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './db/index.js';
 
 export const ankiImportInput = z.object({
+  // Older clients only imported Hindi and omitted the language.
+  language: z.string().refine(isSupportedLanguage).default('hi'),
   apply: z.boolean(),
   entries: z
     .array(
@@ -19,8 +22,17 @@ export const ankiImportInput = z.object({
 
 export async function importAnkiVocabulary(
   userId: string,
-  { apply, entries }: z.infer<typeof ankiImportInput>,
+  { language, apply, entries }: z.infer<typeof ankiImportInput>,
 ) {
+  // The first word uses the Russian lookup index. Compare the full spelling
+  // with stress only when both sides mark it, so за́мок and замо́к stay separate.
+  const headwordMatch = language === 'ru'
+    ? sql`split_part(russian_key(word.headword), ' ', 1) = split_part(russian_key(r.headword), ' ', 1)
+          AND russian_spelling(word.headword) = russian_spelling(r.headword)
+          AND (strpos(normalize(word.headword), U&'\\0301') = 0
+            OR strpos(normalize(r.headword), U&'\\0301') = 0
+            OR lower(normalize(word.headword)) = lower(normalize(r.headword)))`
+    : sql`normalize(word.headword, NFC) = normalize(r.headword, NFC)`;
   return db.transaction(async (tx) => {
     if (apply) await tx.execute(sql`SELECT id FROM users WHERE id=${userId} FOR UPDATE`);
     const rows = await tx.execute<{
@@ -34,9 +46,8 @@ export async function importAnkiVocabulary(
         SELECT r."parhibaId" AS parhiba_id, r.headword, r.status, coalesce(l.id, word.id) AS lemma_id
         FROM jsonb_to_recordset(${JSON.stringify(entries)}::text::jsonb)
           AS r("parhibaId" text, headword text, status text)
-        LEFT JOIN lemmas l ON l.language='hi' AND l.id::text=lower(r."parhibaId")
-        LEFT JOIN lemmas word ON l.id IS NULL AND word.language='hi'
-          AND normalize(word.headword, NFC)=normalize(r.headword, NFC)
+        LEFT JOIN lemmas l ON l.language=${language} AND l.id::text=lower(r."parhibaId")
+        LEFT JOIN lemmas word ON l.id IS NULL AND word.language=${language} AND ${headwordMatch}
       )
       SELECT r.status, r.headword, r.parhiba_id, r.lemma_id, v.status::text AS previous
       FROM matched r
@@ -60,8 +71,8 @@ export async function importAnkiVocabulary(
         ON CONFLICT(user_id,lemma_id) DO UPDATE SET status=excluded.status,updated_at=now()`);
       await tx.execute(sql`UPDATE user_languages SET known_words_count_cache=(
         SELECT count(*) FROM user_known_lemmas v JOIN lemmas l ON l.id=v.lemma_id
-        WHERE v.user_id=${userId} AND l.language='hi' AND v.status='known')
-        WHERE user_id=${userId} AND language='hi'`);
+        WHERE v.user_id=${userId} AND l.language=${language} AND v.status='known')
+        WHERE user_id=${userId} AND language=${language}`);
     }
     const skipped = rows.filter((row) => !row.lemma_id);
     return {

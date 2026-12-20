@@ -13,7 +13,7 @@ const data: PageData = {
   },
   availableLanguages: [],
   addableLanguages: [],
-  currentLanguage: null,
+  currentLanguage: 'hi',
 };
 
 afterEach(() => {
@@ -57,6 +57,43 @@ it('reconnects on return after a successful connection and supports a manual ret
   await connect();
   await screen.findByRole('checkbox', { name: 'Hindi' });
   expect(calls.slice(3)).toEqual(['deckNames', 'requestPermission', 'deckNames']);
+});
+
+it('previews and applies stressed Russian words in the selected language', async () => {
+  const requests: unknown[] = [];
+  const results: Record<string, unknown> = {
+    requestPermission: { permission: 'granted' },
+    deckNames: ['Russian'],
+    findCards: [1],
+    cardsInfo: [{
+      deckName: 'Russian',
+      type: 2,
+      queue: 2,
+      interval: 30,
+      fields: { Russian: { value: '<b>кни&#769;га</b>' }, Front: { value: 'book' } },
+    }],
+  };
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (url === '/api/v1/me/anki/import') {
+      requests.push(body);
+      return Response.json({
+        matched: 1, changes: 1, unmatchedEntries: [], counts: { learning: 0, known: 1 },
+      });
+    }
+    return Response.json({ result: results[body.action], error: null });
+  });
+  render(ImportPage, { params: {}, form: null, data: { ...data, currentLanguage: 'ru' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Connect to Anki Desktop' }));
+  await fireEvent.click(await screen.findByRole('checkbox', { name: 'Russian' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Import 1 changes' }));
+  await screen.findByText('Import complete');
+  const entries = [{ headword: 'кни́га', status: 'known' }];
+  expect(requests).toEqual([
+    { language: 'ru', apply: false, entries },
+    { language: 'ru', apply: true, entries },
+  ]);
 });
 
 it('shows unmatched headwords and only displays IDs from the Parhiba field', async () => {

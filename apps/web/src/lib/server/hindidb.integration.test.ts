@@ -920,6 +920,61 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
     }
   });
 
+  it('imports Russian Anki headwords with optional stress and keeps other languages separate', async () => {
+    if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
+      throw new Error('Use a local test database');
+    }
+    const client = postgres(url, { max: 1 });
+    const rollback = new Error('rollback Russian Anki fixture');
+    try {
+      await expect(drizzle(client, { schema }).transaction(async (tx) => {
+        state.db = tx as unknown as DB;
+        const { importAnkiVocabulary, ankiImportInput } = await import('./anki-import.js');
+        const userId = randomUUID();
+        await tx.insert(schema.users).values({ id: userId, email: userId + '@example.invalid' });
+        await tx.insert(schema.userLanguages).values([
+          { userId, language: 'ru' }, { userId, language: 'hi' },
+        ]);
+        const prefix = randomUUID() + '-';
+        const noun = { source: 'curator' as const, pos: 'NOUN' };
+        const [book, city, castle] = await tx.insert(schema.lemmas).values(
+          ['книга', 'го́род', 'за́мок', 'замо́к'].map((word) => ({
+            ...noun, language: 'ru' as const, script: 'Cyrl', headword: prefix + word,
+          })),
+        ).returning();
+        const [hindi] = await tx.insert(schema.lemmas).values({
+          ...noun, language: 'hi', script: 'Deva', headword: prefix + 'किताब',
+        }).returning();
+        const entries = [
+          { headword: prefix + 'Кни́га', status: 'known' },
+          { headword: prefix + 'город', status: 'learning' },
+          { headword: castle!.headword, status: 'known' },
+          { parhibaId: hindi!.id, status: 'known' },
+        ];
+        const run = (apply: boolean) => importAnkiVocabulary(userId,
+          ankiImportInput.parse({ language: 'ru', apply, entries }));
+        const expected = {
+          matched: 3, changes: 3, counts: { known: 2, learning: 1 },
+          unmatchedEntries: [{ headword: null, parhibaId: hindi!.id }],
+        };
+        expect(await run(false)).toMatchObject(expected);
+        expect(await run(true)).toMatchObject(expected);
+        expect(await run(true)).toMatchObject({ matched: 3, changes: 0 });
+        const saved = await tx.select().from(schema.userKnownLemmas)
+          .where(eq(schema.userKnownLemmas.userId, userId));
+        expect(Object.fromEntries(saved.map(row => [row.lemmaId, row.status]))).toEqual({
+          [book!.id]: 'known', [city!.id]: 'learning', [castle!.id]: 'known',
+        });
+        const counts = await tx.select().from(schema.userLanguages).where(eq(schema.userLanguages.userId, userId));
+        expect(Object.fromEntries(counts.map(row => [row.language, row.knownWordsCountCache])))
+          .toEqual({ ru: 2, hi: 0 });
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('ranks standalone and chapter books together before choosing a catalog page', async () => {
     if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
       throw new Error('Use a local test database');

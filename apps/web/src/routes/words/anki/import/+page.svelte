@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { LanguageCode } from '@ciareader/shared-types';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import Button from '$lib/components/input/Button.svelte';
   import { onMount } from 'svelte';
@@ -81,7 +82,7 @@
     unmatchedEntries: { headword: string | null; parhibaId: string | null }[];
     counts: Record<string, number>;
   } | null>(null);
-  let batch = $state<ReturnType<typeof collectEntries> | null>(null);
+  let batch = $state<(ReturnType<typeof collectEntries> & { language: LanguageCode }) | null>(null);
   let imported = $state(false);
   function reset() {
     preview = null;
@@ -123,22 +124,24 @@
     }
   }
   async function run(apply: boolean) {
+    const language = data.currentLanguage;
+    if (!language) return;
     importing = true;
     message = '';
     try {
       if (!apply) {
         reset();
-        batch = collectEntries(await readDecks(chosen), chosen, mapping);
+        batch = { language, ...collectEntries(await readDecks(chosen), chosen, mapping, language) };
       }
-      if (!batch) return;
+      if (!batch || batch.language !== data.currentLanguage) return;
       const res = await fetch('/api/v1/me/anki/import', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ apply, entries: batch.entries }),
+        body: JSON.stringify({ language, apply, entries: batch.entries }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? 'Import failed');
-      preview = data;
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.message ?? 'Import failed');
+      preview = result;
       imported = apply;
     } catch (e) {
       message = (e as Error).message;
@@ -183,12 +186,12 @@
   </fieldset>
   {#if decks.length}
     <Button
-      disabled={busy || !chosen.length || cardTypes.every((type) => mapping[type] === 'ignore')}
+      disabled={busy || !data.currentLanguage || !chosen.length || cardTypes.every((type) => mapping[type] === 'ignore')}
       onclick={() => run(false)}>Preview import</Button
     >
   {/if}
   {#if importing}<p role="status">Reading entries…</p>{/if}
-  {#if preview && batch}
+  {#if preview && batch && batch.language === data.currentLanguage}
     <section aria-live="polite">
       <h2>{imported ? 'Import complete' : 'Import preview'}</h2>
       <p>
@@ -208,7 +211,7 @@
           <ul class="unmatched">
             {#each preview.unmatchedEntries as entry}
               <li>
-                {#if entry.headword}<span lang="hi">{entry.headword}</span>{/if}
+                {#if entry.headword}<span lang={batch.language}>{entry.headword}</span>{/if}
                 {#if entry.parhibaId}<code>{entry.parhibaId}</code>{/if}
                 {#if !entry.headword && !entry.parhibaId}Missing headword{/if}
               </li>
