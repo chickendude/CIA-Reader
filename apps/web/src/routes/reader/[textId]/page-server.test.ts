@@ -137,6 +137,7 @@ function ownedTextWithChapters(n: number) {
 }
 
 beforeEach(() => {
+  officialSourceForBookmark.mockReset();
   getReadableText.mockReset();
   loadChapterTokens.mockReset();
   loadChapterPhraseSpans.mockReset();
@@ -161,12 +162,20 @@ afterEach(() => {
 });
 
 describe('/reader/[textId] loader', () => {
-  it('opens old personal bookmarks on the Official text with the same anchor', async () => {
-    getReadableText.mockResolvedValue(ownedTextWithChapters(1));
+  it.each(['present', 'deleted'])('opens old bookmarks on the Official text when the copy is %s', async (state) => {
+    getReadableText.mockResolvedValue(state === 'present' ? ownedTextWithChapters(1) : null);
     const source = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
     officialSourceForBookmark.mockResolvedValueOnce(source);
     expect(await callLoad('https://example.com/reader/' + VALID_ID + '?token=3'))
       .toMatchObject({ status: 307, location: '/reader/' + source + '?token=3' });
+    expect(officialSourceForBookmark).toHaveBeenCalledWith(VALID_ID, USER.id);
+  });
+
+  it('keeps deleted private bookmarks unavailable to anonymous readers', async () => {
+    getReadableText.mockResolvedValue(null);
+    expect(await callLoad('https://example.com/reader/' + VALID_ID, VALID_ID, null))
+      .toMatchObject({ status: 404 });
+    expect(officialSourceForBookmark).not.toHaveBeenCalled();
   });
 
   it('returns text + chapters + default anchor + default mode', async () => {

@@ -97,10 +97,14 @@ export async function importOfficialSeries(selection: OfficialSeries, userId: st
 
 // Old reader bookmarks contain the private ID assigned by the previous importer.
 export async function officialSourceForBookmark(textId: string, userId: string) {
-  const [source] = await db.execute<{ id: string }>(sql`
-    SELECT source.id FROM official_text_copies legacy JOIN texts source ON source.id=legacy.source_text_id
-    WHERE legacy.user_id=${userId} AND legacy.text_id=${textId} AND source.visibility='official'
+  const [source] = await db.execute<{ id: string; staff_only: boolean }>(sql`
+    SELECT id, staff_only FROM texts WHERE visibility='official' AND id IN (
+      SELECT source_text_id FROM official_text_copies WHERE user_id=${userId} AND text_id=${textId}
+      UNION ALL
+      SELECT text_id FROM library_saves WHERE user_id=${userId} AND legacy_text_id=${textId}
+    )
   `);
+  if (source?.staff_only && !(await isStaffMember(userId))) return;
   return source?.id;
 }
 

@@ -9,6 +9,9 @@ import { canVerifyContextChoice } from './context-choices.js';
 
 type Connection = Pick<DB, 'execute'>;
 
+// The tokenizer keeps internal hyphens in words such as по-английски.
+const russianWord = /^(?:[а-яё]\u0301?)+(?:-(?:[а-яё]\u0301?)+)*$/iu;
+
 export function russianPair(tokens: MergeToken[], position: number) {
   if (!tokens[position]?.isWord) return;
   for (let i = position + 1; i < tokens.length; i++) {
@@ -26,7 +29,7 @@ export function russianMergeSpan(tokens: MergeToken[], position: number, last: n
     const token = tokens[position + i];
     if (!token || token.idx !== first + i) return;
     if (token.isWord) {
-      if (!/^(?:[а-яё]\u0301?)+$/iu.test(token.surface)) return;
+      if (!russianWord.test(token.surface)) return;
       joined += token.surface;
     } else if (!/^[\p{P}\p{Zs}\t]+$/u.test(token.surface)) return;
     surface += token.surface;
@@ -34,10 +37,17 @@ export function russianMergeSpan(tokens: MergeToken[], position: number, last: n
   return { first, last, surface, joined };
 }
 
+// Only whitespace can separate dictionary words. Punctuation is allowed when
+// repairing a single word printed in fragments, such as про. ду. ло.
+function lookupSpellings(span: WordMergeSpan) {
+  const phrase = span.surface.replace(/[\p{Zs}\t]+/gu, ' ');
+  return phrase.includes(' ') && phrase.split(' ').every(word => russianWord.test(word)) ? [phrase, span.joined] : [span.joined];
+}
+
 // Only look up requested spans. A partial spelling may have no dictionary entry.
 export async function findRussianMerges(connection: Connection, spans: WordMergeSpan[]): Promise<WordMergePreview[]> {
   if (!spans.length) return [];
-  const spellings = [...new Set(spans.map(span => span.joined))];
+  const spellings = [...new Set(spans.flatMap(lookupSpellings))];
   const rows = await connection.execute<{
     surface: string; id: string; headword: string; pos: string; definition: string | null;
   }>(sql`
@@ -46,9 +56,20 @@ export async function findRussianMerges(connection: Connection, spans: WordMerge
     JOIN lemmas l ON l.id=m.id
     ORDER BY m.exact DESC, l.headword, l.pos, l.id`);
   const matches = Map.groupBy(rows, row => row.surface);
-  return spans.flatMap(span => (matches.get(span.joined) ?? []).map(entry => ({
-    ...span, lemmaId: entry.id, headword: entry.headword, pos: entry.pos, definition: entry.definition,
-  })));
+  const options: WordMergePreview[] = [];
+  for (const span of spans) {
+    const seen = new Set<string>();
+    for (const joined of lookupSpellings(span)) {
+      for (const entry of matches.get(joined) ?? []) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        options.push({
+          ...span, joined, lemmaId: entry.id, headword: entry.headword, pos: entry.pos, definition: entry.definition,
+        });
+      }
+    }
+  }
+  return options;
 }
 
 export async function previewRussianMerge(

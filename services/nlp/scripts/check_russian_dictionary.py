@@ -21,7 +21,35 @@ EXPECTED = {
 }
 
 
+def check_verb_phrases():
+    text = (
+        "Веди́те себя прилично. Как ты себя ведешь? Она взяла себя в руки. "
+        "Он вышел из себя. Мы дали знать. Он не спускал глаз. "
+        "Ведите машину. Ведите. Себя. Почему вы себя так ведёте?"
+    )
+    passage = get_pipeline("ru").match_passage(text)
+    matches = {
+        (text[m.source_start : m.source_end], m.candidate.lemma.replace("\u0301", ""))
+        for m in passage.matches
+        if m.end > m.start + 1
+    }
+    expected = {
+        ("Веди́те себя", "вести себя"),
+        ("себя ведешь", "вести себя"),
+        ("взяла себя в руки", "взять себя в руки"),
+        ("вышел из себя", "выйти из себя"),
+        ("дали знать", "дать знать"),
+        ("не спускал глаз", "не спускать глаз"),
+    }
+    assert expected <= matches, expected - matches
+    assert {pair for pair in matches if pair[1] == "вести себя"} == {
+        ("Веди́те себя", "вести себя"),
+        ("себя ведешь", "вести себя"),
+    }
+
+
 def main():
+    check_verb_phrases()
     text = PASSAGES.read_text(encoding="utf-8")
     passage = get_pipeline("ru").process(text)
     assert "".join(t.surface for t in passage.tokens) == text

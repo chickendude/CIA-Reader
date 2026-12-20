@@ -38,6 +38,10 @@ function listSources(): void {
 
 async function main(): Promise<void> {
   const arg = process.argv[2];
+  if (arg === '--russian-phrases') {
+    console.log('[import] Russian verb phrase forms added', await repo.importRussianVerbPhrases());
+    return;
+  }
   if (arg === '--relations-only') {
     console.log('[import] Russian references', await repo.resolveRussianRelations());
     return;

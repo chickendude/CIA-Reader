@@ -8,6 +8,7 @@
     language,
     options = [],
     first,
+    last,
     disabled = false,
     confirmed,
     onSaved,
@@ -16,6 +17,7 @@
     language: string;
     options?: WordMerge[];
     first?: number;
+    last?: number;
     disabled?: boolean;
     confirmed?: WordMerge;
     onSaved: () => void | Promise<void>;
@@ -26,13 +28,16 @@
   let steps = $state<WordMergeStep[]>([]);
   const current = $derived(steps.at(-1));
 
+  const showJoined = $derived(current && !current.matches.some(m => m.joined?.includes(' ')) &&
+    (last === undefined || current.matches.length > 0));
+
   async function preview() {
     if (saving || disabled || first === undefined || current?.canExtend === false) return;
     message = '';
-    const after = current?.last ?? first;
+    const end = last === undefined ? `after=${current?.last ?? first}` : `last=${last}`;
     saving = true;
     try {
-      const res = await fetch(`/api/v1/chapters/${chapterId}/word-merge?first=${first}&after=${after}`);
+      const res = await fetch(`/api/v1/chapters/${chapterId}/word-merge?first=${first}&${end}`);
       if (!res.ok) throw new Error((await res.json()).message ?? 'Could not look up this word.');
       steps.push(await res.json());
     } catch (e) {
@@ -71,11 +76,17 @@
 {#if first !== undefined && !confirmed}
   <div class="merge">
     <div class="actions">
-      <Button
-        disabled={saving || disabled || current?.canExtend === false}
-        title={current && !current.canExtend ? 'No more adjacent words to merge' : undefined}
-        onclick={preview}
-      >Merge with next word</Button>
+      {#if last !== undefined}
+        {#if !current}
+          <Button disabled={saving || disabled} onclick={preview}>Fix</Button>
+        {/if}
+      {:else}
+        <Button
+          disabled={saving || disabled || current?.canExtend === false}
+          title={current && !current.canExtend ? 'No more adjacent words to merge' : undefined}
+          onclick={preview}
+        >Merge with next word</Button>
+      {/if}
       {#if steps.length > 1}
         <Button disabled={saving || disabled} onclick={() => rewind(steps.length - 1)}>Back</Button>
       {/if}
@@ -84,14 +95,14 @@
       {/if}
     </div>
     {#if current}
-      <strong lang={language} aria-live="polite">{current.surface} → {current.joined}</strong>
+      <strong lang={language} aria-live="polite">{showJoined ? `${current.surface} → ${current.joined}` : current.surface}</strong>
       {#each current.matches as match}
         {#if match.definition}<span>{match.definition}</span>{/if}
         <Button disabled={saving || disabled} onclick={() => save(match, 'POST')}>
           Merge as <span lang={language}>{match.headword}</span> ({match.pos})
         </Button>
       {:else}
-        <span role="status">No dictionary match for the joined word.</span>
+        <span role="status">No dictionary match for these words.</span>
       {/each}
     {/if}
   </div>

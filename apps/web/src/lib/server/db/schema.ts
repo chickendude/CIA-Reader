@@ -2241,6 +2241,7 @@ export const hindiImportedBooks = pgTable('hindi_imported_books', {
 export const librarySaves = pgTable('library_saves', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   textId: uuid('text_id').references(() => texts.id, { onDelete: 'cascade' }),
+  legacyTextId: uuid('legacy_text_id'),
   collectionId: uuid('collection_id').references(() => collections.id, { onDelete: 'cascade' }),
   savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => ({

@@ -218,3 +218,45 @@ describe('ChapterBody — PDF image overlay', () => {
     expect(container.querySelector('.word')).not.toBeNull();
   });
 });
+
+it('fixes the selected Russian phrase by chapter range instead of submitting a temporary token', async () => {
+  vi.stubGlobal('scrollTo', vi.fn());
+  const editable = { chapterId: 'chap-0', canVerifyContext: true, lemmaId: null };
+  const tokens = [
+    word({ ...editable, surface: 'Ведите', canMergeNext: true }),
+    word({ id: 'space', idx: 1, isWord: false, surface: ' ' }),
+    word({ ...editable, id: 't2', idx: 2, surface: 'себя' }),
+  ];
+  const { container } = render(ChapterBody, {
+    chapter: chapter(tokens), language: 'ru', isOwner: true, textId: 'book',
+  });
+  const [first, second] = container.querySelectorAll<HTMLElement>('[data-token-id]');
+  await fireEvent.click(second!);
+  await fireEvent.click(first!, { shiftKey: true });
+  const span = { first: 0, last: 2, surface: 'Ведите себя', joined: 'Ведитесебя' };
+  const match = { ...span, joined: span.surface, lemmaId: 'behave', headword: 'вести́ себя́', pos: 'VERB', definition: 'to behave' };
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...span, matches: [match], canExtend: false }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  const path = '/api/v1/chapters/chap-0/word-merge';
+  expect(fetch).toHaveBeenLastCalledWith(path + '?first=0&last=2');
+  expect(await screen.findByText('to behave')).toBeTruthy();
+  expect(screen.queryByText(/Ведитесебя/)).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: /Merge as вести́ себя́/ }));
+  expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({
+    method: 'POST', body: JSON.stringify(match),
+  }));
+  await waitFor(() => expect(screen.queryByTestId('pending-phrase')).toBeNull());
+});
+
+it('does not offer single-word Fix on an uneditable phrase selection', async () => {
+  const { container } = render(ChapterBody, {
+    chapter: chapter([word({ lemmaId: null }), word({ id: 't2', idx: 1, lemmaId: null })]),
+    language: 'ru', isOwner: true, textId: 'book',
+  });
+  const [first, second] = container.querySelectorAll<HTMLElement>('[data-token-id]');
+  await fireEvent.click(first!);
+  expect(screen.getByRole('button', { name: 'Fix' })).toBeTruthy();
+  await fireEvent.click(second!, { shiftKey: true });
+  expect(screen.getByTestId('pending-phrase')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Fix' })).toBeNull();
+});

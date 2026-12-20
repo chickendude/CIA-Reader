@@ -81,12 +81,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   }
   const viewer = locals.user ? { id: locals.user.id } : null;
   const result = await getReadableText(viewer, params.textId);
-  if (!result) throw error(404, 'Text not found');
-
-  if (viewer && result.text.visibility === 'private' && result.text.ownerId === viewer.id) {
+  if (viewer && (!result || (result.text.visibility === 'private' && result.text.ownerId === viewer.id))) {
     const source = await officialSourceForBookmark(params.textId, viewer.id);
     if (source) redirect(307, `/reader/${source}${url.search}`);
   }
+  if (!result) throw error(404, 'Text not found');
 
   // An explicit location in the URL takes priority over the saved reading position.
   let savedProgress: Awaited<ReturnType<typeof getTextProgress>> = null;

@@ -965,6 +965,13 @@
       ? (isAdmin || language === 'ru') && !!token.canVerifyContext && !!token.contextVersion
       : isAdmin && isOwner));
   const canEditEntry = $derived(dictionaryEditor && token?.isWord && !isNumberToken && !pendingSelection);
+  const phraseChapter = $derived.by(() => {
+    if (language !== 'ru' || !pendingSelection || !chapterTokens) return;
+    const { start, end } = pendingSelection.rangeIdx;
+    const words = chapterTokens.filter(t => t.isWord && t.idx >= start && t.idx <= end);
+    if (words[0]?.canMergeNext && words.every(t => t.canVerifyContext && !t.ignoredHere && t.lastTokenIdx === undefined))
+      return words[0].chapterId;
+  });
   const canSplit = $derived(token?.dictionaryGroup && token.canVerifyContext && !pendingSelection);
   const canIgnoreOccurrence = $derived(token?.ignoredHere !== undefined && token.isWord && !isNumberToken && !pendingSelection);
   const compactOfficial = $derived(payload?.translations.official.find(
@@ -2399,7 +2406,14 @@
         {/if}
       {/if}
     {/if}
-    {#if isOwner || canIgnoreOccurrence || canEditEntry || canSplit || (token.confirmedMerge && !pendingSelection)}
+    {#if pendingSelection}
+      {#if phraseChapter}
+        {#key token.id}
+          <WordMergeButtons {language} chapterId={phraseChapter} first={pendingSelection.rangeIdx.start}
+            last={pendingSelection.rangeIdx.end} onSaved={mergeSaved} />
+        {/key}
+      {/if}
+    {:else if isOwner || canIgnoreOccurrence || canEditEntry || canSplit || token.confirmedMerge || token.canMergeNext}
       <div class="sp-correction-actions">
         {#if isOwner}
           <Button aria-haspopup="dialog" onclick={() => (showCorrectionModal = true)}
@@ -2425,7 +2439,7 @@
             {token.dictionaryGroup?.separated ? 'Undo split' : 'Split'}
           </Button>
         {/if}
-        {#if token.chapterId && !pendingSelection && ((token.confirmedMerge && token.canVerifyContext) || (token.canMergeNext && !token.dictionaryGroup))}
+        {#if token.chapterId && ((token.confirmedMerge && token.canVerifyContext) || (token.canMergeNext && !token.dictionaryGroup))}
           {#key token.id}
             <WordMergeButtons {language} chapterId={token.chapterId} first={token.canMergeNext ? token.idx : undefined}
               confirmed={token.confirmedMerge} onSaved={mergeSaved} />
@@ -2443,7 +2457,7 @@
     onSaved={dictionarySaved} onClose={() => (editor = null)} />
 {/if}
 
-{#if token}
+{#if token && !pendingSelection}
   <CorrectionModal
     open={showCorrectionModal}
     {token}

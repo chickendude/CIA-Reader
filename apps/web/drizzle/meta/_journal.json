@@ -680,6 +680,13 @@
       "when": 1797810000001,
       "tag": "0096_reading_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797810000002,
+      "tag": "0097_legacy_reader_bookmarks",
+      "breakpoints": true
     }
   ]
 }

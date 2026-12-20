@@ -44,7 +44,10 @@ export async function runDictionaryImport(
   }
   if (batch.length) await repo.importBatch!(source, batch, result);
 
-  if (source.name === 'kaikki-russian') await repo.resolveRussianRelations?.();
+  if (source.name === 'kaikki-russian') {
+    result.formsCreated += await repo.importRussianVerbPhrases?.() ?? 0;
+    await repo.resolveRussianRelations?.();
+  }
 
   await repo.recordImportRun({
     sourceName: result.sourceName,

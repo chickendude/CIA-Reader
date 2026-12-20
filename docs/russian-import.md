@@ -80,6 +80,14 @@ Verification covered keyboard selection, desktop and mobile widths, reprocessing
 
 A browser test with a simulated provider checked five Russian occurrences by keyboard and the remaining 19 at mobile width. It also verified that a human could confirm a suggestion. This test covered the review workflow without evaluating model accuracy.
 
+## Multiword verbs
+
+The Kaikki import saves inflected phrases after loading the base verbs. For an existing database, set `DATABASE_URL` and run `pnpm --filter @ciareader/web dictionary:import --russian-phrases`. Reprocess existing books to refresh their saved matches. Running the command again with unchanged inputs preserves the dictionary revision.
+
+The importer substitutes saved forms of the first infinitive, keeping the other words fixed. For example, `дать знать` matches `дали знать` and `не спускать глаз` matches `не спускал глаз`. Two-word expressions ending in `себя` also accept reversed order. The matcher requires adjacent words, so `себя так ведёте` retains three independent readings. The importer skips locked entries and respects excluded spellings. Use the dictionary workshop for exceptions.
+
+To fix one occurrence in an editable book, click the first word, Shift-click the last word and choose **Fix**. Confirm the matching entry with **Merge as**. **Merge with next word** also checks both the phrase and the spelling without spaces. Use **Undo merge** for a manual merge or **Split** for an automatically recognized phrase.
+
 ## Sources and review
 
 The primary source was the 1 October 2026 [English Wiktextract dump from Kaikki](https://kaikki.org/dictionary/rawdata.html), filtered to 443,260 Russian records. Credit goes to [English Wiktionary contributors under CC BY-SA 4.0](https://en.wiktionary.org/wiki/Wiktionary:Copyrights). The [OpenRussian dictionary export](https://en.openrussian.org/dictionary-data) was downloaded on 16 December 2026 under CC BY-SA.

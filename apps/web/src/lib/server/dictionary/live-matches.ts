@@ -33,7 +33,7 @@ export function liveDictionaryMatches(words: SQL) {
       ${candidates(column => sql`w.language <> 'ru' AND lower(normalize(${column})) = lower(w.spelling)
         AND (w.language <> 'hi' OR ${column} = w.spelling)`)}
       UNION ALL
-      ${candidates(column => sql`w.language = 'ru' AND split_part(russian_key(${column}), ' ', 1) = russian_key(w.spelling)
+      ${candidates(column => sql`w.language = 'ru' AND split_part(russian_key(${column}), ' ', 1) = split_part(russian_key(w.spelling), ' ', 1)
         AND russian_matches(w.spelling, ${column})`)}
     )
     SELECT w.language,w.surface,w.id,
