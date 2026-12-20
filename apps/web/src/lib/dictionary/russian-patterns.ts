@@ -1,5 +1,7 @@
 import type { LemmaGrammar } from './grammar';
 import type { DictionaryPattern, PatternOptions } from './profiles';
+import { key, plain, stress, suffix } from './russian-stress';
+import { russianVerbPatterns } from './russian-verb-patterns';
 
 type Declension = {
   singular: [genitive: string, dative: string, instrumental: string, prepositional: string];
@@ -10,27 +12,13 @@ type Declension = {
 type Rule = {
   id: string;
   label: string;
+  example: string;
+  pluralLabel?: string;
   gender: NonNullable<LemmaGrammar['gender']>;
   ending: RegExp;
   animacy?: NonNullable<LemmaGrammar['animacy']>;
   decline: (word: string) => Declension;
 };
-
-const plain = (word: string) => word.replace(/\u0301/gu, '');
-const key = (word: string) => plain(word.normalize('NFC')).toLowerCase();
-const vowel = /[аеёиоуыэюя]/iu;
-
-// Move stress only when the headword supplies it. Never remove stress from
-// the fixed part of a compound such as юту́б-кана́л.
-function stress(word: string, part: string, first = false) {
-  const bare = plain(part);
-  if (!word.includes('\u0301') || /ё/iu.test(bare)) return bare;
-  return bare.replace(first ? vowel : /[аеёиоуыэюя](?=[^аеёиоуыэюя]*$)/iu, '$&\u0301');
-}
-
-function suffix(word: string, stem: string, onEnding: boolean) {
-  return (ending: string) => onEnding ? plain(stem) + stress(word, ending, true) : stem + ending;
-}
 
 function hardMasculine(word: string, mode: 'fixed' | 'ending' | 'plural-a' | 'fleeting') {
   const fleeting = mode === 'fleeting';
@@ -62,10 +50,13 @@ function feminine(word: string) {
   const special = /[жчшщц]$/iu.test(stem);
   const i = soft || /[гкхжчшщ]$/iu.test(stem) ? 'и' : 'ы';
   const locative = /ия$/u.test(key(word)) ? 'и' : 'е';
-  const genitive = !soft ? stem : /[аеёиоуыэюя]\u0301?$/iu.test(stem) ? stem + 'й' : stem.replace(/пл$/iu, 'пел') + 'ь';
+  const genitive = soft
+    ? /[аеёиоуыэюя]\u0301?$/iu.test(stem) ? stem + 'й' : stem.replace(/пл$/iu, 'пел') + 'ь'
+    : stem.replace(/([жчшщ])к$/iu, '$1ек').replace(/([бвгдзклмнпрстфх])к$/iu, '$1ок');
+  const form = suffix(word, stem, /а\u0301$/iu.test(word));
   return {
-    singular: [stem + i, stem + locative, stem + (soft || special ? 'ей' : 'ой'), stem + locative],
-    accusative: stem + (soft ? 'ю' : 'у'),
+    singular: [form(i), form(locative), form(soft || special ? 'ей' : 'ой'), form(locative)],
+    accusative: form(soft ? 'ю' : 'у'),
     plural: [stem + i, genitive, stem + (soft ? 'ям' : 'ам'), stem + (soft ? 'ями' : 'ами'), stem + (soft ? 'ях' : 'ах')],
   } satisfies Declension;
 }
@@ -87,8 +78,9 @@ function neuter(word: string) {
   const ie = /ие$/u.test(key(word));
   const stressedO = /о\u0301$/iu.test(word);
   const singular = suffix(word, stem, stressedO);
-  const plural = suffix(word, stressedO ? stress(word, stem) : stem, soft && !ie);
-  const genitive = soft ? (ie ? stem + 'й' : plural('ей')) : plural('').replace(/кн$/iu, 'кон');
+  const softSign = /ье$/u.test(key(word));
+  const plural = suffix(word, stressedO ? stress(word, stem) : stem, soft && !ie && !softSign);
+  const genitive = softSign ? stem + 'ев' : soft ? (ie ? stem + 'й' : plural('ей')) : plural('').replace(/кн$/iu, 'кон');
   return {
     singular: [singular(soft ? 'я' : 'а'), singular(soft ? 'ю' : 'у'), singular(soft ? 'ем' : 'ом'), singular(ie ? 'и' : 'е')],
     accusative: word,
@@ -96,50 +88,71 @@ function neuter(word: string) {
   } satisfies Declension;
 }
 
+function neuterMya(word: string) {
+  const base = word.slice(0, -1);
+  const oblique = base + 'ени';
+  const plural = suffix(word, base + 'ен', true);
+  return {
+    singular: [oblique, oblique, base + 'енем', oblique],
+    accusative: word,
+    plural: [plural('а'), plain(base) + 'ён', plural('ам'), plural('ами'), plural('ах')],
+  } satisfies Declension;
+}
+
+function neuterYo(word: string) {
+  const base = word.slice(0, -1);
+  const plural = stress(word, base);
+  return {
+    singular: [base + 'я', base + 'ю', base + 'ём', base + 'е'],
+    accusative: word,
+    plural: [plural + 'я', plural.slice(0, -1) + 'ей', plural + 'ям', plural + 'ями', plural + 'ях'],
+  } satisfies Declension;
+}
+
 const hard = /[бвдзлмнпрстф]$/u;
 const consonant = /[бвгджзклмнпрстфхцчшщ]$/u;
 const rules: Rule[] = [
   {
-    id: 'm-inanimate-y', label: 'Masculine inanimate (канал, каналы)',
+    id: 'm-inanimate-y', label: 'Masculine inanimate', example: 'канал',
     gender: 'masculine', animacy: 'inanimate', ending: hard, decline: word => hardMasculine(word, 'fixed'),
   },
   {
-    id: 'm-animate-y', label: 'Masculine animate (студент, студенты)',
+    id: 'm-animate-y', label: 'Masculine animate', example: 'студент',
     gender: 'masculine', animacy: 'animate', ending: hard, decline: word => hardMasculine(word, 'fixed'),
   },
   {
-    id: 'm-fixed', label: 'Masculine (уро́к, уро́ки)', gender: 'masculine', ending: /[гкхжчшщц]$/u,
+    id: 'm-fixed', label: 'Masculine', example: 'уро́к', gender: 'masculine', ending: /[гкхжчшщц]$/u,
     decline: word => hardMasculine(word, 'fixed'),
   },
   {
-    id: 'm-ending', label: 'Masculine, stressed endings (язы́к, языки́)', gender: 'masculine', ending: consonant,
+    id: 'm-ending', label: 'Masculine, stressed endings', example: 'язы́к', gender: 'masculine', ending: consonant,
     decline: word => hardMasculine(word, 'ending'),
   },
   {
-    id: 'm-plural-a', label: 'Masculine, plural -а (го́род, города́)', gender: 'masculine', ending: hard,
+    id: 'm-plural-a', label: 'Masculine', pluralLabel: 'Masculine, plural -а', example: 'го́род', gender: 'masculine', ending: hard,
     decline: word => hardMasculine(word, 'plural-a'),
   },
   {
-    id: 'm-fleeting', label: 'Masculine, fleeting vowel (замок, замки)', gender: 'masculine', ending: /[^аеёиоуыэюя][ое]к$/u,
+    id: 'm-fleeting', label: 'Masculine, fleeting vowel', example: 'замок', gender: 'masculine', ending: /[^аеёиоуыэюя][ое]к$/u,
     decline: word => hardMasculine(word, 'fleeting'),
   },
   {
-    id: 'm-j', label: 'Masculine -й (герой, герои)', gender: 'masculine', ending: /й$/u,
+    id: 'm-j', label: 'Masculine -й', example: 'герой', gender: 'masculine', ending: /й$/u,
     decline: word => softMasculine(word, false),
   },
   {
-    id: 'm-soft', label: 'Masculine -ь (слова́рь, словари́)', gender: 'masculine', ending: /ь$/u,
+    id: 'm-soft', label: 'Masculine -ь', example: 'слова́рь', gender: 'masculine', ending: /ь$/u,
     decline: word => softMasculine(word, true),
   },
   {
-    id: 'm-soft-fixed', label: 'Masculine -ь (стиль, стили)', gender: 'masculine', ending: /ь$/u,
+    id: 'm-soft-fixed', label: 'Masculine -ь', example: 'стиль', gender: 'masculine', ending: /ь$/u,
     decline: word => softMasculine(word, false),
   },
-  { id: 'f-a', label: 'Feminine -а (машина, машины)', gender: 'feminine', ending: /[^гкхжчшщ]а$/u, decline: feminine },
-  { id: 'f-i', label: 'Feminine -а (книга, книги)', gender: 'feminine', ending: /[гкхжчшщ]а$/u, decline: feminine },
-  { id: 'f-ya', label: 'Feminine -я (неделя, недели)', gender: 'feminine', ending: /(?<!мл)я$/u, decline: feminine },
+  { id: 'f-a', label: 'Feminine -а', example: 'машина', gender: 'feminine', ending: /[^гкхжчшщ]а$/u, decline: feminine },
+  { id: 'f-i', label: 'Feminine -а', example: 'книга', gender: 'feminine', ending: /[гкхжчшщ]а$/u, decline: feminine },
+  { id: 'f-ya', label: 'Feminine -я / -ия', example: 'неделя', gender: 'feminine', ending: /(?<!мл)я$/u, decline: feminine },
   {
-    id: 'f-lya', label: 'Feminine -ля (земля́, зе́мли)', gender: 'feminine', ending: /мля$/u,
+    id: 'f-lya', label: 'Feminine -ля', example: 'земля́', gender: 'feminine', ending: /мля$/u,
     decline: word => {
       const base = plain(word).slice(0, -1);
       const stem = stress(word, base);
@@ -150,9 +163,11 @@ const rules: Rule[] = [
       };
     },
   },
-  { id: 'f-soft', label: 'Feminine -ь (ночь, ночи)', gender: 'feminine', ending: /ь$/u, decline: thirdDeclension },
-  { id: 'n-o', label: 'Neuter -о (окно, окна)', gender: 'neuter', ending: /о$/u, decline: neuter },
-  { id: 'n-e', label: 'Neuter -е (море, моря)', gender: 'neuter', ending: /е$/u, decline: neuter },
+  { id: 'f-soft', label: 'Feminine -ь', example: 'ночь', gender: 'feminine', ending: /ь$/u, decline: thirdDeclension },
+  { id: 'n-o', label: 'Neuter -о', example: 'окно', gender: 'neuter', ending: /о$/u, decline: neuter },
+  { id: 'n-e', label: 'Neuter -е / -ие / -ье', example: 'море', gender: 'neuter', ending: /е$/u, decline: neuter },
+  { id: 'n-yo', label: 'Neuter -ьё', example: 'ружьё', gender: 'neuter', ending: /ьё$/u, decline: neuterYo },
+  { id: 'n-mya', label: 'Neuter -мя', example: 'время', gender: 'neuter', ending: /^(?:и|вре)мя$/u, decline: neuterMya },
 ];
 
 const cases = ['Nominative', 'Genitive', 'Dative', 'Accusative', 'Instrumental', 'Prepositional'];
@@ -195,12 +210,25 @@ function nounSlots(rule: Rule, lemma: string, options: PatternOptions = {}) {
       for (const form of variants) slots[i]!.forms.push(prefix + form + tail);
     });
   }
-  return slots;
+  // A spelling can belong to both numbers, so filter slots before collecting spellings.
+  return options.singularOnly ? slots.filter(slot => slot.id.endsWith('-sg')) : slots;
 }
 
-export const russianPatterns: DictionaryPattern[] = rules.map(rule => ({
+function nounLabels(rule: Rule) {
+  const { singular, plural } = rule.decline(rule.example);
+  return {
+    label: (rule.pluralLabel ?? rule.label) + ' (' + rule.example + ', ' + plural[0] + ')',
+    singularLabel: rule.label + ' (' + rule.example + ', ' + singular[0] + ')',
+  };
+}
+
+export type RussianPattern = Omit<DictionaryPattern, 'forms' | 'slots'> & {
+  slots: (lemma: string, options?: PatternOptions) => { id: string; label: string; forms: string[] }[];
+};
+
+const nounPatterns: RussianPattern[] = rules.map(rule => ({
   id: 'ru-noun-' + rule.id,
-  label: rule.label,
+  ...nounLabels(rule),
   applies(lemma, pos, grammar) {
     const word = key(lemma.trim());
     return ['NOUN', 'PROPN'].includes(pos.toUpperCase()) &&
@@ -209,8 +237,12 @@ export const russianPatterns: DictionaryPattern[] = rules.map(rule => ({
       /^(?:[\p{L}\p{M}]+-)*[а-яё]{2,}$/u.test(word) && rule.ending.test(splitHead(word).noun);
   },
   slots: (lemma, options) => nounSlots(rule, lemma, options),
+}));
+
+export const russianPatterns: DictionaryPattern[] = [...nounPatterns, ...russianVerbPatterns].map(pattern => ({
+  ...pattern,
   forms(lemma, options) {
-    const forms = new Set(nounSlots(rule, lemma, options).flatMap(slot => slot.forms));
+    const forms = new Set(pattern.slots(lemma, options).flatMap(slot => slot.forms));
     forms.delete(lemma);
     for (const alias of options?.alternatives ?? []) forms.delete(alias);
     return [...forms];

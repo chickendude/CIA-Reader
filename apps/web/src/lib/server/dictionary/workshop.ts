@@ -14,7 +14,10 @@ import { replacePatternForms } from './pattern-forms.js';
 import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
 import { dictionaryProfile } from '$lib/dictionary/profiles';
 import { englishLoan } from './english-loan.js';
-import { canMatchAfterPossessive, type Draft, type Inventory, type Match, type Excerpt } from '$lib/dictionary/workshop';
+import {
+  canMatchAfterPossessive, singularOnly, supportsNounNumber,
+  type Draft, type Inventory, type Match, type Excerpt,
+} from '$lib/dictionary/workshop';
 
 export function draftInputFor(language: LanguageCode) {
   const profile = dictionaryProfile(language);
@@ -51,6 +54,7 @@ export function draftInputFor(language: LanguageCode) {
     motion: z.enum(motions).nullish(),
     meaning: z.string().trim().max(64000),
     paradigm: z.string().max(80),
+    singularOnly: z.boolean().optional(),
     alternatives: words,
     hiddenAlternatives: words.optional(),
     afterPossessivePronoun: z.boolean().optional(),
@@ -77,7 +81,8 @@ export function draftInputFor(language: LanguageCode) {
       .max(100),
   }).refine((draft) => {
     const choices = profile.grammar[draft.pos.toUpperCase()];
-    return (!draft.gender || choices?.gender?.includes(draft.gender))
+    return (draft.singularOnly === undefined || supportsNounNumber(language, draft.pos))
+      && (!draft.gender || choices?.gender?.includes(draft.gender))
       && (!draft.animacy || choices?.animacy?.includes(draft.animacy))
       && (!draft.aspect || choices?.aspect?.includes(draft.aspect))
       && (!draft.motion || choices?.motion?.includes(draft.motion));
@@ -87,6 +92,7 @@ export function draftInputFor(language: LanguageCode) {
 type Executor = Pick<typeof db, 'execute'>;
 type Source = Record<string, unknown> & {
   paradigm?: string;
+  singular_only?: boolean;
   form_evidence?: Record<string, unknown[]>;
   alternative_headwords?: string[];
   hidden_alternative_headwords?: string[];
@@ -136,6 +142,7 @@ async function readEntry(language: LanguageCode, id: string, conn: Executor = db
     ...lemmaGrammar(row),
     meaning: row.meaning,
     paradigm: entry.paradigm ?? 'invariant',
+    ...(entry.singular_only !== undefined && { singularOnly: entry.singular_only }),
     alternatives: entry.alternative_headwords ?? [],
     hiddenAlternatives: entry.hidden_alternative_headwords ?? [],
     afterPossessivePronoun: entry.after_possessive_pronoun === true,
@@ -223,6 +230,7 @@ function lexicalEntry(language: LanguageCode, d: Draft, raw: Source) {
     lemma: d.lemma,
     pos: d.pos,
     paradigm: d.paradigm,
+    singular_only: supportsNounNumber(language, d.pos) ? singularOnly(d) : undefined,
     forms,
     alternative_headwords: d.alternatives,
     hidden_alternative_headwords: (d.hiddenAlternatives ?? raw.hidden_alternative_headwords ?? [])
@@ -246,7 +254,7 @@ async function previewEntry(
   const adapter = workshopAdapter(language);
   const { grammar, ...previewOptions } = options;
   if (adapter.preview) return adapter.preview(entry, previewOptions);
-  const pattern = { ...grammar, alternatives: entry.alternative_headwords };
+  const pattern = { ...grammar, alternatives: entry.alternative_headwords, singularOnly: entry.singular_only };
   const forms = new Map<string, string[]>();
   function add(surface: string, rule: string) {
     const key = profile.normalize(surface.trim().replace(/\s+/gu, ' '));

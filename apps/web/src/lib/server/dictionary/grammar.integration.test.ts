@@ -33,6 +33,23 @@ it('validates properties for the selected language and part of speech', () => {
   expect(ru.safeParse({ ...verb, motion: 'unspecified' }).success).toBe(true);
   expect(ru.safeParse({ ...noun, aspect: 'perfective' }).success).toBe(false);
   expect(ru.safeParse({ ...noun, pos: 'PROPN', gender: 'common' }).success).toBe(true);
+  expect(ru.safeParse({ ...verb, singularOnly: true }).success).toBe(false);
+  expect(hi.safeParse({ ...noun, singularOnly: true }).success).toBe(false);
+});
+
+const louvre = {
+  ...emptyDraft('Лувр', 'PROPN'),
+  gender: 'masculine', animacy: 'inanimate', paradigm: 'ru-noun-m-inanimate-y',
+} as const;
+
+it('defaults new Russian proper nouns to singular and keeps explicit forms separate', async () => {
+  const draft = draftInputFor('ru').parse({ ...louvre, other: ['Луврский'] });
+  const { forms, inventory } = await previewDraft('ru', draft, true);
+  expect(inventory?.slots).toHaveLength(6);
+  expect(Object.keys(forms)).toEqual(['Лувр', 'Луврский', 'Лувра', 'Лувру', 'Лувром', 'Лувре']);
+  const both = await previewDraft('ru', { ...draft, singularOnly: false }, true);
+  expect(both.forms).toHaveProperty('Луврами');
+  expect(both.inventory?.slots).toHaveLength(12);
 });
 
 const channel = {
@@ -79,6 +96,21 @@ it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader an
       const [actor] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid' }).returning();
       const save = (draft: ReturnType<typeof emptyDraft>) =>
         saveDraft(draftInputFor('ru').parse(draft), actor!.id, 'ru');
+      const museum = await save({ ...louvre, singularOnly: false });
+      const find = async (form: string) => (await searchWorkshop('ru', form, 5)).map(row => row.id);
+      expect(await find('Луврами')).toContain(museum);
+      await save({ ...(await getWorkshopWord(museum, 'ru')).draft, singularOnly: true });
+      expect((await getWorkshopWord(museum, 'ru')).draft.singularOnly).toBe(true);
+      expect(await find('Луврами')).not.toContain(museum);
+      expect(await find('Лувре')).toContain(museum);
+
+      const read = await save({
+        ...emptyDraft('чита́ть', 'VERB'), paradigm: 'ru-verb-first', excluded: ['читай'],
+      });
+      expect((await getWorkshopWord(read, 'ru')).draft.paradigm).toBe('ru-verb-first');
+      expect(await find('читаешь')).toContain(read);
+      expect(await find('читай')).not.toContain(read);
+
       const channelId = await save(draftInputFor('ru').parse(channel));
       expect((await getWorkshopWord(channelId, 'ru')).draft.paradigm).toBe(channel.paradigm);
       for (const form of ['ютуб-каналами', 'YouTube-каналов', 'канале на ютубе'])

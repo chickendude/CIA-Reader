@@ -16,6 +16,8 @@
     formatAlternativeHeadwords,
     canMatchAfterPossessive,
     parseAlternativeHeadwords,
+    singularOnly,
+    supportsNounNumber,
   } from '$lib/dictionary/workshop';
   import { dictionaryProfile } from '$lib/dictionary/profiles';
   import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
@@ -48,7 +50,9 @@
     onmerge?: (target: Match) => void;
     merging?: boolean;
   } = $props();
-  const meaningId = $props.id();
+  const editorId = $props.id();
+  const meaningId = editorId + '-meaning';
+  const inflectionId = editorId + '-inflection';
   const profile = $derived(dictionaryProfile(language));
   const languageName = $derived(getLanguage(language).displayName);
   const grammar = $derived(profile.grammar[draft.pos.toUpperCase()]);
@@ -71,18 +75,26 @@
   let otherFormsText = $state<string | null>(null);
   let addPOS = $state('VERB');
   const patterns = $derived(profile.patterns(draft.lemma, draft.pos, word.draft.paradigm, draft));
-  let declension = $state<Inventory | undefined>();
+  const nounNumber = $derived(supportsNounNumber(language, draft.pos));
+  const singular = $derived(nounNumber && singularOnly(draft));
+  let inventory = $state<Inventory | undefined>();
+  const verb = $derived(language === 'ru' && ['VERB', 'AUX'].includes(draft.pos.toUpperCase()));
+  const columns = $derived(verb ? ['Form', 'Spelling']
+    : inventory?.slots.some(s => s.id.endsWith('-pl')) ? ['Case', 'Singular', 'Plural'] : ['Case', 'Singular']);
   const rows = $derived.by(() => {
-    const slots = declension?.slots;
-    if (!slots || declension?.paradigm !== draft.paradigm || declension.lemma !== draft.lemma) return [];
-    return slots.filter(s => s.id.endsWith('-sg')).map(singular => ({
-      name: singular.label.replace(/ singular$/, ''),
-      singular: singular.forms,
-      plural: slots.find(s => s.id === singular.id.replace(/-sg$/, '-pl'))?.forms ?? [],
-    }));
+    if (!inventory || inventory.paradigm !== draft.paradigm || inventory.lemma !== draft.lemma) return [];
+    const slots = inventory.slots;
+    if (verb) return slots.map(slot => ({ name: slot.label, cells: [slot.forms] }));
+    return slots.filter(s => s.id.endsWith('-sg')).map(singular => {
+      const plural = slots.find(s => s.id === singular.id.replace(/-sg$/, '-pl'));
+      return {
+        name: singular.label.replace(/ singular$/, ''),
+        cells: plural ? [singular.forms, plural.forms] : [singular.forms],
+      };
+    });
   });
   const extraForms = $derived.by(() => {
-    const shown = new Set(rows.flatMap(row => [...row.singular, ...row.plural]));
+    const shown = new Set(rows.flatMap(row => row.cells.flat()));
     return Object.keys(preview).filter(form => !shown.has(form));
   });
   const split = (s: string, delim: RegExp) => [
@@ -118,7 +130,7 @@
     const timer = setTimeout(async () => {
       if (!d.lemma.trim()) {
         preview = {};
-        declension = undefined;
+        inventory = undefined;
         previewError = '';
         return;
       }
@@ -130,7 +142,7 @@
         );
         if (ctrl.signal.aborted) return;
         preview = r.forms;
-        declension = r.inventory;
+        inventory = r.inventory;
         previewError = '';
       } catch (e) {
         if (!ctrl.signal.aborted) previewError = (e as Error).message;
@@ -298,6 +310,7 @@
         value={draft.pos}
         onchange={(e) => {
           draft = { ...draft, pos: e.currentTarget.value };
+          delete draft.singularOnly;
           const choices = profile.grammar[draft.pos.toUpperCase()];
           if (!choices?.gender) draft.gender = null;
           if (!choices?.animacy) draft.animacy = null;
@@ -407,12 +420,21 @@
       onsave={saveMeaning} />
   </div>
   <RelationEditor {language} {word} bind:draft {onopen} />
-  <fieldset id="inflection">
-    <legend>Inflection pattern</legend>
+  <fieldset id="inflection" aria-labelledby={inflectionId}>
+    <legend>
+      <span id={inflectionId}>Inflection pattern</span>
+      {#if nounNumber && patterns.length > 1}
+        <label class="check">
+          <input type="checkbox" checked={singular}
+            onchange={(e) => { draft = { ...draft, singularOnly: e.currentTarget.checked }; }} />
+          Singular only
+        </label>
+      {/if}
+    </legend>
     <nav>
       {#each patterns as p}<label class="check"
           ><input type="radio" checked={draft.paradigm === p.id} name="inflection-pattern" value={p.id}
-          onchange={() => { draft = { ...draft, paradigm: p.id }; preserveReviewedForms(); }} />{p.label}</label
+          onchange={() => { draft = { ...draft, paradigm: p.id }; preserveReviewedForms(); }} />{singular ? p.singularLabel ?? p.label : p.label}</label
         >{/each}
     </nav>
     {#if savedPatterns.length}
@@ -434,13 +456,13 @@
       >
   {/snippet}
   {#if rows.length}
-    <table aria-label="Declension">
-      <thead><tr><th scope="col">Case</th><th scope="col">Singular</th><th scope="col">Plural</th></tr></thead>
+    <table aria-label={verb ? 'Conjugation' : 'Declension'} class:singular-only={!verb && columns.length === 2}>
+      <thead><tr>{#each columns as column}<th scope="col">{column}</th>{/each}</tr></thead>
       <tbody>
         {#each rows as row}
           <tr>
             <th scope="row">{row.name}</th>
-            {#each [row.singular, row.plural] as forms}
+            {#each row.cells as forms}
               <td lang="ru"><div class="chips">
                 {#each forms as form}
                   {#if Object.hasOwn(preview, form)}{@render spelling(form)}{/if}
@@ -545,6 +567,14 @@
     display: grid;
     gap: 0.3rem;
   }
+  legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0;
+  }
   .check {
     display: inline-flex;
     align-items: center;
@@ -600,6 +630,10 @@
     table-layout: fixed;
     border-collapse: collapse;
     font-size: 0.88rem;
+  }
+  /* Keep each visible column at one third of the editor width. */
+  table.singular-only {
+    width: calc(200% / 3);
   }
   th, td {
     text-align: start;

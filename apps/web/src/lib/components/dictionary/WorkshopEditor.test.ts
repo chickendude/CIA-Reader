@@ -104,6 +104,48 @@ it('offers a compatible Russian noun pattern and clears it if the grammar change
   expect((screen.getByRole('radio', { name: 'No generated forms' }) as HTMLInputElement).checked).toBe(true);
 });
 
+it('lets a new proper noun use singular examples and opt back into plurals', async () => {
+  const draft = emptyDraft('Лувр', 'PROPN');
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  expect(screen.getByRole('group', { name: 'Inflection pattern' })).toBeTruthy();
+  const singular = screen.getByRole('checkbox', { name: 'Singular only', checked: true });
+  await fireEvent.click(screen.getByRole('radio', { name: /канал, канала/ }));
+  await fireEvent.click(singular);
+  expect(screen.getByRole('checkbox', { name: 'Singular only', checked: false })).toBe(singular);
+  expect(screen.getByRole('radio', { name: /канал, каналы/, checked: true })).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({ paradigm: 'ru-noun-m-inanimate-y', singularOnly: false }),
+  }, undefined, 'ru');
+});
+
+it('shows labeled Russian verb forms and keeps excluded forms restorable', async () => {
+  const draft = {
+    ...emptyDraft('читать', 'VERB'), paradigm: 'ru-verb-first', aspect: 'imperfective' as const,
+    excluded: ['читай'],
+  };
+  const inventory = dictionaryProfile('ru').inventory(draft.lemma, draft.pos, draft.paradigm, draft);
+  const forms = Object.fromEntries(inventory.slots.flatMap(s => s.forms)
+    .filter(form => !draft.excluded.includes(form)).map(form => [form, [draft.paradigm]]));
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  expect(screen.queryByRole('checkbox', { name: 'Singular only' })).toBeNull();
+  expect(screen.getByRole('radio', { name: /First conjugation/, checked: true })).toBeTruthy();
+  const table = await screen.findByRole('table', { name: 'Conjugation' });
+  expect(table.querySelectorAll('tbody tr')).toHaveLength(13);
+  expect(screen.getByRole('row', { name: /Present \(ты\).*читаешь/ })).toBeTruthy();
+  expect(screen.getByRole('row', { name: /Past feminine.*читала/ })).toBeTruthy();
+  expect(screen.queryByTitle('Exclude читай')).toBeNull();
+  expect(screen.getByTitle('Restore читай')).toBeTruthy();
+});
+
 it('previews both numbers for all six cases, keeping excluded forms restorable', async () => {
   const draft = {
     ...emptyDraft('земля́'), gender: 'feminine' as const, animacy: 'inanimate' as const,

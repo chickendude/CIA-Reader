@@ -6,11 +6,11 @@ import { hindiPatterns, normalizeHindiForm } from './hindi-patterns';
 import { partsOfSpeech, type Inventory } from './workshop';
 import { relatedWord, russianCounterparts, type RelationRule } from './relations';
 
-export type PatternOptions = LemmaGrammar & { alternatives?: string[] };
+export type PatternOptions = LemmaGrammar & { alternatives?: string[]; singularOnly?: boolean };
 
-export interface DictionaryPattern {
-  id: string;
-  label: string;
+type PatternChoice = { id: string; label: string; singularLabel?: string };
+
+export interface DictionaryPattern extends PatternChoice {
   applies: (lemma: string, pos: string, grammar?: LemmaGrammar) => boolean;
   forms: (lemma: string, options?: PatternOptions) => string[];
   slots?: (lemma: string, options?: PatternOptions) => { id: string; label: string; forms?: string[] }[];
@@ -18,7 +18,7 @@ export interface DictionaryPattern {
 
 interface DictionaryProfile {
   relations: RelationRule[];
-  patterns: (lemma: string, pos: string, current: string, grammar?: LemmaGrammar) => { id: string; label: string }[];
+  patterns: (lemma: string, pos: string, current: string, grammar?: LemmaGrammar) => PatternChoice[];
   normalize: (word: string) => string;
   partsOfSpeech: Record<string, string>;
   grammar: Record<string, GrammarChoices>;

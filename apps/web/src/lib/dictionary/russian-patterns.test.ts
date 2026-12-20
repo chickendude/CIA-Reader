@@ -66,3 +66,59 @@ it('changes only the declining part of a compound or an aligned alias', () => {
   const slots = profile.inventory('ми́ни-го́род', 'NOUN', 'ru-noun-m-plural-a', opts).slots;
   expect(slots.find(s => s.id === 'genitive-pl')?.forms).toEqual(['ми́ни-городо́в', 'городов на реке']);
 });
+
+it.each([
+  ['Лувр', 'm-inanimate-y', 'Лувр Лувра Лувру Лувр Лувром Лувре'],
+  ['Москва́', 'f-a', 'Москва́ Москвы́ Москве́ Москву́ Москво́й Москве́'],
+  ['книга', 'f-i', 'книга книги книге книгу книгой книге'],
+  ['море', 'n-e', 'море моря морю море морем море'],
+])('limits %s to singular slots without losing shared spellings', (lemma, pattern, expected) => {
+  const options = { singularOnly: true, animacy: 'inanimate' as const };
+  const id = 'ru-noun-' + pattern;
+  const slots = profile.inventory(lemma, 'PROPN', id, options).slots;
+  expect(slots.every(s => s.id.endsWith('-sg'))).toBe(true);
+  expect(slots.flatMap(s => s.forms)).toEqual(expected.split(' '));
+  expect(new Set([lemma, ...profile.generate(lemma, 'PROPN', id, options)])).toEqual(new Set(expected.split(' ')));
+});
+
+it.each([
+  ['ёлка', 'f-i', 'ёлок'],
+  ['ко́шка', 'f-i', 'ко́шек'],
+  ['фами́лия', 'f-ya', 'фами́лий'],
+  ['зда́ние', 'n-e', 'зда́ний'],
+  ['пла́тье', 'n-e', 'пла́тьев'],
+  ['ружьё', 'n-yo', 'ружей'],
+  ['вре́мя', 'n-mya', 'времён'],
+])('offers a matching pattern for %s and generates the genitive plural', (lemma, pattern, form) => {
+  const id = 'ru-noun-' + pattern;
+  const grammar = { gender: pattern.startsWith('f-') ? 'feminine' as const : 'neuter' as const };
+  expect(profile.patterns(lemma, 'NOUN', '', grammar).map(p => p.id)).toContain(id);
+  expect(profile.inventory(lemma, 'NOUN', id, grammar).slots.find(s => s.id === 'genitive-pl')?.forms).toEqual([form]);
+});
+
+it.each([
+  ['first', 'чита́ть чита́ю чита́ешь чита́ет чита́ем чита́ете чита́ют чита́л чита́ла чита́ло чита́ли чита́й чита́йте'],
+  ['first', 'де́лать де́лаю де́лаешь де́лает де́лаем де́лаете де́лают де́лал де́лала де́лало де́лали де́лай де́лайте'],
+  ['first', 'заниматься занимаюсь занимаешься занимается занимаемся занимаетесь занимаются занимался занималась занималось занимались занимайся занимайтесь'],
+  ['ending', 'говори́ть говорю́ говори́шь говори́т говори́м говори́те говоря́т говори́л говори́ла говори́ло говори́ли говори́ говори́те'],
+  ['mobile', 'учи́ться учу́сь у́чишься у́чится у́чимся у́читесь у́чатся учи́лся учи́лась учи́лось учи́лись учи́сь учи́тесь'],
+  ['mobile', 'люби́ть люблю́ лю́бишь лю́бит лю́бим лю́бите лю́бят люби́л люби́ла люби́ло люби́ли люби́ люби́те'],
+  ['fixed', 'стро́ить стро́ю стро́ишь стро́ит стро́им стро́ите стро́ят стро́ил стро́ила стро́ило стро́или стро́й стро́йте'],
+])('previews and indexes the %s conjugation of %s', (kind, text) => {
+  const forms = text.split(' ');
+  const lemma = forms[0]!;
+  const id = 'ru-verb-' + kind;
+  expect(profile.patterns(lemma, 'VERB', '').map(p => p.id)).toContain(id);
+  const slots = profile.inventory(lemma, 'VERB', id, { aspect: 'imperfective' }).slots;
+  expect(slots.map(s => s.forms)).toEqual(forms.map(form => [form]));
+  expect(slots[1]?.label).toContain('Present');
+  expect(profile.generate(lemma, 'VERB', id)).toEqual([...new Set(forms.slice(1))]);
+});
+
+it('labels perfective forms as future and keeps verb patterns specific to compatible words', () => {
+  const slots = profile.inventory('прочитать', 'VERB', 'ru-verb-first', { aspect: 'perfective' }).slots;
+  expect(slots[1]).toMatchObject({ label: 'Future (я)', forms: ['прочитаю'] });
+  for (const lemma of ['жить', 'идти', 'буду читать', 'книга'])
+    expect(profile.patterns(lemma, 'VERB', '').map(p => p.id)).toEqual(['invariant']);
+  expect(profile.patterns('читать', 'NOUN', '').some(p => p.id.startsWith('ru-verb-'))).toBe(false);
+});

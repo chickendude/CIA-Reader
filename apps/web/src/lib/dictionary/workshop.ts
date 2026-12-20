@@ -67,6 +67,7 @@ export type Draft = LemmaGrammar & {
   pos: string;
   meaning: string;
   paradigm: string;
+  singularOnly?: boolean;
   alternatives: string[];
   hiddenAlternatives?: string[];
   afterPossessivePronoun?: boolean;
@@ -76,6 +77,16 @@ export type Draft = LemmaGrammar & {
   inventory: Inventory | null;
   excerpts: Excerpt[];
 };
+
+export function supportsNounNumber(language: string, pos: string) {
+  return language === 'ru' && ['NOUN', 'PROPN'].includes(pos.toUpperCase());
+}
+
+// Keep both numbers for entries saved before the editor offered a choice.
+export function singularOnly(draft: Draft) {
+  return draft.singularOnly ?? (!draft.id && draft.pos.toUpperCase() === 'PROPN');
+}
+
 export function emptyDraft(lemma = '', pos = 'NOUN'): Draft {
   return {
     id: null,
