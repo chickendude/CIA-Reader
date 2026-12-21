@@ -1,13 +1,9 @@
 /**
  * Reader page-counter, progress-percentage, and progress-bar tests.
  *
- * Progress is now WHOLE-BOOK for chapter-books (each chapter is its own
- * one-chapter text inside a collection): the footer percentage spans
- * the entire book, reaching 0% at the start of the first chapter and
- * 100% at the end of the last — not 0→100 within each chapter. The
- * footer is three columns (`.pager-pages` · `.pager-pct` · `.pager-chapter`)
- * and the bar is a single `.read` fill (0 → endPct) plus a `.dot`
- * marker at endPct.
+ * Each text in a chapter book is one chapter. The footer shows the
+ * page number within the chapter and progress across the whole book.
+ * The center label gives way to the finish action on the final page.
  *
  * Covered behaviors:
  *   - "Page X of Y" increments on next-page click and resets per chapter.
@@ -268,9 +264,8 @@ test.describe('Reader page counter + whole-book progress', () => {
 
   test('whole-book progress reaches ~100% at the end of the last chapter', async ({ page }) => {
     await page.goto(`/reader/${book.last.id}?mode=page&endOfChapter=1`);
-    await expect(page.locator('.pager-pct').first()).toBeVisible({ timeout: 10_000 });
-    await page.waitForLoadState('networkidle');
-    // Land on the actual last page, then read the end percentage.
+    // The final page replaces the percentage label with the finish action.
+    await expect(page.getByRole('button', { name: 'Finish book' })).toBeVisible({ timeout: 10_000 });
     await expect
       .poll(
         async () => {
@@ -280,11 +275,8 @@ test.describe('Reader page counter + whole-book progress', () => {
         { timeout: 10_000, message: 'should settle on the last page of the last chapter' },
       )
       .toBe(true);
-    const last = await readPctRange(page);
-    expect(last.end, `last page endPct was ${last.end}; expected >= 95`).toBeGreaterThanOrEqual(
-      95,
-    );
     expect(await readBarReadWidth(page)).toBeGreaterThanOrEqual(95);
+    expect(await readBarDotLeft(page)).toBeGreaterThanOrEqual(95);
   });
 
   test('progress increases monotonically and the bar + dot track endPct', async ({ page }) => {

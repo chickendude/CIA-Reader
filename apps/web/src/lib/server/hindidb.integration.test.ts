@@ -539,7 +539,7 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
           expect(await canReadText(user!, official!)).toBe(false);
           expect(await canReadChapter(user!, chapter!.id)).toBe(false);
           expect((await getAnkiCards(user!.id, { textId: text!.id })).cards).toEqual([]);
-          await expect(importOfficialBook(text!.id, user!.id)).rejects.toMatchObject({ status: 403 });
+          await expect(importOfficialBook(collection!.id, user!.id, true)).rejects.toMatchObject({ status: 403 });
           const media = await getOfficialBook(text!.id, user!.id);
           expect(media).toMatchObject({ words: 2, uniqueWords: 1, unresolved: 1, knownPct: 50, personalTextId:text!.id });
           expect(JSON.stringify(media)).not.toContain(chapter!.body);
@@ -575,14 +575,22 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
             await tx.update(schema.users).set({ role }).where(eq(schema.users.id, user!.id));
             expect(await canReadText(user!, official!)).toBe(true);
           }
-          const copyId = await importOfficialBook(text!.id, user!.id);
-          expect(copyId).toBe(text!.id);
-          expect(await importOfficialBook(text!.id, user!.id)).toBe(copyId);
-          const [copyChapter] = await tx.select().from(schema.textChapters).where(eq(schema.textChapters.textId, copyId));
-          expect(copyChapter!.body).toBe(chapter!.body);
-          expect((await loadContextChoices(copyChapter!.id)).get(0)?.selectedLemmaIds).toEqual([entries[1]!.id]);
+          // The catalog lists the whole book. Saving it leaves the original chapter and choices intact.
+          await expect(importOfficialBook(text!.id, user!.id)).rejects.toMatchObject({ status: 404 });
+          await tx.update(schema.users).set({ role: 'staff' }).where(eq(schema.users.id, other!.id));
+          const saveBook = () => importOfficialBook(collection!.id, other!.id, true);
+          expect(await saveBook()).toBe(collection!.id);
+          expect(await saveBook()).toBe(collection!.id);
+          expect(await tx.select({ collectionId: schema.librarySaves.collectionId })
+            .from(schema.librarySaves).where(eq(schema.librarySaves.userId, other!.id)))
+            .toEqual([{ collectionId: collection!.id }]);
+          const [savedChapter] = await tx.select().from(schema.textChapters).where(eq(schema.textChapters.textId, text!.id));
+          expect(savedChapter).toMatchObject({ id: chapter!.id, body: chapter!.body });
+          expect((await loadContextChoices(chapter!.id)).get(0)?.selectedLemmaIds).toEqual([entries[1]!.id]);
           await tx.update(schema.users).set({ role: 'user' }).where(eq(schema.users.id, user!.id));
-          expect(await canReadChapter(user!, copyChapter!.id)).toBe(false);
+          await tx.update(schema.users).set({ role: 'user' }).where(eq(schema.users.id, other!.id));
+          expect(await canReadChapter(user!, chapter!.id)).toBe(false);
+          expect(await canReadChapter(other!, chapter!.id)).toBe(false);
           expect((await listTextStats(user!.id, 'hi'))[0]!.analysisStale).toBe(false);
           await expect(
             updateTranslation(

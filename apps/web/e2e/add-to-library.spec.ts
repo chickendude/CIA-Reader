@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
-test('adds an official title from its card and opens the same copy from either catalog', async ({ page }) => {
+test('saves an official title and opens the original from either catalog', async ({ page }) => {
   const db = postgres(process.env.DATABASE_URL ?? 'postgres://ciareader:ciareader@localhost:5432/ciareader');
   const id = randomUUID();
   const title = 'Test episode';
@@ -41,21 +41,16 @@ test('adds an official title from its card and opens the same copy from either c
     await expect(tip).toHaveText('Open in my library');
     await expect(open.locator('svg')).not.toHaveCSS('color', addColor);
     await expect(page).toHaveURL(url);
-    const [copy] = await db`SELECT text_id FROM official_text_copies WHERE source_text_id=${id}`;
-    await expect(open).toHaveAttribute('href', '/reader/' + copy!.text_id);
+    expect(await db`SELECT text_id FROM library_saves WHERE text_id=${id}`).toEqual([{ text_id: id }]);
+    expect(await db`SELECT text_id FROM official_text_copies WHERE source_text_id=${id}`).toHaveLength(0);
+    await expect(open).toHaveAttribute('href', '/reader/' + id);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/library?tab=official&q=' + id);
-    await expect(open).toHaveAttribute('href', '/reader/' + copy!.text_id);
+    await expect(open).toHaveAttribute('href', '/reader/' + id);
     await expect(add).toHaveCount(0);
     await page.goto('/library?tab=your&media=podcast&q=' + id, { waitUntil: 'networkidle' });
     const personal = page.getByRole('article').getByRole('link', { name: title, exact: true });
-    await expect(personal).toHaveAttribute('href', '/reader/' + copy!.text_id);
-
-    const duplicate = await page.request.patch('/api/v1/texts/' + copy!.text_id + '/visibility', {
-      data: { visibility: 'official' },
-    });
-    expect(duplicate.status()).toBe(400);
-    expect(await duplicate.json()).toMatchObject({ message: 'This title is already in the Official library.' });
+    await expect(personal).toHaveAttribute('href', '/reader/' + id);
 
     await page.setViewportSize({ width: 320, height: 720 });
     const actions = page.getByRole('button', { name: 'Actions for ' + title });
@@ -65,14 +60,15 @@ test('adds an official title from its card and opens the same copy from either c
     await expect(page.getByRole('button', { name: 'Publish to Official library' })).toHaveCount(0);
     await remove.press('Escape');
     await page.getByRole('article').getByRole('button', { name: 'Actions for ' + title }).press('Enter');
-    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Publish to Official library' })).toHaveCount(0);
     await remove.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Remove from library' });
-    await expect(dialog).toContainText('only your personal copy');
+    await expect(dialog).toContainText('Your reading progress will be kept.');
     await dialog.getByRole('button', { name: 'Remove', exact: true }).press('Enter');
     await expect(actions).toHaveCount(0);
-    expect(await db`SELECT id FROM texts WHERE id=${copy!.text_id}`).toHaveLength(0);
+    expect(await db`SELECT text_id FROM library_saves WHERE text_id=${id}`).toHaveLength(0);
+    expect(await db`SELECT id FROM texts WHERE id=${id}`).toHaveLength(1);
     await page.goto(url, { waitUntil: 'networkidle' });
     await expect(add).toBeVisible();
 
@@ -87,7 +83,7 @@ test('adds an official title from its card and opens the same copy from either c
   }
 });
 
-test('only staff can delete an Official book and all its copies, including renamed ones', async ({ page, request, baseURL }) => {
+test('only staff can delete an Official book, its saves and renamed legacy copies', async ({ page, request, baseURL }) => {
   const db = postgres(process.env.DATABASE_URL ?? 'postgres://ciareader:ciareader@localhost:5432/ciareader');
   const source = randomUUID();
   const adminCopy = randomUUID();
@@ -108,8 +104,18 @@ test('only staff can delete an Official book and all its copies, including renam
       (${upload}, ${admin!.id}, ${title}, 'hi', 'txt', 'ready', 'private')`;
     await db`INSERT INTO official_text_copies (source_text_id, user_id, text_id) VALUES
       (${source}, ${admin!.id}, ${adminCopy}), (${source}, ${reader}, ${readerCopy})`;
+    // Migrated readers have a save on the published title alongside their old private copy.
+    await db`INSERT INTO library_saves (user_id, text_id, legacy_text_id) VALUES
+      (${admin!.id}, ${source}, ${adminCopy}), (${reader}, ${source}, ${readerCopy})`;
     await db`INSERT INTO user_text_progress (user_id, text_id, pct_read) VALUES
+      (${reader}, ${source}, 11), (${admin!.id}, ${source}, 99),
       (${reader}, ${readerCopy}, 11), (${admin!.id}, ${adminCopy}, 99)`;
+
+    const duplicate = await page.request.patch('/api/v1/texts/' + adminCopy + '/visibility', {
+      data: { visibility: 'official' },
+    });
+    expect(duplicate.status()).toBe(400);
+    expect(await duplicate.json()).toMatchObject({ message: 'This title is already in the Official library.' });
 
     const token = randomUUID();
     const sessionId = createHash('sha256').update(token).digest('hex');
@@ -133,34 +139,39 @@ test('only staff can delete an Official book and all its copies, including renam
     await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
     const add = page.getByRole('button', { name: 'Add ' + title + ' to my library' });
     await expect(add).toBeVisible();
-    expect(await db`SELECT text_id FROM user_text_progress WHERE text_id IN (${adminCopy}, ${readerCopy})`)
-      .toEqual([{ text_id: adminCopy }]);
+    expect(await db`SELECT user_id FROM library_saves WHERE text_id=${source}`).toEqual([{ user_id: admin!.id }]);
+    expect(await db`SELECT pct_read FROM user_text_progress WHERE text_id=${source} AND user_id=${reader}`)
+      .toEqual([{ pct_read: 11 }]);
+    expect(await db`SELECT id FROM texts WHERE id=${readerCopy}`).toHaveLength(1);
     await add.click();
     await expect(page.getByRole('link', { name: 'Open ' + title + ' in my library' })).toBeVisible();
-    const [replacement] = await db`SELECT text_id FROM official_text_copies WHERE source_text_id=${source} AND user_id=${reader}`;
-    expect(replacement!.text_id).not.toBe(readerCopy);
+    expect(await db`SELECT text_id FROM library_saves WHERE user_id=${reader}`).toEqual([{ text_id: source }]);
 
     await page.context().clearCookies();
     await page.context().addCookies(adminCookies);
     expect((await request.delete('/api/v1/texts/' + source)).status()).toBe(404);
     expect((await request.delete('/api/v1/library/official/' + upload)).status()).toBe(404);
     await page.goto('/library/all?q=' + source, { waitUntil: 'networkidle' });
-    const menu = page.getByRole('button', { name: 'Actions for ' + renamed });
+    await expect(page.getByRole('button', { name: 'Actions for ' + renamed })).toHaveCount(0);
+    await page.goto('/official?language=hi&q=' + source, { waitUntil: 'networkidle' });
+    const menu = page.getByRole('button', { name: 'Actions for ' + title });
     await menu.click();
     await expect(page.getByRole('button', { name: 'Publish to Official library' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Remove from library' })).toBeVisible();
     await del.click();
     const warning = page.getByRole('dialog', { name: 'Delete for everyone' });
     await expect(warning).toContainText(title);
-    await expect(warning).toContainText('all personal copies');
+    await expect(warning).toContainText('everyone’s reading progress');
     await warning.getByRole('button', { name: 'Cancel' }).click();
     await expect(menu).toBeFocused();
     await menu.press('Enter');
     await del.press('Enter');
-    await warning.getByRole('button', { name: 'Delete all copies' }).press('Enter');
+    await warning.getByRole('button', { name: 'Delete for everyone' }).press('Enter');
     await expect(menu).toHaveCount(0);
-    expect(await db`SELECT id FROM texts WHERE id IN (${source}, ${adminCopy}, ${replacement!.text_id})`).toHaveLength(0);
-    expect(await db`SELECT text_id FROM user_text_progress WHERE text_id IN (${adminCopy}, ${readerCopy})`).toHaveLength(0);
+    expect(await db`SELECT id FROM texts WHERE id IN (${source}, ${adminCopy}, ${readerCopy})`).toHaveLength(0);
+    expect(await db`SELECT user_id FROM library_saves WHERE text_id=${source}`).toHaveLength(0);
+    expect(await db`SELECT text_id FROM user_text_progress WHERE text_id IN (${source}, ${adminCopy}, ${readerCopy})`).toHaveLength(0);
+    await page.goto('/library/all?q=' + source, { waitUntil: 'networkidle' });
     await page.getByRole('button', { name: 'Actions for ' + title }).click();
     await expect(page.getByRole('button', { name: 'Remove from library' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Publish to Official library' })).toBeVisible();
