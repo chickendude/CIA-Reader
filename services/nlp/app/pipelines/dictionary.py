@@ -21,6 +21,7 @@ from parhiba_dictionary.matching import matching_prefixes
 
 from .base import Pipeline, PipelineResult
 from .profiles import dictionary_profile
+from .profiles.base import Fallback
 
 # Dictionary readings can change. Only reuse the transliterator's generated word readings.
 _generated_reading = lru_cache(maxsize=32_768)(to_roman)
@@ -145,6 +146,18 @@ class Tokenization:
             self.keys[token.idx] = key
             self.offsets[token.idx] = span
 
+    def passage_words(self, start: int):
+        index = start
+        while index in self.keys:
+            yield index, self.keys[index]
+            if index + 1 >= len(self.tokens) or not self.tokens[index + 1].surface.isspace():
+                break
+            index += 2
+            if index >= len(self.tokens) or (
+                self.tokens[index].sentence_idx != self.tokens[start].sentence_idx
+            ):
+                break
+
 
 class DictionaryPipeline(Pipeline):
     def __init__(self, language: str):
@@ -222,17 +235,17 @@ class DictionaryPipeline(Pipeline):
 
         return source
 
-    def _apply_fallbacks(self, source: Tokenization, unmatched: dict[str, str]) -> Tokenization:
+    def _apply_fallbacks(self, source: Tokenization, splits: dict[int, Fallback]) -> Tokenization:
         """Reindex once, keeping offsets in the original text even when lookup removed marks."""
         result = Tokenization()
         for token in source.tokens:
-            key = source.keys.get(token.idx)
-            if key is None or key not in unmatched:
-                result.append(token, key, source.offsets.get(token.idx))
+            split = splits.get(token.idx)
+            if split is None:
+                result.append(token, source.keys.get(token.idx), source.offsets.get(token.idx))
                 continue
 
             start = source.offsets[token.idx][0]
-            for surface, part_key in self.profile.fallback_parts(token.surface, unmatched[key]):
+            for surface, part_key in split.parts:
                 end = start + len(surface)
                 part = Token(
                     idx=len(result.tokens),
@@ -249,8 +262,12 @@ class DictionaryPipeline(Pipeline):
         source = self._tokenize(text)
         spellings = dict.fromkeys(source.keys.values())
         # Fetch fallbacks in the same dictionary revision as the complete spellings.
-        fallbacks = self.profile.fallbacks(spellings.keys())
-        spellings.update(dict.fromkeys(fallbacks.values()))
+        fallbacks = {}
+        for index in source.keys:
+            fallback = self.profile.fallback(source.tokens[index].surface)
+            if fallback is not None:
+                fallbacks[index] = fallback
+                spellings.update(dict.fromkeys(fallback.keys()))
         rows, revision = (
             saved_matches(self.language, list(spellings))
             if spellings or self.profile.track_revision else ([], None)
@@ -275,39 +292,46 @@ class DictionaryPipeline(Pipeline):
                 readings.setdefault(key, reading)
 
         trie = {}
+        longest_phrase = 1
         for spelling, candidates in matches.items():
             node = trie
-            for part in spelling.split():
+            parts = spelling.split()
+            longest_phrase = max(longest_phrase, len(parts))
+            for part in parts:
                 node = node.setdefault(part, {})
             # Keep the database's candidate priority within each spelling.
             node[None] = list(candidates.values())
 
         alternatives = self.profile.alternatives(matches.keys(), overrides.keys())
-        # A complete match, including an accepted spelling variant, takes precedence.
-        unmatched = {
-            key: part
-            for key, part in fallbacks.items()
-            if key not in matches
-            and not (alternatives and any(alt in matches for alt in alternatives(key)))
-        }
-        if unmatched:
-            source = self._apply_fallbacks(source, unmatched)
-        tokens, keys, offsets = source.tokens, source.keys, source.offsets
 
-        def passage_words(start):
-            index = start
-            while index in keys:
-                yield index, keys[index]
-                if index + 1 >= len(tokens) or not tokens[index + 1].surface.isspace():
-                    break
-                index += 2
-                if index >= len(tokens) or tokens[index].sentence_idx != tokens[start].sentence_idx:
-                    break
+        def known(word: str) -> bool:
+            return word in matches or (
+                alternatives is not None and any(alt in matches for alt in alternatives(word))
+            )
+
+        def covered(index: int) -> bool:
+            # A word without its own entry can still belong to a saved phrase.
+            # Each previous word is two tokens back across a whitespace token.
+            for start in range(index, max(-1, index - 2 * longest_phrase), -2):
+                words = source.passage_words(start)
+                if any(end >= index for end, _, _ in matching_prefixes(trie, words, alternatives)):
+                    return True
+            return False
+
+        splits = {
+            index: fallback
+            for index, fallback in fallbacks.items()
+            if not covered(index)
+            and (not fallback.require_matches or all(known(key) for key in fallback.keys()))
+        }
+        if splits:
+            source = self._apply_fallbacks(source, splits)
+        tokens, keys, offsets = source.tokens, source.keys, source.offsets
 
         def matched_spans():
             for start in keys:
                 seen = set()
-                words = passage_words(start)
+                words = source.passage_words(start)
                 for end, candidates, _ in matching_prefixes(trie, words, alternatives):
                     for candidate in candidates:
                         # An entry with both spellings keeps the exact form's features.

@@ -222,10 +222,72 @@ def test_only_join_russian_ordinal_endings():
     assert get_pipeline("eu").process("2018-й").tokens[0].surface == "2018"
 
 
+def test_russian_hyphenated_words_skip_latin_parts_and_keep_offsets(monkeypatch):
+    def lookup(language, words):
+        assert language == "ru"
+        assert {"membership-программа", "программа", "телеграм", "чате"} <= set(words)
+        assert "membership" not in words
+        return [
+            ("программа", "program", "програ́мма", "NOUN", {}, None, 2),
+            ("телеграм", "telegram", "Телеграм", "PROPN", {}, None, 2),
+            ("чате", "chat", "чат", "NOUN", {"Case": "Loc"}, None, 1),
+            ("ёлка", "tree", "ёлка", "NOUN", {}, None, 2),
+        ], 42
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    text = "🙂 membership-програ́мма! Телеграм-чате елка-online"
+    result = get_pipeline("ru").process(text)
+    tokens = result.tokens
+    assert "".join(t.surface for t in tokens) == text
+    assert [t.idx for t in tokens] == list(range(len(tokens)))
+    assert [t.surface for t in tokens if t.is_word] == ["програ́мма", "Телеграм", "чате", "елка"]
+    assert [t.surface for t in tokens if not t.is_word and t.surface.isalpha()] == [
+        "membership", "online"
+    ]
+    assert not any(t.is_oov for t in tokens)
+    assert result.hindi_analysis["stats"] == {"source_words": 4, "unresolved_occurrences": 0}
+    assert [
+        (o["lemma_id"], text[o["source_start"]:o["source_end"]])
+        for o in result.hindi_analysis["occurrences"]
+    ] == [("program", "програ́мма"), ("telegram", "Телеграм"), ("chat", "чате"), ("tree", "елка")]
+
+
+def test_russian_hyphenated_words_prefer_whole_and_require_known_parts(monkeypatch):
+    rows = [
+        ("telegram-чат", "whole", "Телеграм-чат", "NOUN", {}, None, 1),
+        ("чат", "chat", "чат", "NOUN", {}, None, 2),
+    ]
+    monkeypatch.setattr(dictionary, "saved_matches", lambda lang, words: (rows, 42))
+    text = "Telegram-чат чат-неизвестное abc-xyz"
+    result = get_pipeline("ru").process(text)
+    whole, _, unknown, _, english = result.tokens
+    assert [c.dictionary_id for c in whole.candidates] == ["whole"]
+    assert unknown.surface == "чат-неизвестное" and unknown.is_oov
+    assert english.surface == "abc-xyz" and not english.is_word
+    assert result.hindi_analysis["stats"] == {"source_words": 2, "unresolved_occurrences": 1}
+
+
+def test_russian_hyphenated_word_only_stays_whole_inside_matching_phrase(monkeypatch):
+    rows = [
+        ("наш телеграм-чат", "group", "наш Телеграм-чат", "NOUN", {}, None, 2),
+        ("телеграм", "telegram", "Телеграм", "PROPN", {}, None, 2),
+        ("чат", "chat", "чат", "NOUN", {}, None, 2),
+    ]
+    monkeypatch.setattr(dictionary, "saved_matches", lambda lang, words: (rows, 42))
+    text = "Наш Телеграм-чат. Телеграм-чат"
+    result = get_pipeline("ru").process(text)
+    assert [t.surface for t in result.tokens if t.is_word] == [
+        "Наш", "Телеграм-чат", "Телеграм", "чат"
+    ]
+    assert [
+        text[o["source_start"]:o["source_end"]] for o in result.hindi_analysis["occurrences"]
+    ] == ["Наш Телеграм-чат", "Телеграм", "чат"]
+
+
 def test_russian_repetition_falls_back_to_two_occurrences(monkeypatch):
     def lookup(language, words):
         assert language == "ru"
-        assert set(words) == {"очень-очень", "очень", "сложно", "кто-то"}
+        assert set(words) == {"очень-очень", "очень", "сложно", "кто-то", "кто", "то"}
         return [
             ("очень", "very", "очень", "ADV", {}, None, 2),
             ("сложно", "hard", "сложно", "ADV", {}, None, 2),
@@ -251,7 +313,7 @@ def test_russian_repetition_falls_back_to_two_occurrences(monkeypatch):
 
 def test_russian_triple_repetition_uses_single_word_even_when_pair_is_saved(monkeypatch):
     def lookup(language, words):
-        assert set(words) == {"буль-буль-буль", "буль-буль", "буль", "буль-буль-бах"}
+        assert set(words) == {"буль-буль-буль", "буль-буль", "буль", "буль-буль-бах", "бах"}
         return [
             ("буль", "single", "буль", "INTJ", {}, None, 2),
             ("буль-буль", "pair", "буль-бу́ль", "INTJ", {}, None, 2),
@@ -339,14 +401,15 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
         root("тест-ёё")
         root("тест-её")
         root("тест-ёлка тест-растёт")
+        # Use one word for the exclusion. Both тест and лёд can match independently.
         conn.execute(
             """INSERT INTO lemma_forms (lemma_id, surface, features)
-               VALUES (%s, 'тест-кни́ги', '{"Number":"Plur"}'), (%s, 'тест-лёд', '{}')""",
+               VALUES (%s, 'тест-кни́ги', '{"Number":"Plur"}'), (%s, 'тестлёд', '{}')""",
             (book, book),
         )
         conn.execute(
             """INSERT INTO dictionary_entries (lemma_id, external_id, entry)
-               VALUES (%s, 'test:ru', '{"excluded_forms":["ТЕСТ-ЛЁД"]}')""",
+               VALUES (%s, 'test:ru', '{"excluded_forms":["ТЕСТЛЁД"]}')""",
             (book,),
         )
         pipeline = get_pipeline("ru")
@@ -360,7 +423,7 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
             ("тест-елка тест-растет", "тест-ёлка тест-растёт"),
         ]
         assert matches[2].candidate.features == {"Number": "Plur"}
-        text = "ТЕСТ-ВСЕ тест-всё тест-ёе тест-лед тест-ёлка"
+        text = "ТЕСТ-ВСЕ тест-всё тест-ёе тестлед тест-ёлка"
         tokens = pipeline.process(text).tokens
         assert "".join(t.surface for t in tokens) == text
         assert [[c.lemma for c in t.candidates] for t in tokens if t.is_word] == [

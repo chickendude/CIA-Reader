@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 
 import regex
 from psycopg import sql
 
-from .base import TOKEN_PATTERN, Alternatives, DictionaryProfile
+from .base import TOKEN_PATTERN, Alternatives, DictionaryProfile, Fallback
 
-_REPEAT = regex.compile(r"(\p{Cyrillic}+)(?:-\1)+")
+_CYRILLIC = regex.compile(r"\p{Cyrillic}+")
+_LATIN = regex.compile(r"\p{Latin}+")
 
 
 class RussianProfile(DictionaryProfile):
@@ -66,13 +67,26 @@ class RussianProfile(DictionaryProfile):
 
         return alternatives_for
 
-    def fallbacks(self, words: Collection[str]) -> dict[str, str]:
-        return {
-            key: repeat[1]
-            for key in words
-            if "-" in key and (repeat := _REPEAT.fullmatch(key))
-        }
-
-    def fallback_parts(self, surface: str, fallback: str) -> Iterable[tuple[str, str | None]]:
-        for part in regex.split("(-)", surface):
-            yield part, None if part == "-" else fallback
+    def fallback(self, surface: str) -> Fallback | None:
+        if "-" not in surface:
+            return None
+        parts: list[tuple[str, str | None]] = []
+        words = set()
+        has_latin = False
+        for part in surface.split("-"):
+            if parts:
+                parts.append(("-", None))
+            key = self.normalize(part)
+            if _CYRILLIC.fullmatch(key):
+                parts.append((part, key))
+                words.add(key)
+            elif _LATIN.fullmatch(key):
+                # In membership-программа only программа counts as a Russian word.
+                parts.append((part, None))
+                has_latin = True
+            else:
+                return None
+        if not words:
+            return None
+        # Identical repetitions have always counted separately, even for unknown words.
+        return Fallback(parts, require_matches=has_latin or len(words) > 1)

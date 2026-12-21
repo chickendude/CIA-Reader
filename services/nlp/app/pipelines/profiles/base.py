@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass
 
 import regex
 from psycopg import sql
@@ -15,6 +16,17 @@ TOKEN_PATTERN = (
 )
 
 Alternatives = Callable[[str], Iterable[str]]
+
+
+@dataclass
+class Fallback:
+    """Keep each original substring with its lookup key, or None for plain text."""
+
+    parts: list[tuple[str, str | None]]
+    require_matches: bool = True
+
+    def keys(self) -> Iterable[str]:
+        return (key for _, key in self.parts if key is not None)
 
 
 class DictionaryProfile:
@@ -47,10 +59,6 @@ class DictionaryProfile:
         """Build a passage-local lookup for other saved spellings of a word."""
         return None
 
-    def fallbacks(self, words: Collection[str]) -> dict[str, str]:
-        """Extra lookup keys to fetch in case a complete word has no entry."""
-        return {}
-
-    def fallback_parts(self, surface: str, fallback: str) -> Iterable[tuple[str, str | None]]:
-        """Yield original text and its lookup key. Punctuation has no key."""
-        yield surface, fallback
+    def fallback(self, surface: str) -> Fallback | None:
+        """Suggest parts to try if the complete spelling has no entry."""
+        return None
