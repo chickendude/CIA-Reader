@@ -20,64 +20,7 @@ from app.schemas import LemmaCandidate, Token
 from parhiba_dictionary.matching import matching_prefixes
 
 from .base import Pipeline, PipelineResult
-
-# Keep joining marks inside words, including pointed Hebrew and Devanagari conjuncts.
-_TOKENS = regex.compile(
-    r"(?P<word>\p{L}[\p{L}\p{M}\u200c\u200d]*(?:[-'’־׳״]\p{L}[\p{L}\p{M}\u200c\u200d]*)*)"
-    r"|(?P<number>[+−-]?\d+(?:[.,]\d+)*)|\s+|."
-)
-
-
-# Russian transcripts attach endings to digits in both 14-ти and 14-й. Keep the printed form
-# intact and pass only the digits to the number converter. A longer word such
-# as 10-метровый must still reach the dictionary.
-_RUSSIAN_TOKENS = regex.compile(
-    r"(?P<digits>[+−-]?[0-9]+)[-‐‑]"
-    r"(?i:й|я|е|ю|м|х|го|му|ми|ти|ый|ой|ий|ая|ое|ую|ые|ого|ому|ом|ым|ых|ыми)"
-    r"(?![\p{L}\p{M}\d]|[-‐‑]\p{L})|"
-    + _TOKENS.pattern
-)
-_RUSSIAN_REPEAT = regex.compile(r"(\p{Cyrillic}+)(?:-\1)+")
-
-
-def _split_repetitions(
-    tokens: list[Token],
-    keys: dict[int, str],
-    offsets: dict[int, tuple[int, int]],
-    split: dict[str, str],
-):
-    """Reindex once, using the original text for offsets even when lookup removed accents."""
-    result, words, spans = [], {}, {}
-    for token in tokens:
-        index = token.idx
-        key = keys.get(index)
-        if key is None or key not in split:
-            token.idx = len(result)
-            if key is not None:
-                words[token.idx] = key
-                spans[token.idx] = offsets[index]
-            result.append(token)
-            continue
-
-        start = offsets[index][0]
-        for surface in regex.split("(-)", token.surface):
-            word = surface != "-"
-            idx = len(result)
-            result.append(
-                Token(
-                    idx=idx,
-                    sentence_idx=token.sentence_idx,
-                    surface=surface,
-                    is_word=word,
-                    is_oov=word,
-                )
-            )
-            if word:
-                words[idx] = split[key]
-                spans[idx] = (start, start + len(surface))
-            start += len(surface)
-    return result, words, spans
-
+from .profiles import dictionary_profile
 
 # Dictionary readings can change. Only reuse the transliterator's generated word readings.
 _generated_reading = lru_cache(maxsize=32_768)(to_roman)
@@ -85,28 +28,12 @@ _generated_reading = lru_cache(maxsize=32_768)(to_roman)
 
 def saved_matches(language: str, spellings: list[str]):
     """Read current entries once per passage so edits apply on the next lookup."""
-    russian = language == "ru"
-
-    def spelling(column):
-        template = "russian_spelling({})" if russian else "lower(normalize({}))"
-        return sql.SQL(template).format(column)
-
-    def first_word(column, pattern=False):
-        # Fetch a phrase once by its first word. The trie checks all following words.
-        if russian:
-            return sql.SQL("split_part(russian_key({}), ' ', 1) = ANY(%(keys)s)").format(column)
-        if pattern:
-            return sql.SQL("split_part({}, ' ', 1) = ANY(%(words)s)").format(spelling(column))
-        return sql.SQL(
-            "({0} = ANY(%(words)s) OR (strpos({1},' ')>0 AND "
-            "split_part({0}, ' ', 1) = ANY(%(words)s)))"
-        ).format(spelling(column), column)
-
+    profile = dictionary_profile(language)
     headword = sql.SQL("l.headword")
     surface = sql.SQL("f.surface")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         revision = None
-        if russian:
+        if profile.track_revision:
             # A concurrent edit after this read will fail the revision check at save time.
             revision = conn.execute(
                 "SELECT revision FROM hindi_dictionary_state WHERE language=%s", (language,)
@@ -153,26 +80,19 @@ def saved_matches(language: str, spellings: list[str]):
             )
             ORDER BY spelling, {ranking} priority, id, reading NULLS LAST, features
             """).format(
-                # A shared spelling can have many Russian entries. Always keep
-                # overrides first, then prefer common entries over arbitrary UUIDs.
-                ranking=sql.SQL(
-                    "(priority=0) DESC, (spelling=russian_spelling(headword)) DESC, "
-                    # Many common prepositions also have unranked letter entries.
-                    "frequency_rank NULLS LAST, (pos='ADP') DESC,"
-                    if russian else ""
-                ),
-                headword=spelling(headword),
-                surface=spelling(surface),
-                headword_filter=first_word(headword),
-                surface_filter=first_word(surface),
-                pattern_filter=first_word(surface, pattern=True),
-                override=spelling(sql.SQL("o.surface_nfc")),
-                excluded=spelling(sql.SQL("excluded.surface")),
+                ranking=profile.ranking,
+                headword=profile.spelling_sql(headword),
+                surface=profile.spelling_sql(surface),
+                headword_filter=profile.first_word_sql(headword),
+                surface_filter=profile.first_word_sql(surface),
+                pattern_filter=profile.first_word_sql(surface, pattern=True),
+                override=profile.spelling_sql(sql.SQL("o.surface_nfc")),
+                excluded=profile.spelling_sql(sql.SQL("excluded.surface")),
             ),
             {
                 "language": language,
                 "words": spellings,
-                "keys": [word.replace("ё", "е") for word in spellings] if russian else [],
+                "keys": profile.lookup_keys(spellings),
             },
         ).fetchall()
         return rows, revision
@@ -209,9 +129,27 @@ class DictionaryPassage:
     analysis: dict | None = None
 
 
+@dataclass
+class Tokenization:
+    """Lookup keys and source offsets are indexed by token position."""
+
+    tokens: list[Token] = field(default_factory=list)
+    keys: dict[int, str] = field(default_factory=dict)
+    offsets: dict[int, tuple[int, int]] = field(default_factory=dict)
+
+    def append(self, token: Token, key: str | None, span: tuple[int, int] | None) -> None:
+        token.idx = len(self.tokens)
+        self.tokens.append(token)
+        if key is not None:
+            assert span is not None
+            self.keys[token.idx] = key
+            self.offsets[token.idx] = span
+
+
 class DictionaryPipeline(Pipeline):
     def __init__(self, language: str):
         self.language = language
+        self.profile = dictionary_profile(language)
         self.descriptor = LANGUAGES[language]
         self.pipeline_id = self.descriptor.pipeline_id
         self.script = regex.compile(rf"\p{{Script={self.descriptor.script}}}")
@@ -253,7 +191,7 @@ class DictionaryPipeline(Pipeline):
                     language=self.language,
                 )
             token.romanization = passage.readings.get(key)
-        if self.language == "ru" and passage.analysis is not None:
+        if passage.analysis is not None and "stats" not in passage.analysis:
             # Count physical words after marking every word covered by a phrase.
             passage.analysis["stats"] = {
                 "source_words": sum(t.is_word for t in tokens),
@@ -262,48 +200,64 @@ class DictionaryPipeline(Pipeline):
         # Keep the original response field for existing Hindi clients.
         return PipelineResult(self.pipeline_id, tokens, hindi_analysis=passage.analysis)
 
-    def match_passage(self, text: str) -> DictionaryPassage:
-        tokens = []
-        keys = {}
-        offsets = {}
+    def _tokenize(self, text: str) -> Tokenization:
+        source = Tokenization()
         sentence = 0
-        pattern = _RUSSIAN_TOKENS if self.language == "ru" else _TOKENS
-        for match in pattern.finditer(text):
+        for match in self.profile.token_pattern.finditer(text):
             surface = match.group()
             word = match.lastgroup == "word" and bool(self.script.search(surface))
             token = Token(
-                idx=len(tokens), sentence_idx=sentence, surface=surface, is_word=word, is_oov=word
+                idx=len(source.tokens),
+                sentence_idx=sentence,
+                surface=surface,
+                is_word=word,
+                is_oov=word,
             )
-            tokens.append(token)
-            if match.lastgroup == "word":
-                keys[token.idx] = unicodedata.normalize("NFC", surface).lower()
-                if self.language == "ru":
-                    keys[token.idx] = keys[token.idx].replace("\u0301", "")
-                offsets[token.idx] = match.span()
-            elif match.lastgroup == "digits":
-                token.number_forms = number_forms(match["digits"])
-            elif match.lastgroup == "number":
-                token.number_forms = number_forms(surface)
+            key = self.profile.normalize(surface) if match.lastgroup == "word" else None
+            source.append(token, key, match.span())
+            if match.lastgroup == "number":
+                token.number_forms = number_forms(match["number"])
             if surface in (".", "!", "?", "।", "॥") or "\n" in surface:
                 sentence += 1
 
+        return source
+
+    def _apply_fallbacks(self, source: Tokenization, unmatched: dict[str, str]) -> Tokenization:
+        """Reindex once, keeping offsets in the original text even when lookup removed marks."""
+        result = Tokenization()
+        for token in source.tokens:
+            key = source.keys.get(token.idx)
+            if key is None or key not in unmatched:
+                result.append(token, key, source.offsets.get(token.idx))
+                continue
+
+            start = source.offsets[token.idx][0]
+            for surface, part_key in self.profile.fallback_parts(token.surface, unmatched[key]):
+                end = start + len(surface)
+                part = Token(
+                    idx=len(result.tokens),
+                    sentence_idx=token.sentence_idx,
+                    surface=surface,
+                    is_word=part_key is not None,
+                    is_oov=part_key is not None,
+                )
+                result.append(part, part_key, (start, end))
+                start = end
+        return result
+
+    def match_passage(self, text: str) -> DictionaryPassage:
+        source = self._tokenize(text)
+        spellings = dict.fromkeys(source.keys.values())
+        # Fetch fallbacks in the same dictionary revision as the complete spellings.
+        fallbacks = self.profile.fallbacks(spellings.keys())
+        spellings.update(dict.fromkeys(fallbacks.values()))
+        rows, revision = (
+            saved_matches(self.language, list(spellings))
+            if spellings or self.profile.track_revision else ([], None)
+        )
         matches = defaultdict(dict)
         readings = {}
         overrides = {}
-        spellings = dict.fromkeys(keys.values())
-        repeats = {}
-        if self.language == "ru":
-            # Fetch the fallback in the same dictionary revision as the full spelling.
-            repeats = {
-                key: repeat[1]
-                for key in spellings
-                if "-" in key and (repeat := _RUSSIAN_REPEAT.fullmatch(key))
-            }
-            spellings.update(dict.fromkeys(repeats.values()))
-        rows, revision = (
-            saved_matches(self.language, list(spellings))
-            if keys or self.language == "ru" else ([], None)
-        )
         for key, uid, root, pos, features, reading, priority in rows:
             if priority == 0:
                 overrides.setdefault(key, uid)
@@ -321,15 +275,24 @@ class DictionaryPipeline(Pipeline):
                 readings.setdefault(key, reading)
 
         trie = {}
-        russian_words = defaultdict(set)
         for spelling, candidates in matches.items():
             node = trie
             for part in spelling.split():
-                if self.language == "ru" and "ё" in part:
-                    russian_words[part.replace("ё", "е")].add(part)
                 node = node.setdefault(part, {})
             # Keep the database's candidate priority within each spelling.
             node[None] = list(candidates.values())
+
+        alternatives = self.profile.alternatives(matches.keys(), overrides.keys())
+        # A complete match, including an accepted spelling variant, takes precedence.
+        unmatched = {
+            key: part
+            for key, part in fallbacks.items()
+            if key not in matches
+            and not (alternatives and any(alt in matches for alt in alternatives(key)))
+        }
+        if unmatched:
+            source = self._apply_fallbacks(source, unmatched)
+        tokens, keys, offsets = source.tokens, source.keys, source.offsets
 
         def passage_words(start):
             index = start
@@ -341,31 +304,11 @@ class DictionaryPipeline(Pipeline):
                 if index >= len(tokens) or tokens[index].sentence_idx != tokens[start].sentence_idx:
                     break
 
-        def alternatives(word):
-            # Only consider spellings in the dictionary, even for words with many е's.
-            if "е" not in word or word in overrides:
-                return
-            for saved in sorted(russian_words.get(word.replace("ё", "е"), ())):
-                if word != saved and all(
-                    saved[i] == "ё" for i, letter in enumerate(word) if letter == "ё"
-                ):
-                    yield saved
-
-        # Only a complete dictionary entry protects the repetition from splitting.
-        split = {
-            key: part
-            for key, part in repeats.items()
-            if key not in matches and not any(alt in matches for alt in alternatives(key))
-        }
-        if split:
-            tokens, keys, offsets = _split_repetitions(tokens, keys, offsets, split)
-
         def matched_spans():
             for start in keys:
                 seen = set()
-                for end, candidates, _ in matching_prefixes(
-                    trie, passage_words(start), alternatives if russian_words else None
-                ):
+                words = passage_words(start)
+                for end, candidates, _ in matching_prefixes(trie, words, alternatives):
                     for candidate in candidates:
                         # An entry with both spellings keeps the exact form's features.
                         identity = (end, candidate.dictionary_id)

@@ -140,6 +140,39 @@ def test_saved_forms_in_postgres(monkeypatch):
         )
 
 
+def test_russian_rules_stay_out_of_default_dictionary_lookups(monkeypatch):
+    calls = []
+
+    def lookup(language, words):
+        calls.append((language, words))
+        return [], 1 if language == "ru" else None
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    text = "Бу́ль-буль-буль 14-ти"
+    russian = get_pipeline("ru").process(text)
+    basque = get_pipeline("eu").process(text)
+    assert calls == [
+        ("ru", ["буль-буль-буль", "буль"]),
+        ("eu", ["бу́ль-буль-буль", "ти"]),
+    ]
+    assert [t.surface for t in russian.tokens] == ["Бу́ль", "-", "буль", "-", "буль", " ", "14-ти"]
+    assert [t.surface for t in basque.tokens] == ["Бу́ль-буль-буль", " ", "14", "-", "ти"]
+    assert basque.hindi_analysis is None
+
+
+def test_russian_spelling_alternatives_respect_current_overrides(monkeypatch):
+    rows = [
+        ("все", "all", "все", "PRON", {}, None, 2),
+        ("всё", "everything", "всё", "PRON", {}, None, 2),
+    ]
+    monkeypatch.setattr(dictionary, "saved_matches", lambda lang, words: (rows, 1))
+    pipeline = get_pipeline("ru")
+    assert [c.lemma for c in pipeline.process("Все").tokens[0].candidates] == ["все", "всё"]
+    rows.insert(0, ("все", "all", "все", "PRON", {}, None, 0))
+    assert [c.lemma for c in pipeline.process("Все").tokens[0].candidates] == ["все"]
+    assert [c.lemma for c in pipeline.process("Всё").tokens[0].candidates] == ["всё"]
+
+
 def test_russian_ordinals_are_numbers_without_dictionary_endings(monkeypatch):
     text = "Сейчас 2018-й год, а я закончил университет в 2010-м году."
 
@@ -305,7 +338,7 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
         root("тест-все")
         root("тест-ёё")
         root("тест-её")
-        root("тест-ёлка растёт")
+        root("тест-ёлка тест-растёт")
         conn.execute(
             """INSERT INTO lemma_forms (lemma_id, surface, features)
                VALUES (%s, 'тест-кни́ги', '{"Number":"Plur"}'), (%s, 'тест-лёд', '{}')""",
@@ -317,14 +350,14 @@ def test_russian_stress_and_yo_in_postgres(monkeypatch):
             (book,),
         )
         pipeline = get_pipeline("ru")
-        text = "🙂 Тест-КНИГА тест-кни́га тест-книги тест-елка растет"
+        text = "🙂 Тест-КНИГА тест-кни́га тест-книги тест-елка тест-растет"
         matches = list(pipeline.match_passage(text).matches)
         assert [(text[m.source_start : m.source_end], m.candidate.lemma) for m in matches] == [
             ("Тест-КНИГА", "тест-кни́га"),
             ("тест-кни́га", "тест-кни́га"),
             ("тест-книги", "тест-кни́га"),
             ("тест-елка", "тест-ёлка"),
-            ("тест-елка растет", "тест-ёлка растёт"),
+            ("тест-елка тест-растет", "тест-ёлка тест-растёт"),
         ]
         assert matches[2].candidate.features == {"Number": "Plur"}
         text = "ТЕСТ-ВСЕ тест-всё тест-ёе тест-лед тест-ёлка"
