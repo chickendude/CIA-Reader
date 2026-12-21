@@ -216,6 +216,25 @@ def test_russian_repetition_falls_back_to_two_occurrences(monkeypatch):
     ] == [(3, 4, "О́чень"), (5, 6, "очень"), (7, 8, "сложно")]
 
 
+def test_russian_triple_repetition_uses_single_word_even_when_pair_is_saved(monkeypatch):
+    def lookup(language, words):
+        assert set(words) == {"буль-буль-буль", "буль-буль", "буль", "буль-буль-бах"}
+        return [
+            ("буль", "single", "буль", "INTJ", {}, None, 2),
+            ("буль-буль", "pair", "буль-бу́ль", "INTJ", {}, None, 2),
+        ], 42
+
+    monkeypatch.setattr(dictionary, "saved_matches", lookup)
+    text = "Буль-бу́ль-буль, буль-буль, буль-буль-бах"
+    result = get_pipeline("ru").process(text)
+    assert "".join(t.surface for t in result.tokens) == text
+    assert [
+        (o["lemma_id"], text[o["source_start"]:o["source_end"]])
+        for o in result.hindi_analysis["occurrences"]
+    ] == [("single", "Буль"), ("single", "бу́ль"), ("single", "буль"), ("pair", "буль-буль")]
+    assert result.hindi_analysis["stats"] == {"source_words": 5, "unresolved_occurrences": 1}
+
+
 def test_russian_repetition_prefers_saved_form_including_yo(monkeypatch):
     rows = [
         ("всё-всё", "whole", "всё-всё", "PRON", {}, None, 1),

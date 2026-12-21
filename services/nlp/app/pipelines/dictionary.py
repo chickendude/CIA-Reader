@@ -37,7 +37,7 @@ _RUSSIAN_TOKENS = regex.compile(
     r"(?![\p{L}\p{M}\d]|[-‐‑]\p{L})|"
     + _TOKENS.pattern
 )
-_RUSSIAN_REPEAT = regex.compile(r"(\p{Cyrillic}+)-\1")
+_RUSSIAN_REPEAT = regex.compile(r"(\p{Cyrillic}+)(?:-\1)+")
 
 
 def _split_repetitions(
@@ -60,7 +60,7 @@ def _split_repetitions(
             continue
 
         start = offsets[index][0]
-        for surface in token.surface.partition("-"):
+        for surface in regex.split("(-)", token.surface):
             word = surface != "-"
             idx = len(result)
             result.append(
