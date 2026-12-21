@@ -21,11 +21,10 @@ export type SeriesPosition = {
 };
 
 function readingPosition(parts: SeriesPart[], chapters: Map<string, Chapter>): SeriesPosition | null {
-  // Parts and their chapters are already in reading order. A new series starts
-  // at the first text, regardless of the order in which titles were saved.
   const ordered = parts.flatMap(part => part.textIds.map((id, index) => ({ part, index, id })));
   if (!ordered.length) return null;
-  let current = 0;
+  // Start at the first saved or owned title until reading activity takes over.
+  let current = Math.max(0, ordered.findIndex(item => item.part.inLibrary));
   let latest = 0;
   for (const [i, item] of ordered.entries()) {
     const activity = chapters.get(item.id)?.activity ?? 0;

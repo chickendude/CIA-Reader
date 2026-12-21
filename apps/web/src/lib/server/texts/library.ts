@@ -1,6 +1,6 @@
 import { mediaFilter, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
 import { seriesReadingPositions, type SeriesPosition } from './series-progress.js';
-import { catalogTitles, catalogEntries, NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
+import { catalogTitles, catalogEntries, officialCatalog, NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
 import { groupWordStats, scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -158,18 +158,31 @@ export type SeriesCard = Omit<Group, 'parts'> & {
 // selects the entire group, including volumes outside the current titles page.
 export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
   const { limit, offset } = clampPage(opts);
-  const viewer = scope === 'official' ? opts.userId : undefined;
+  // One saved official title brings its whole series into this view. A private
+  // series with the same name must not pull in official titles on its own.
+  const remaining = scope === 'official' ? sql`` : sql`
+    UNION ALL
+    SELECT o.* FROM (${officialCatalog(opts.language, scope.ownerId)}) o
+    WHERE NOT o."isOwner" AND NOT o."isSaved" AND EXISTS (
+      SELECT FROM selected s WHERE s.visibility='official'
+        AND s.language=o.language AND s."mediaType"=o."mediaType"
+        AND lower(s."seriesTitle")=lower(o."seriesTitle")
+    )`;
   const direction = sortDirection(opts.sort ?? 'title', opts.direction);
   const order = sql`${opts.sort === 'recent' ? sql`created_at ${direction},` : sql``}
     lower("seriesTitle") ${direction}, language, "mediaType"`;
   const [result] = await db.execute<{ total: number; cards: Group[] }>(sql`
-    WITH items AS MATERIALIZED (
-      SELECT * FROM (${catalogTitles(scope, opts.language, viewer)}) catalog
+    WITH selected AS (
+      SELECT * FROM (${catalogTitles(scope, opts.language, opts.userId)}) catalog
       WHERE "seriesTitle" IS NOT NULL
         ${opts.mediaType ? sql`AND "mediaType" = ${opts.mediaType}` : sql``}
         ${opts.series ? sql`AND lower("seriesTitle")=lower(${opts.series})` : sql``}
+    ), items AS MATERIALIZED (
+      SELECT * FROM selected
+      ${remaining}
     ), grouped AS (
-      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType", max(created_at) AS created_at
+      SELECT min("seriesTitle") AS "seriesTitle", language, "mediaType",
+        max(created_at) ${scope === 'official' ? sql`` : sql`FILTER (WHERE "isOwner" OR "isSaved")`} AS created_at
       FROM items GROUP BY language, "mediaType", lower("seriesTitle")
       ${opts.query ? sql`HAVING bool_or(${titleMatches(opts.query)}
         OR strpos(lower("seriesTitle"),lower(${opts.query})) > 0)` : sql``}

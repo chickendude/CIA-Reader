@@ -314,9 +314,11 @@ it.skipIf(!url)('adds every eligible title in an official series once, including
     await expect(drizzle(client, { schema }).transaction(async tx => {
       state.db = tx as unknown as DB;
       const staff = randomUUID();
+      const listener = { id: randomUUID(), role: 'staff' as const };
       const reader = randomUUID();
       await tx.insert(schema.users).values([
         { id: staff, email: staff + '@example.invalid', role: 'staff' },
+        { ...listener, email: listener.id + '@example.invalid' },
         { id: reader, email: reader + '@example.invalid', role: 'user' },
       ]);
       const series = 'Stories ' + randomUUID();
@@ -344,6 +346,23 @@ it.skipIf(!url)('adds every eligible title in an official series once, including
       const [chapter] = await tx.insert(schema.texts).values({ ...common, seriesPosition: 27 }).returning();
       await tx.insert(schema.collectionItems).values({ collectionId: collection!.id, textId: chapter!.id, position: 1 });
 
+      const options = { ...selection, limit: 20, offset: 0 };
+      const scope = { ownerId: listener.id };
+      const saved = await importOfficialBook(episodes[21]!.id, listener.id);
+      expect((await listSeries(options, scope)).cards).toMatchObject([{
+        count: 26, inLibrary: false, reading: { number: 22, textId: saved },
+      }]);
+      const titles = await listPersonalCatalog(listener.id, { ...options, sort: 'position' });
+      expect(titles.cards).toMatchObject([{ id: saved }]);
+      const params = new URLSearchParams({ series, media: 'show', language: 'ru', catalog: 'personal' });
+      const details = await librarySelection(params, listener);
+      expect(details.positions).toEqual(Array.from({ length: 26 }, (_, i) => i + 1));
+      expect(details.parts.filter(part => part.inLibrary).map(part => part.id)).toEqual([saved]);
+      await tx.insert(schema.userTextProgress).values({ userId: listener.id, textId: saved, pctRead: 100 });
+      expect((await listSeries(options, scope)).cards[0]?.reading?.number).toBe(23);
+      await removeLibrarySave(saved, listener.id);
+      expect((await listSeries(options, scope)).cards).toEqual([]);
+
       await expect(importOfficialSeries(selection, reader)).rejects.toMatchObject({ status: 403 });
       const first = await importOfficialBook(episodes[0]!.id, staff);
       const cards = async () => (await listSeries({ ...selection, query: 'Part 1', userId: staff, limit: 1, offset: 0 })).cards;
@@ -365,7 +384,7 @@ it.skipIf(!url)('adds every eligible title in an official series once, including
       expect(await personal()).toMatchObject([{ reading: { number: 2, percent: 0, textId: episodes[1]!.id } }]);
       await removeLibrarySave(first, staff);
       expect(await cards()).toMatchObject([{ inLibrary: false }]);
-      expect(await personal()).toMatchObject([{ count: 25 }]);
+      expect(await personal()).toMatchObject([{ count: 26, inLibrary: false }]);
       expect(await importOfficialSeries(selection, staff)).toEqual({ added: 1 });
       const savedProgress = await tx.select().from(schema.userTextProgress).where(eq(schema.userTextProgress.userId, staff));
       expect(savedProgress).toMatchObject([{ textId: first, pctRead: 100 }]);
