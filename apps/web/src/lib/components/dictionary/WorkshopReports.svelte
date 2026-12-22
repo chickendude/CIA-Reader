@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/input/Button.svelte';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import { workshop } from '$lib/dictionary/workshop-client';
   import type { ReportOption, WorkshopReport } from '$lib/dictionary/workshop';
@@ -79,7 +80,7 @@
         >{#each reports as r}<option value={r.name}>{r.label}</option>{/each}</select
       ></label
     >
-    <button onclick={preview}>Preview</button>
+    <Button onclick={preview}>Preview</Button>
     {#if report}<label
         >Show <select bind:value={filter}
           ><option value="">All entries</option
@@ -89,10 +90,12 @@
         ></label
       >
       <p>{rows.length} entries, {eligible.length} eligible.</p>
-      {#if eligible.length}<button
-          onclick={() => (selected = [...new Set([...selected, ...eligible])])}
-          >Select eligible entries</button
-        ><button onclick={() => (selected = [])}>Clear selection</button>{/if}
+      {#if eligible.length}
+        <div class="actions">
+          <Button onclick={() => (selected = [...new Set([...selected, ...eligible])])}>Select eligible entries</Button>
+          <Button onclick={() => (selected = [])}>Clear selection</Button>
+        </div>
+      {/if}
       <div class="rows">
         {#each rows as row}<div class="row">
             {#if row.state === 'ready' && row.id}<input
@@ -101,14 +104,14 @@
                 value={row.id}
                 bind:group={selected}
               />{/if}
-            {#if row.id}<button onclick={() => open(row.id!)}>{row.lemma}</button
+            {#if row.id}<Button onclick={() => open(row.id!)}>{row.lemma}</Button
               >{:else}{row.lemma}{/if} <small>{row.pos} {row.state.replaceAll('_', ' ')}</small>
             {#if row.target_lemma}
               → {row.target_lemma}{/if}
             <p>{row.recommendation ?? ''} {row.reason} {row.blocked ?? ''}</p>
           </div>{/each}
       </div>
-      {#if selected.length}<button onclick={apply}>{verb} {selected.length} selected entries</button
+      {#if selected.length}<Button onclick={apply}>{verb} {selected.length} selected entries</Button
         >{/if}{/if}
   </fieldset>
   {#if busy || message}<p role="status">{busy ? 'Loading…' : message}</p>{/if}
@@ -127,7 +130,6 @@
     margin: 0.5rem 0;
     padding: 0.75rem;
   }
-  button,
   select {
     font: inherit;
     background: var(--paper);
@@ -136,6 +138,11 @@
     border-radius: 0.35rem;
     padding: 0.3rem 0.5rem;
     margin: 0.15rem;
+  }
+  .actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
   }
   .rows {
     max-height: 17rem;

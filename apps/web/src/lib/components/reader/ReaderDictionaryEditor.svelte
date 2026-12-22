@@ -88,7 +88,6 @@
         bind:working
         observed={token.surface}
         {context}
-        review={false}
         onopen={open}
         onsaved={onSaved}
       />

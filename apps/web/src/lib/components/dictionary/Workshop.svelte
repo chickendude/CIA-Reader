@@ -283,14 +283,11 @@
       merging.delete(id);
     }
   }
-  async function saved(w: Word, advance = false) {
+  function saved(w: Word) {
     drafts.delete(key());
     display(w, active, false);
     toastStore.pushToast({ kind: 'success', message: 'Dictionary entry saved.' });
     refresh++;
-    if (advance && active) {
-      await openFollowing(active, active.kind === 'missing-definition' && !!w.draft.meaning.trim());
-    }
   }
   async function openFollowing(row: ReviewItem, removed: boolean) {
     const index = queue.findIndex(
@@ -394,8 +391,8 @@
   <div class="panes">
     <aside>
       <nav aria-label="Workshop views">
-        {#each ['dictionary', 'review'] as const as name}<button
-            class:current={tab === name}
+        {#each ['dictionary', 'review'] as const as name}<Button
+            aria-pressed={tab === name}
             onclick={() => {
               reviewLinks = false;
               tab = name;
@@ -404,7 +401,7 @@
               updateListUrl();
             }}
             >{name === 'dictionary' ? 'Dictionary' : 'Review'}{#if name === 'review' && total}
-              <small>{total.toLocaleString()}</small>{/if}</button
+              <small>{total.toLocaleString()}</small>{/if}</Button
           >{/each}
       </nav>
       {#if tab === 'review'}
@@ -461,18 +458,19 @@
         {#if tab === 'dictionary'}
           {#each rows.slice(0, limit) as row (row.id)}
             <div class="dictionary-result" class:marked={row.englishLoan}>
-              <button class:chosen={isSelected(row)} disabled={working || pending}
+              <Button variant="text" class={isSelected(row) ? 'chosen' : ''} disabled={working || pending}
                 onclick={() => { updateListUrl(row.id); void openResult(row); }}>
                 <strong lang={language} dir="auto">{formatHeadwords(row.lemma, row.alternativeHeadwords)}</strong>
                 <small>{row.pos} {grammarLabel(row)}</small><span>{numberedMeanings(row.meaning)}</span>
-              </button>
+              </Button>
               {#if row.englishLoan}<div class="result-flag"><EnglishLoanFlag /></div>{/if}
             </div>
           {/each}
           {#if !rows.length && !pending}<p>No matching entries.</p>{/if}
         {:else}
-          {#each queue.slice(0, limit) as row}<button
-              class:chosen={isSelected(row)}
+          {#each queue.slice(0, limit) as row}<Button
+              variant="text"
+              class={isSelected(row) ? 'chosen' : ''}
               disabled={working || pending}
               onclick={() => openResult(row)}
               ><strong lang={language} dir="auto">{row.word}</strong>
@@ -483,7 +481,7 @@
                   : row.kind === 'ignored'
                     ? 'Ignored'
                     : row.kind === 'stutter' ? 'Possible stutter' : 'Unresolved'}</span
-              ></button
+              ></Button
             >{/each}
           {#if !queue.length && !pending}<p>No items in this view.</p>{/if}
         {/if}
@@ -516,10 +514,15 @@
               <Button href={'https://chatgpt.com/?q=' + encodeURIComponent(stutterQuestion(sample.context))}
                 target="_blank" rel="noreferrer">Ask ChatGPT ↗</Button>
             </div>
-          {:else if active.kind !== 'missing-definition'}<button disabled={working} onclick={ignore}
-              >{active.kind === 'ignored' ? 'Restore in this book' : 'Ignore in this book'}</button
-            >{/if}
+          {/if}
         </div>{/if}
+      {#snippet reviewActions()}
+        {#if active && active.kind !== 'missing-definition'}
+          <Button onclick={ignore}>
+            {active.kind === 'ignored' ? 'Restore in this book' : 'Ignore in this book'}
+          </Button>
+        {/if}
+      {/snippet}
       {#if selectionSource !== 'none' && active?.kind !== 'stutter'}{#key generation}
         <WorkshopEditor
           {language}
@@ -528,7 +531,7 @@
           {word}
           context={sample?.context}
           observed={active?.word ?? data.observed}
-          review={!!active}
+          reviewActions={active && sample ? reviewActions : undefined}
           onsaved={saved}
           onmerge={merge}
           merging={!!word.draft.id && merging.has(word.draft.id)}
@@ -557,7 +560,6 @@
   .controls {
     flex-wrap: wrap;
   }
-  button,
   input,
   select {
     font: inherit;
@@ -567,20 +569,8 @@
     padding: 0.45rem 0.65rem;
     border-radius: 0.4rem;
   }
-  button {
-    cursor: pointer;
-  }
-  nav button {
+  nav :global(button) {
     flex: 1;
-  }
-  button.current,
-  button.chosen {
-    border-color: var(--accent);
-    background: var(--surface-2, var(--paper));
-  }
-  .context {
-    padding: 0.6rem;
-    border-bottom: 1px solid var(--rule);
   }
   .context mark {
     background: var(--accent-soft);

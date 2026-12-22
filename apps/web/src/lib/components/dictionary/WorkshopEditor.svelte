@@ -3,10 +3,11 @@
   import { genderLabels, grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
+  import Button from '$lib/components/input/Button.svelte';
   import MeaningInput from '$lib/components/input/MeaningInput.svelte';
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
   import { numberedMeanings } from '$lib/dictionary/meanings';
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { workshop as send } from '$lib/dictionary/workshop-client';
   import {
     type Draft,
@@ -29,7 +30,7 @@
     working = $bindable(),
     observed,
     context,
-    review,
+    reviewActions,
     sheet = false,
     onsaved,
     onopen,
@@ -43,9 +44,9 @@
     working: boolean;
     observed: string;
     context?: ReviewItem['samples'][number]['context'];
-    review: boolean;
+    reviewActions?: Snippet;
     sheet?: boolean;
-    onsaved: (w: Word, advance?: boolean) => void;
+    onsaved: (w: Word) => void;
     onopen: (id: string | null, lemma: string, pos: string, attach?: string) => void;
     ondeleted?: () => void;
     onmerge?: (target: Match) => void;
@@ -200,10 +201,10 @@
       working = false;
     }
   }
-  function save(advance = false) {
+  function save() {
     return act(async () => {
       const w = await workshop<Word>('save', { draft });
-      onsaved(w, advance);
+      onsaved(w);
     });
   }
   function saveMeaning() {
@@ -264,11 +265,23 @@
 </script>
 
 <svelte:window onkeydown={keyboard} />
+{#snippet attachButton()}
+  <Button aria-expanded={panel === 'attach'} onclick={() => changePanel('attach')}>
+    {observed ? 'Attach to existing entry' : 'Find existing entry'}
+  </Button>
+{/snippet}
+
 <fieldset class="editor" disabled={working || merging}>
+  {#if reviewActions}
+    <div class="row review-actions">
+      {@render reviewActions()}
+      {@render attachButton()}
+    </div>
+  {/if}
   {#if word.group.length > 1}<nav aria-label="Grouped uses">
-      {#each word.group as id}<button
-          class:current={id === draft.id}
-          onclick={() => onopen(id, '', '')}>{word.uses.find((u) => u.id === id)?.pos}</button
+      {#each word.group as id}<Button
+          aria-pressed={id === draft.id}
+          onclick={() => onopen(id, '', '')}>{word.uses.find((u) => u.id === id)?.pos}</Button
         >{/each}
     </nav>{/if}
   <div class="identity">
@@ -360,10 +373,8 @@
     {#if canMatchAfterPossessive(language, draft.lemma)}
       <label class="check"><input type="checkbox" bind:checked={draft.afterPossessivePronoun} /> Also match after possessive pronouns</label>
     {/if}
-    <button onclick={() => changePanel('attach')}
-      >{observed ? 'Attach to existing entry' : 'Find existing entry'}</button
-    >
-    {#if draft.id && ondeleted}<button onclick={() => changePanel('uses')}>POS uses</button>{/if}
+    {#if !reviewActions}{@render attachButton()}{/if}
+    {#if draft.id && ondeleted}<Button onclick={() => changePanel('uses')}>POS uses</Button>{/if}
   </div>
   {#if panel === 'attach' || panel === 'merge'}
     <div class="sub">
@@ -374,10 +385,13 @@
           placeholder={languageName + ' or English'}
         /></label
       >
-      {#each matches.filter((m) => m.id !== draft.id) as m}<button
-          class="result"
-          onclick={() => choose(m)}>{formatHeadwords(m.lemma, m.alternativeHeadwords)} <small>{m.pos} {grammarLabel(m)}</small> {numberedMeanings(m.meaning)}</button
-        >{/each}
+      <div class="matches">
+        {#each matches.filter((m) => m.id !== draft.id) as m}
+          <Button variant="text" onclick={() => choose(m)}>
+            <span class="result">{formatHeadwords(m.lemma, m.alternativeHeadwords)} <small>{m.pos} {grammarLabel(m)}</small> {numberedMeanings(m.meaning)}</span>
+          </Button>
+        {/each}
+      </div>
     </div>
   {/if}
   {#if panel === 'uses'}<div class="sub">
@@ -385,16 +399,16 @@
       {#each group as id, i}<div class="row">
           {word.uses.find((u) => u.id === id)?.pos}
           {i === 0 ? '(primary)' : ''}
-          <button disabled={i === 0} onclick={() => order(i, -1)}>Move up</button><button
+          <Button disabled={i === 0} onclick={() => order(i, -1)}>Move up</Button><Button
             disabled={i === group.length - 1}
-            onclick={() => order(i, 1)}>Move down</button
+            onclick={() => order(i, 1)}>Move down</Button
           >
-          <button onclick={() => (group = group.filter((m) => m !== id))}>Remove</button>
+          <Button onclick={() => (group = group.filter((m) => m !== id))}>Remove</Button>
         </div>{/each}
-      {#each word.uses.filter((u) => !group.includes(u.id)) as u}<button
-          onclick={() => (group = [...group, u.id])}>Include {u.pos}</button
+      {#each word.uses.filter((u) => !group.includes(u.id)) as u}<Button
+          onclick={() => (group = [...group, u.id])}>Include {u.pos}</Button
         >{/each}
-      <button
+      <Button
         disabled={dirty}
         onclick={() =>
           act(async () =>
@@ -404,16 +418,16 @@
                 members: group.length < 2 ? [] : group,
               }),
             ),
-          )}>Save grouping</button
+          )}>Save grouping</Button
       >
       <div class="row">
         <select aria-label="New use" bind:value={addPOS}
           >{#each Object.keys(partsOfSpeech) as p}<option value={p}>{p}</option>{/each}</select
         >
-        <button
+        <Button
           onclick={() =>
             onopen(word.uses.find((u) => u.pos === addPOS)?.id ?? null, draft.lemma, addPOS)}
-          >Open or add POS use</button
+          >Open or add POS use</Button
         >
       </div>
     </div>{/if}
@@ -421,8 +435,8 @@
     <div class="row">
       <label for={meaningId}>English meaning</label>
       {#if questionWord}
-        <a href={'https://chatgpt.com/?q=' + encodeURIComponent(question)}
-          target="_blank" rel="noreferrer">Ask ChatGPT ↗</a>
+        <Button href={'https://chatgpt.com/?q=' + encodeURIComponent(question)}
+          target="_blank" rel="noreferrer">Ask ChatGPT ↗</Button>
       {/if}
     </div>
     <MeaningInput id={meaningId} bind:value={draft.meaning} label="English meaning" {sheet} newlineOnEnter
@@ -454,15 +468,15 @@
       </select></label>
       {#if savedPattern}<div class="row">
         <label>Stem<input lang={language} dir="auto" bind:value={stem} /></label>
-        <button disabled={!stem.trim()} onclick={applySavedPattern}>Apply pattern</button>
+        <Button disabled={!stem.trim()} onclick={applySavedPattern}>Apply pattern</Button>
       </div>{/if}
     {/if}
   </fieldset>
   {#snippet spelling(f: string)}
-    <button
+    <Button
         disabled={f === draft.lemma || draft.alternatives.includes(f)}
         title={'Exclude ' + f}
-        onclick={() => (draft.excluded = [...new Set([...draft.excluded, f])])}>{f}</button
+        onclick={() => (draft.excluded = [...new Set([...draft.excluded, f])])}>{f}</Button
       >
   {/snippet}
   {#if rows.length}
@@ -486,19 +500,19 @@
   {/if}
   <div class="chips" lang={language} dir="auto">
     {#each extraForms as f}{@render spelling(f)}{/each}
-    {#each draft.excluded as f}<button
+    {#each draft.excluded as f}<Button
         title={'Restore ' + f}
         onclick={() => (draft.excluded = draft.excluded.filter((x) => x !== f))}
-        ><s>{f}</s> ↶</button
+        ><s>{f}</s> ↶</Button
       >{/each}
   </div>
   {#if observed && !Object.hasOwn(preview, observed)}<p>
       Observed form <strong lang={language} dir="auto">{observed}</strong>
-      <button
+      <Button
         onclick={() => {
           draft.other = [...new Set([...draft.other, observed])];
           draft.excluded = draft.excluded.filter((s) => s !== observed);
-        }}>Include form</button
+        }}>Include form</Button
       >
     </p>{/if}
   {#if previewError}<p role="alert">{previewError}</p>{/if}
@@ -509,16 +523,13 @@
     onblur={() => (otherFormsText = null)}
   ></textarea></label>
   <div class="save">
-    <button class="primary" disabled={!draft.lemma.trim()} onclick={() => save()}>Save</button>
-    {#if review}<button disabled={!draft.lemma.trim()} onclick={() => save(true)}
-        >Save and next</button
-      >{/if}
-    {#if draft.id && onmerge}<button
+    <Button variant="primary" disabled={!draft.lemma.trim()} onclick={save}>Save</Button>
+    {#if draft.id && onmerge}<Button
         disabled={dirty}
         title={dirty ? 'Save edits before merging' : ''}
-        onclick={() => changePanel('merge')}>Merge into…</button>
+        onclick={() => changePanel('merge')}>Merge into…</Button>
     {/if}
-    {#if draft.id && ondeleted}<button
+    {#if draft.id && ondeleted}<Button
         onclick={() => {
           if (
             confirm(
@@ -529,7 +540,7 @@
               await workshop('delete', { id: draft.id, version: draft.version });
               ondeleted?.();
             });
-        }}>Delete entry</button
+        }}>Delete entry</Button
       >{/if}
     {#if merging}<span role="status">Merging…</span>{:else if working}<span role="status">Working…</span>{:else if message}<span role="status"
         >{message}</span
@@ -554,10 +565,14 @@
     flex-wrap: wrap;
     gap: 0.55rem;
   }
-  .meaning a {
-    font-size: 0.88rem;
-    margin-inline-start: auto;
-    color: var(--accent);
+  .review-actions {
+    flex-wrap: nowrap;
+    align-items: stretch;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .meaning .row {
+    justify-content: space-between;
   }
   .identity {
     display: grid;
@@ -568,13 +583,8 @@
   .entry-options {
     align-items: flex-end;
   }
-  .entry-options .check,
-  .entry-options button {
+  .entry-options .check {
     min-height: 2rem;
-  }
-  .entry-options button {
-    padding: 0.3rem 0.55rem;
-    font-size: 0.84rem;
   }
   .grammar,
   label,
@@ -602,8 +612,7 @@
   }
   input,
   textarea,
-  select,
-  button {
+  select {
     color: inherit;
     font: inherit;
     background: var(--paper);
@@ -613,13 +622,6 @@
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
-  }
-  button {
-    cursor: pointer;
-  }
-  button:disabled {
-    cursor: default;
-    opacity: 0.6;
   }
   textarea {
     width: 100%;
@@ -642,8 +644,9 @@
   .chips {
     margin: 0.8rem 0;
   }
-  .chips button {
-    padding: 0.15rem 0.45rem;
+  .chips :global(button) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   table {
     width: 100%;
@@ -665,15 +668,14 @@
     margin: 0;
     gap: 0.25rem;
   }
-  td button:disabled {
-    opacity: 1;
-    border-color: transparent;
+  .matches {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
   .result {
-    display: block;
     width: 100%;
-    text-align: left;
-    margin: 0.2rem 0;
+    text-align: start;
+    overflow-wrap: anywhere;
   }
   .save {
     position: sticky;
@@ -682,11 +684,6 @@
     background: var(--paper);
     border-top: 1px solid var(--rule);
     z-index: 2;
-  }
-  .primary,
-  button.current {
-    background: var(--accent);
-    color: var(--paper);
   }
   nav {
     margin: 0.5rem 0;

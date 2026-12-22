@@ -13,7 +13,7 @@ it('saves the possessive pronoun option on a Hindi phrase beginning with के'
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const option = screen.getByRole('checkbox', { name: 'Also match after possessive pronouns' });
   await fireEvent.click(option);
@@ -29,7 +29,7 @@ it('leaves Enter available for another meaning and saves both meanings with Ctrl
   const saved = vi.fn();
   vi.mocked(workshop).mockImplementation(async (action) => action === 'patterns' ? [] : word);
   render(WorkshopEditor, {
-    language: 'hi', word, draft, working: false, observed: '', review: false,
+    language: 'hi', word, draft, working: false, observed: '',
     onsaved: saved, onopen: vi.fn(),
   });
 
@@ -53,7 +53,7 @@ it('keeps a hidden headword editable and saves the spelling without its marker',
     action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, working: false, observed: '', review: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, working: false, observed: '', onsaved: vi.fn(), onopen: vi.fn(),
   });
   const input = screen.getByRole('textbox', { name: 'Alternative headwords' }) as HTMLInputElement;
   expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
@@ -77,7 +77,6 @@ it('shows the pattern word list without a separate inflected forms section', asy
     draft,
     working: false,
     observed: '',
-    review: false,
     onsaved: vi.fn(),
     onopen: vi.fn(),
     ondeleted: vi.fn(),
@@ -94,7 +93,7 @@ it('offers a compatible Russian noun pattern and clears it if the grammar change
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const pattern = screen.getByRole('radio', { name: /канал, каналы/ }) as HTMLInputElement;
   expect(pattern.checked).toBe(false);
@@ -110,7 +109,7 @@ it('lets a new proper noun use singular examples and opt back into plurals', asy
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   expect(screen.getByRole('group', { name: 'Inflection pattern' })).toBeTruthy();
   const singular = screen.getByRole('checkbox', { name: 'Singular only', checked: true });
@@ -135,7 +134,7 @@ it('shows labeled Russian verb forms and keeps excluded forms restorable', async
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory });
   render(WorkshopEditor, {
     language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   expect(screen.queryByRole('checkbox', { name: 'Singular only' })).toBeNull();
   expect(screen.getByRole('radio', { name: /First conjugation/, checked: true })).toBeTruthy();
@@ -159,7 +158,7 @@ it('previews both numbers for all six cases, keeping excluded forms restorable',
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory });
   render(WorkshopEditor, {
     language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const table = await screen.findByRole('table', { name: 'Declension' });
   expect(table.querySelectorAll('td')).toHaveLength(12);
@@ -173,7 +172,7 @@ it('lets each noun property have one selected button or none', async () => {
   vi.mocked(workshop).mockClear().mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const gender = within(screen.getByRole('group', { name: 'Gender' }));
   const animacy = within(screen.getByRole('group', { name: 'Animacy' }));
@@ -204,7 +203,7 @@ it('edits Russian noun and verb properties independently', async () => {
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const select = (name: string, value: string) =>
     fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
@@ -231,7 +230,7 @@ it('keeps Hindi gender optional with only masculine and feminine available', () 
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
   render(WorkshopEditor, {
     language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
-    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const gender = within(screen.getByRole('group', { name: 'Gender' }));
   expect(gender.getAllByRole('button').map(button => button.textContent)).toEqual(['m', 'f']);
@@ -250,7 +249,7 @@ it('keeps a reviewed counterpart in the draft with its usage note until save', a
     return action === 'patterns' ? [] : { forms: {}, draft };
   });
   render(WorkshopEditor, {
-    language: 'ru', word, draft, working: false, observed: '', review: false,
+    language: 'ru', word, draft, working: false, observed: '',
     onsaved: vi.fn(), onopen: vi.fn(),
   });
   await fireEvent.click(screen.getByRole('button', { name: 'Review читать' }));
@@ -280,7 +279,7 @@ it('requests a background merge and blocks repeat edits to the source while it r
   try {
     const props = {
       language: 'ru' as const, word: { draft, external: '', uses: [], group: [], evidence: [] },
-      draft, observed: '', review: false, working: false, onsaved, onmerge, onopen: vi.fn(),
+      draft, observed: '', working: false, onsaved, onmerge, onopen: vi.fn(),
     };
     const { rerender } = render(WorkshopEditor, props);
     await fireEvent.click(screen.getByRole('button', { name: 'Merge into…' }));
