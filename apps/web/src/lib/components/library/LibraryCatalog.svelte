@@ -283,34 +283,34 @@
       {@const reading = personal && signedIn && group.reading && (staff || !group.reading.staffOnly) ? group.reading : null}
       <article class="group" class:stacked={showLibraryShortcut || !!group.reprocess?.total}
         class:three-actions={showLibraryShortcut && !!group.reprocess?.total}>
-        <div class="identity">
-          <MediaMark type={group.mediaType} />
-          <div class="info">
+        <div class="info">
+          <div class="identity">
+            <MediaMark type={group.mediaType} />
             <h2>
               <a href={reading ? `/reader/${reading.textId}` : details} dir="auto"
                 aria-describedby={reading ? `reading-${reading.textId}` : undefined}>{group.seriesTitle}</a>
             </h2>
-            <div class="meta">
-              <span>{mediaLabels[group.mediaType][0]}</span>
-              {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
-              {#if reading}
-                {@const unit = group.mediaType === 'book' ? 'Book' : seriesUnit(group.mediaType, 1)}
-                {#if reading.season}
-                  <span class="part">{episodeLabel(reading.season, reading.number)}</span>
-                {:else}
-                  <span class="part">{unit} {reading.number}{reading.number <= group.count ? ' of ' + group.count : ''}</span>
-                {/if}
-              {:else}
-                <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
-              {/if}
-            </div>
+          </div>
+          <div class="meta">
+            <span>{mediaLabels[group.mediaType][0]}</span>
+            {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
             {#if reading}
-              <div class="current-reading" id={`reading-${reading.textId}`}>
-                <span>Currently reading ({reading.percent}%)</span>
-                <span class="section-title" dir="auto">{reading.title}</span>
-              </div>
+              {@const unit = group.mediaType === 'book' ? 'Book' : seriesUnit(group.mediaType, 1)}
+              {#if reading.season}
+                <span class="part">{episodeLabel(reading.season, reading.number)}</span>
+              {:else}
+                <span class="part">{unit} {reading.number}{reading.number <= group.count ? ' of ' + group.count : ''}</span>
+              {/if}
+            {:else}
+              <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
             {/if}
           </div>
+          {#if reading}
+            <div class="current-reading" id={`reading-${reading.textId}`}>
+              <span>Currently reading ({reading.percent}%)</span>
+              <span class="section-title" dir="auto">{reading.title}</span>
+            </div>
+          {/if}
         </div>
         <VocabularySummary stats={group.stats} {signedIn} />
         {#if group.reprocess?.remaining}
@@ -557,8 +557,8 @@
   }
   .title-links { display: grid; justify-items: center; }
   .shortcuts :global(.book-actions) { position: relative; inset: auto; }
-  .identity { display: flex; gap: 1rem; align-items: center; min-width: 0; }
-  .identity > :global(div:first-child) { flex: none; }
+  .identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; }
+  .identity h2 { padding-top: .15rem; }
   .part::first-letter { text-transform: uppercase; }
   .current-reading {
     display: grid;
@@ -573,10 +573,9 @@
     font-size: .85rem;
     line-height: 1.45;
   }
-  .identity .meta { margin-top: .3rem; }
+  .group .meta { margin-top: .3rem; }
   .group-footer {
     grid-column: 1;
-    padding-inline-start: 4.4rem;
     font-size: .78rem;
     color: var(--ink-3);
   }
@@ -656,12 +655,9 @@
   }
   @container catalog (width < 52rem) {
     .group { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-inline-end: 1.2rem; }
-    .identity { gap: .75rem; }
-    .identity .info { flex: 1; min-width: 0; }
-    .identity :is(h2, .meta) { padding-inline-end: 2.25rem; }
-    .group.stacked .identity { min-height: calc(var(--actions) * var(--touch-target) - .55rem); }
+    .group :is(.identity, .meta) { padding-inline-end: 2.25rem; }
+    .group.stacked .info { min-height: calc(var(--actions) * var(--touch-target) - .55rem); }
     .group.stacked .current-reading { padding-inline-end: 2.25rem; }
-    .group-footer { padding-inline-start: 0; }
   }
   .groups { container: catalog / inline-size; }
   @media (max-width: 760px) {
