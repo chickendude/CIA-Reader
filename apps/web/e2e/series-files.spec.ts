@@ -15,6 +15,17 @@ async function epub(chapters: string[]) {
   return book.generateAsync({ type: 'base64' });
 }
 
+test('Add media uses the official catalog language without a second selector or blur', async ({ page }) => {
+  await page.goto('/official?language=ru', { waitUntil: 'networkidle' });
+  const catalog = page.waitForRequest('/api/v1/library/media?scope=official&language=ru');
+  await page.getByRole('button', { name: 'Add media' }).press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Add media' });
+  await expect(dialog.getByLabel('Media type')).toBeVisible();
+  await expect(dialog.getByLabel('Language')).toHaveCount(0);
+  await expect(page.locator('.modal-back')).toHaveCSS('backdrop-filter', 'none');
+  await catalog;
+});
+
 test('drops books into a series and preserves the order of each EPUB and its chapters', async ({ page, request }) => {
   const series = 'Books ' + randomUUID();
   const api = '/api/v1/library/media?scope=personal';
@@ -22,6 +33,7 @@ test('drops books into a series and preserves the order of each EPUB and its cha
   await page.goto('/library', { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Add media' }).press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Add media' });
+  await expect(dialog.getByLabel('Language')).toHaveCount(0);
   await dialog.getByRole('radio', { name: 'Series' }).check();
   await dialog.getByLabel('Series name').fill(series);
   const zone = dialog.getByRole('region', { name: 'File drop zone' });
@@ -104,6 +116,53 @@ test('drops books into a series and preserves the order of each EPUB and its cha
       if (item.seriesTitle === series) {
         await expect(await request.delete(`/api/v1/${item.collection ? 'collections' : 'texts'}/${item.id}`)).toBeOK();
       }
+    }
+  }
+});
+
+test('numbers uploaded files by series position and keeps individual edits when switching back', async ({ page, request }) => {
+  const series = 'Cartoons ' + randomUUID();
+  const api = '/api/v1/library/media?scope=personal&language=hi';
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/library', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Add media' }).press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Add media' });
+  await dialog.getByLabel('Media type').selectOption('cartoon');
+  await dialog.locator('input[type=file]').setInputFiles(
+    ['a.txt', 'b.txt', 'c.txt'].map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('एक कहानी') })),
+  );
+  const individual = dialog.getByRole('radio', { name: 'Individual titles' });
+  const numbered = dialog.getByRole('radio', { name: 'Numbered titles' });
+  await dialog.getByLabel('Title for c.txt').fill('Pilot');
+  await expect(numbered).toHaveCount(0);
+  await dialog.getByRole('radio', { name: 'Series' }).check();
+  await dialog.getByLabel('Series name').fill(series);
+  await individual.press('ArrowRight');
+  await expect(numbered).toBeChecked();
+  await expect(dialog.getByLabel('Prefix')).toHaveValue('Episode');
+  const previews = dialog.locator('.preview');
+  await expect(previews.first()).toHaveText('Episode 1 a.txt');
+  await dialog.getByLabel('Start at').fill('9');
+  await dialog.getByRole('button', { name: 'Move Episode 11 up' }).press('Enter');
+  await dialog.getByRole('button', { name: 'Remove Episode 9' }).press('Enter');
+  await expect(previews).toHaveText(['Episode 9 c.txt', 'Episode 10 b.txt']);
+  await numbered.press('ArrowLeft');
+  await expect(dialog.getByLabel('Title for c.txt')).toHaveValue('Pilot');
+  await individual.press('ArrowRight');
+  await dialog.getByLabel('Prefix').fill('Part');
+  await expect(previews).toHaveText(['Part 9 c.txt', 'Part 10 b.txt']);
+  try {
+    await dialog.getByRole('button', { name: 'Add 2 titles' }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    const choices = await (await request.get(api)).json();
+    expect(choices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ seriesTitle: series, seriesPosition: 9, title: 'Part 9' }),
+      expect.objectContaining({ seriesTitle: series, seriesPosition: 10, title: 'Part 10' }),
+    ]));
+  } finally {
+    const choices = await (await request.get(api)).json();
+    for (const item of choices) {
+      if (item.seriesTitle === series) await expect(await request.delete('/api/v1/texts/' + item.id)).toBeOK();
     }
   }
 });

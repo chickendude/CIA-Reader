@@ -25,6 +25,7 @@
     open: boolean;
     onClose: () => void;
     title?: string;
+    blurBackdrop?: boolean;
     /** Maximum width of the centered card. Defaults to 540px to match
      *  the CIAR upload modal. */
     width?: number;
@@ -34,7 +35,7 @@
     footer?: Snippet;
   }
 
-  let { open, onClose, title = '', width = 540, children, footer }: Props =
+  let { open, onClose, title = '', blurBackdrop = true, width = 540, children, footer }: Props =
     $props();
 
   let dialogEl: HTMLDivElement | null = $state(null);
@@ -79,6 +80,7 @@
 {#if open}
   <div
     class="modal-back"
+    class:blur={blurBackdrop}
     role="presentation"
     onclick={onBackdropClick}
     onkeydown={onKeydown}
@@ -126,6 +128,8 @@
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
     padding: 1.5rem;
+  }
+  .modal-back.blur {
     backdrop-filter: blur(6px);
   }
   .modal {

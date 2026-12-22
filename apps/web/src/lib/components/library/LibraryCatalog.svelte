@@ -29,6 +29,7 @@
     offset,
     limit,
     language,
+    currentLanguage,
     filters,
     sort,
     direction,
@@ -43,6 +44,7 @@
     offset: number;
     limit: number;
     language: LanguageCode | null;
+    currentLanguage?: LanguageCode | null;
     filters: MediaFilter;
     sort: CoverageSort;
     direction: SortDirection;
@@ -117,7 +119,7 @@
 
   function add() {
     editor = {
-      language: language ?? 'hi',
+      language: language ?? currentLanguage ?? 'hi',
       mediaType: filters.mediaType ?? 'book',
       seriesTitle: filters.series,
     };

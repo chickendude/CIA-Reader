@@ -3,11 +3,12 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import CollectionTitles from './CollectionTitles.svelte';
-  import { LANGUAGES, type LanguageCode } from '@ciareader/shared-types';
+  import type { LanguageCode } from '@ciareader/shared-types';
   import {
     mediaGroups,
     mediaLabels,
     maxBatch,
+    seriesUnit,
     type MediaType,
     type CatalogChoice,
   } from '$lib/library/media';
@@ -49,7 +50,7 @@
     { value: 'paste', label: 'Paste text' },
     { value: 'catalog', label: 'Existing titles' },
   ] as const;
-  let language = $state(seed.language);
+  const language = seed.language;
   let mediaType = $state(seed.mediaType);
   let grouped = $state(!!seed.seriesTitle);
   let series = $state(seed.seriesTitle ?? '');
@@ -58,8 +59,12 @@
   let available = $state<CatalogChoice[]>([]);
   let selected = $state<CatalogChoice[]>([]);
   let files = $state<MediaFile[]>([]);
+  let numberedTitles = $state(false);
+  const unit = $derived(seriesUnit(mediaType, 1));
+  let prefix = $derived(unit.charAt(0).toUpperCase() + unit.slice(1));
+  const numbering = $derived(grouped && mode === 'files' && numberedTitles);
   let reading = $state(false);
-  let activePdf = $state<MediaFile>();
+  let activePdf = $state<{ row: MediaFile; title: string }>();
   let title = $state(seed.edit?.title ?? '');
   let englishTitle = $state(seed.edit?.englishTitle ?? '');
   let romanizedTitle = $state(seed.edit?.romanizedTitle ?? '');
@@ -96,6 +101,7 @@
   );
   const disabled = $derived(
     saving || reading || !count || (grouped && !series.trim()) ||
+    (numbering && !prefix.trim()) ||
     (loading && (!seed.edit || mediaChanged)) || (!!seed.edit && !title.trim()),
   );
   const choices = $derived(
@@ -144,17 +150,23 @@
     }
   }
 
+  function fileTitle(row: MediaFile, index: number) {
+    if (!numbering) return row.title;
+    return Number.isFinite(start) ? `${prefix.trim()} ${start + index}` : prefix.trim();
+  }
+
   async function fileItems(data: FormData, language: LanguageCode) {
     const items = [];
     for (const [i, row] of files.entries()) {
+      const title = fileTitle(row, i);
       if (row.kind === 'pdf') {
-        activePdf = row;
-        const id = await uploadPdfFile(row, language, mediaType);
-        items.push({ kind: 'pdf', id, title: row.title });
+        activePdf = { row, title };
+        const id = await uploadPdfFile(row, language, mediaType, { title });
+        items.push({ kind: 'pdf', id, title });
         activePdf = undefined;
       } else {
         data.set('file' + i, row.file);
-        items.push({ kind: 'file', title: row.title });
+        items.push({ kind: 'file', title });
       }
     }
     return items;
@@ -257,6 +269,7 @@
 
 <Modal
   open
+  blurBackdrop={!!seed.edit}
   title={seed.edit ? 'Edit' : seed.seriesTitle ? 'Add to series' : 'Add media'}
   width={600}
   onClose={() => {
@@ -265,26 +278,9 @@
 >
   <form bind:this={formElement} id="catalog-editor" onsubmit={save}>
     <fieldset disabled={saving || reading}>
-      <div class:pair={!!language} class:editing={!!seed.edit}>
+      <div class:pair={!!language && !!seed.edit}>
         {#if seed.edit}
           <label>Title <TextField bind:element={titleInput} bind:value={title} required maxlength={200} dir="auto" /></label>
-        {:else}
-          <label
-            >Language
-            <select
-              bind:value={language}
-              disabled={personal || files.some((row) => row.pdf)}
-              onchange={() => {
-                selected = [];
-                series = '';
-                manualStart = undefined;
-              }}
-            >
-              {#each Object.values(LANGUAGES) as lang}<option value={lang.code}
-                  >{lang.displayName}</option
-                >{/each}
-            </select>
-          </label>
         {/if}
         {#if language}
           <label
@@ -362,8 +358,28 @@
           {:else if activePdf}
             <small role="status">
               {activePdf.title}
-              {#if activePdf.pdf} Page {activePdf.pdf.done} of {activePdf.pdf.total}{/if}
+              {#if activePdf.row.pdf} Page {activePdf.row.pdf.done} of {activePdf.row.pdf.total}{/if}
             </small>
+          {/if}
+          {#if grouped && files.length}
+            <div class="naming">
+              <SegmentedControl
+                label="File titles"
+                options={[
+                  { label: 'Individual titles', value: false },
+                  { label: 'Numbered titles', value: true },
+                ]}
+                value={numberedTitles}
+                onChange={(v) => (numberedTitles = v)}
+              />
+              {#if numberedTitles}
+                <label>
+                  Prefix
+                  <!-- Reserve a space and up to ten digits within the 200-character title limit. -->
+                  <TextField bind:value={prefix} dir="auto" required maxlength={189} />
+                </label>
+              {/if}
+            </div>
           {/if}
         {:else if mode === 'paste'}
           <label>Title <TextField bind:value={title} required maxlength={200} /></label>
@@ -393,29 +409,37 @@
         {#if mode !== 'paste' && count}
           <div class="order">
             {#each mode === 'files' ? files : selected as row, i (row)}
+              {@const rowTitle = 'file' in row ? fileTitle(row, i) : row.title}
               <div class="item">
-                <small>{grouped ? start + i : i + 1}</small>
-                {#if 'file' in row}
-                  <TextField
-                    aria-label={`Title for ${row.file.name}`}
-                    bind:value={row.title}
-                    required
-                    maxlength={200}
-                  />
+                {#if numbering && 'file' in row}
+                  <span class="preview" dir="auto">
+                    {rowTitle}
+                    <small dir="auto">{row.file.name}</small>
+                  </span>
                 {:else}
-                  <span>{row.title}</span>
+                  <small>{grouped ? start + i : i + 1}</small>
+                  {#if 'file' in row}
+                    <TextField
+                      aria-label={`Title for ${row.file.name}`}
+                      bind:value={row.title}
+                      required
+                      maxlength={200}
+                    />
+                  {:else}
+                    <span>{row.title}</span>
+                  {/if}
                 {/if}
                 <Button
-                  aria-label={`Move ${row.title} up`}
+                  aria-label={`Move ${rowTitle} up`}
                   disabled={!i}
                   onclick={() => move(i, -1)}>↑<Tooltip label="Move up" /></Button
                 >
                 <Button
-                  aria-label={`Move ${row.title} down`}
+                  aria-label={`Move ${rowTitle} down`}
                   disabled={i === count - 1}
                   onclick={() => move(i, 1)}>↓<Tooltip label="Move down" /></Button
                 >
-                <Button aria-label={`Remove ${row.title}`} onclick={() => move(i, 0)}>×<Tooltip label="Remove" /></Button>
+                <Button aria-label={`Remove ${rowTitle}`} onclick={() => move(i, 0)}>×<Tooltip label="Remove" /></Button>
               </div>
             {/each}
           </div>
@@ -458,17 +482,30 @@
   }
   .pair {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) max(6.5rem, 32%);
     gap: 0.75rem;
   }
   .pair label {
     grid-template-rows: auto 1fr;
   }
-  .pair.editing {
-    grid-template-columns: minmax(0, 1fr) max(6.5rem, 32%);
-  }
   .numbered {
     grid-template-columns: minmax(0, 1fr) 6rem;
+  }
+  .naming {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .naming label {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .preview {
+    grid-column: 1 / 3;
+  }
+  .preview small {
+    display: block;
   }
   select,
   input,
@@ -531,7 +568,11 @@
     color: var(--err);
   }
   @media (width < 540px) {
-    .pair :global(input), .pair select { min-height: var(--touch-target); }
+    .pair :global(input),
+    select,
+    .naming :global(input[type=text]) {
+      min-height: var(--touch-target);
+    }
   }
   @media (width < 460px) {
     .numbered {
@@ -540,6 +581,9 @@
     .item :global(input),
     .item > span {
       grid-column: 2 / -1;
+    }
+    .item > .preview {
+      grid-column: 1 / -1;
     }
     .item :global(button:first-of-type) {
       grid-column: 3;

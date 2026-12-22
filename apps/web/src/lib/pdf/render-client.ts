@@ -399,14 +399,14 @@ export async function uploadPdfFile(
   entry: PdfUpload,
   language: string,
   mediaType: MediaType,
-  preview?: LoadedPdf | null,
+  { preview, title = entry.title }: { preview?: LoadedPdf | null; title?: string } = {},
 ) {
   // Keep just one document open, even for a large batch of PDFs.
   if (!entry.pdf || entry.pdf.done < entry.pdf.total) {
     const pdf = preview ?? await loadPdf(entry.file);
     try {
       await importLoadedPdf(pdf, {
-        title: entry.title.trim(), language, mediaType,
+        title: title.trim(), language, mediaType,
         useTextLayer: entry.useTextLayer ?? (pdf.hasTextLayer && !pdf.isScanned),
         resume: entry.pdf,
         onBegin: (id) => { entry.pdf = { id, done: 0, total: pdf.numPages }; },

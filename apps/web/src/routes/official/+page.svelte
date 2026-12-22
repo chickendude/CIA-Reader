@@ -30,6 +30,7 @@
     sort={data.sort}
     direction={data.direction}
     language={data.language}
+    currentLanguage={data.currentLanguage}
     {stats}
     role={data.user?.role}
   />

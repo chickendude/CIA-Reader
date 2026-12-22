@@ -69,7 +69,7 @@ export async function uploadFile(
 ) {
   const title = entry.title.trim();
   if (entry.kind === 'pdf') {
-    const textId = await uploadPdfFile(entry, language, mediaType, preview);
+    const textId = await uploadPdfFile(entry, language, mediaType, { preview });
     if (!collectionId) return `/reader/${textId}?sp=0`;
     await postJson(`/api/v1/collections/${collectionId}/items`, { textId });
     return `/collections/${collectionId}`;
