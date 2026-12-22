@@ -912,8 +912,7 @@ export async function getPhraseEditorView(
     .where(eq(schema.phraseTokens.phraseId, phraseId))) as PhraseToken[];
   tokens.sort((a, b) => a.position - b.position);
 
-  // Curator view: include hidden rows (the moderation toggle is
-  // here precisely so the curator can review them).
+  // Include hidden translations in the curator response.
   const translations = (await db
     .select()
     .from(schema.translations)

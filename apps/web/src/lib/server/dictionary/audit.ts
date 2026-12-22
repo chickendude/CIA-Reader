@@ -106,11 +106,7 @@ export async function recordPhraseEdit(
   return row as LemmaEditHistoryEntry;
 }
 
-/**
- * parallel to `listLemmaHistory` for phrase audit rows.
- * Filters on `phrase_id` so the curator phrase editor
- * can render the same sidebar shape.
- */
+/** Return the most recent edits to one phrase. */
 export async function listPhraseHistory(
   phraseId: string,
   limit = 50,

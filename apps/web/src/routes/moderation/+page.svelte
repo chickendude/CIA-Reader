@@ -64,8 +64,6 @@
       <ul class="tools">
         {@render tool('/moderation/translations', 'Translation reports')}
         {@render tool('/moderation/parses', 'Parse reports')}
-        {@render tool('/moderation/phrases', 'Phrases')}
-        {#if isAdmin}{@render tool('/moderation/stats', 'Correction statistics')}{/if}
       </ul>
     {/if}
   </div>

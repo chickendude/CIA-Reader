@@ -41,9 +41,7 @@ export const GET: RequestHandler = async (event) => {
     await requireCanEditDictionary(user, view.phrase.language as LanguageCode);
     return json({
       phrase: { ...publicPhrase(view.phrase, view.tokens), hidden: view.phrase.hidden },
-      // editor surfaces every translation including
-      // hidden — the moderation toggle lives on the phrase
-      // editor and the curator needs to see what's been hidden.
+      // Curators can inspect hidden translations through this endpoint.
       translations: view.translations.map(publicTranslation),
       chapterIds: view.chapterIds,
       history: view.history,

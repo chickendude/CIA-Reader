@@ -329,10 +329,9 @@ export async function updateTranslation(
   const existing = await loadTranslation(translationId);
   if (existing.source === 'user' && !isModerator(editor))
     throw new ForbiddenError('Only moderators can change community translations.');
-  // Phrase translations belong in the phrase editor.
   if (existing.targetType !== 'lemma') {
     throw new CuratorValidationError(
-      'Use the phrase editor to change translations for a phrase.',
+      'Only word translations can be edited here.',
       409,
     );
   }
@@ -397,7 +396,7 @@ export async function setTranslationHidden(
   const existing = await loadTranslation(translationId);
   if (existing.targetType !== 'lemma') {
     throw new CuratorValidationError(
-      'Use the phrase editor to change translations for a phrase.',
+      'Only word translations can be hidden or restored here.',
       409,
     );
   }
