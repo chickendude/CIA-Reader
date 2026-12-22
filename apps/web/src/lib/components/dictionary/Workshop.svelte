@@ -496,30 +496,25 @@
     {#if selectionSource !== 'none' || message}<article>
       {#if active && sample}<div class="context">
           <div class="context-heading">
-          <strong lang={language} dir="auto">{active.word}</strong>
-          {#if active.samples.length > 1}
-            <select aria-label="Example book" bind:value={sampleBook}>
-              {#each active.samples as example}
-                <option value={example.book}
-                  >{data.books.find((b) => b.id === example.book)?.title} ({example.count})</option
-                >
-              {/each}
-            </select>
-          {/if}
-          <div class="context-links">
-            {#if active.kind === 'stutter'}
-              <Button href={'https://chatgpt.com/?q=' + encodeURIComponent(stutterQuestion(sample.context))}
-                target="_blank" rel="noreferrer">Ask ChatGPT ↗</Button>
+            {#if active.samples.length > 1}
+              <select aria-label="Example book" bind:value={sampleBook} title={reviewBook?.title}>
+                {#each active.samples as example}
+                  <option value={example.book}>
+                    {data.books.find((b) => b.id === example.book)?.title} ({example.count})
+                  </option>
+                {/each}
+              </select>
             {/if}
             <Button title={reviewBook?.title}
               href={readerChapterHref(sample.book, sample.chapter, { token: String(sample.token), sp: '0' })}>View in text</Button>
-          </div>
           </div>
           <p lang={language} dir="auto">{sample.context.before}<mark>{sample.context.match}</mark>{sample.context.after}</p>
           {#if active.kind === 'stutter'}
             <div class="stutter-actions">
               <Button disabled={working} onclick={() => decideStutter(true)}>Confirm stutter</Button>
               <Button disabled={working} onclick={() => decideStutter(false)}>Keep separate</Button>
+              <Button href={'https://chatgpt.com/?q=' + encodeURIComponent(stutterQuestion(sample.context))}
+                target="_blank" rel="noreferrer">Ask ChatGPT ↗</Button>
             </div>
           {:else if active.kind !== 'missing-definition'}<button disabled={working} onclick={ignore}
               >{active.kind === 'ignored' ? 'Restore in this book' : 'Ignore in this book'}</button
@@ -562,9 +557,6 @@
   .controls {
     flex-wrap: wrap;
   }
-  .context-heading select {
-    max-width: 100%;
-  }
   button,
   input,
   select {
@@ -598,14 +590,21 @@
   small {
     font-size: 0.75rem;
   }
-  .context-heading, .context-links, .stutter-actions {
+  .context-heading, .stutter-actions {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
     gap: 0.5rem;
   }
-  .context-links {
-    margin-inline-start: auto;
+  .context-heading {
     justify-content: flex-end;
+    white-space: nowrap;
+  }
+  .context-heading select {
+    flex: 1;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+  .stutter-actions {
+    flex-wrap: wrap;
   }
 </style>

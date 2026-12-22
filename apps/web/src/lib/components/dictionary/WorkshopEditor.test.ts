@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { emptyDraft } from '$lib/dictionary/workshop';
 import { dictionaryProfile } from '$lib/dictionary/profiles';
@@ -56,7 +56,8 @@ it('keeps a hidden headword editable and saves the spelling without its marker',
     draft, working: false, observed: '', review: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
   const input = screen.getByRole('textbox', { name: 'Alternative headwords' }) as HTMLInputElement;
-  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('अलग-अलग / अलगअलग');
+  expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Dictionary form' }).value).toBe('अलग-अलग');
   expect(input.value).toBe('.अलग अलग, अलगअलग');
   await fireEvent.input(input, { target: { value: 'अलग अलग, .alag ' } });
   expect(input.value).toBe('अलग अलग, .alag ');
@@ -99,7 +100,7 @@ it('offers a compatible Russian noun pattern and clears it if the grammar change
   expect(pattern.checked).toBe(false);
   await fireEvent.click(pattern);
   expect(pattern.checked).toBe(true);
-  await fireEvent.change(screen.getByRole('combobox', { name: 'Gender' }), { target: { value: 'feminine' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'feminine' }));
   expect(screen.queryByRole('radio', { name: /канал, каналы/ })).toBeNull();
   expect((screen.getByRole('radio', { name: 'No generated forms' }) as HTMLInputElement).checked).toBe(true);
 });
@@ -167,6 +168,37 @@ it('previews both numbers for all six cases, keeping excluded forms restorable',
   expect(screen.getByTitle('Restore земе́ль')).toBeTruthy();
 });
 
+it('lets each noun property have one selected button or none', async () => {
+  const draft = { ...emptyDraft('кот'), gender: 'masculine', animacy: 'animate' } as const;
+  vi.mocked(workshop).mockClear().mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const gender = within(screen.getByRole('group', { name: 'Gender' }));
+  const animacy = within(screen.getByRole('group', { name: 'Animacy' }));
+  expect(gender.getAllByRole('button').map(button => button.textContent)).toEqual(['m', 'f', 'n', 'm/f']);
+  expect(gender.getByRole('button', { pressed: true, name: 'masculine' })).toBeTruthy();
+  expect(animacy.getByRole('button', { pressed: true }).textContent).toBe('animate');
+
+  const feminine = gender.getByRole('button', { name: 'feminine' });
+  const inanimate = animacy.getByRole('button', { name: 'inanimate' });
+  await fireEvent.click(feminine);
+  await fireEvent.click(inanimate);
+  expect(gender.getByRole('button', { pressed: true })).toBe(feminine);
+  expect(animacy.getByRole('button', { pressed: true })).toBe(inanimate);
+
+  await fireEvent.click(feminine);
+  expect(gender.queryByRole('button', { pressed: true })).toBeNull();
+  expect(animacy.getByRole('button', { pressed: true })).toBe(inanimate);
+  await fireEvent.click(inanimate);
+  expect(animacy.queryByRole('button', { pressed: true })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({ gender: null, animacy: null }),
+  }, undefined, 'ru');
+});
+
 it('edits Russian noun and verb properties independently', async () => {
   const draft = emptyDraft('сирота́');
   vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms: {}, draft });
@@ -176,16 +208,16 @@ it('edits Russian noun and verb properties independently', async () => {
   });
   const select = (name: string, value: string) =>
     fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
-  expect(screen.getByRole('option', { name: /m\/f/ })).toBeTruthy();
-  await select('Gender', 'common');
-  await select('Animacy', 'animate');
+  await fireEvent.click(screen.getByRole('button', { name: 'common' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'animate' }));
   await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(workshop).toHaveBeenCalledWith('save', {
     draft: expect.objectContaining({ gender: 'common', animacy: 'animate' }),
   }, undefined, 'ru');
 
   await select('Part of speech', 'VERB');
-  expect(screen.queryByRole('combobox', { name: 'Gender' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Gender' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Animacy' })).toBeNull();
   await select('Aspect', 'biaspectual');
   await select('Verb of motion', 'unidirectional');
   await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -201,9 +233,10 @@ it('keeps Hindi gender optional with only masculine and feminine available', () 
     language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
     draft, observed: '', review: false, working: false, onsaved: vi.fn(), onopen: vi.fn(),
   });
-  const gender = screen.getByRole('combobox', { name: 'Gender' }) as HTMLSelectElement;
-  expect([...gender.options].map(o => o.text)).toEqual(['Unspecified', 'm (masculine)', 'f (feminine)']);
-  expect(screen.queryByRole('combobox', { name: 'Animacy' })).toBeNull();
+  const gender = within(screen.getByRole('group', { name: 'Gender' }));
+  expect(gender.getAllByRole('button').map(button => button.textContent)).toEqual(['m', 'f']);
+  expect(gender.queryByRole('button', { pressed: true })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Animacy' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Verb of motion' })).toBeNull();
 });
 

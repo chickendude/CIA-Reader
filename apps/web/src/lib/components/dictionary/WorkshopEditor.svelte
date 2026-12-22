@@ -1,9 +1,10 @@
 <script lang="ts">
   import RelationEditor from './RelationEditor.svelte';
-  import { genderLabels, grammarLabel } from '$lib/dictionary/grammar';
+  import { genderLabels, grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
-  import { formatHeadwords, visibleAlternatives } from '$lib/dictionary/headwords';
+  import { formatHeadwords } from '$lib/dictionary/headwords';
   import MeaningInput from '$lib/components/input/MeaningInput.svelte';
+  import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
   import { numberedMeanings } from '$lib/dictionary/meanings';
   import { untrack } from 'svelte';
   import { workshop as send } from '$lib/dictionary/workshop-client';
@@ -105,6 +106,10 @@
         .filter(Boolean),
     ),
   ];
+  function updateGrammar(change: LemmaGrammar) {
+    draft = { ...draft, ...change };
+    identity();
+  }
   function identity() {
     draft.lemma = draft.lemma.normalize('NFC');
     if (!profile.patterns(draft.lemma, draft.pos, '', draft).some((p) => p.id === draft.paradigm))
@@ -250,9 +255,6 @@
     group = a;
   }
   const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(word.draft));
-  const heading = $derived(draft.lemma
-    ? formatHeadwords(draft.lemma, visibleAlternatives(draft.lemma, draft))
-    : 'Edit a word');
   const questionWord = $derived(context?.match ?? draft.lemma.trim());
   const sentence = $derived(context ? (context.before + context.match + context.after).trim() : '');
   const question = $derived(
@@ -263,15 +265,6 @@
 
 <svelte:window onkeydown={keyboard} />
 <fieldset class="editor" disabled={working || merging}>
-  <div class="heading">
-    <h2 lang={language} dir="auto">{heading}</h2>
-    {#if draft.loan}<EnglishLoanFlag />{/if}
-    {#if questionWord}<a
-        href={'https://chatgpt.com/?q=' + encodeURIComponent(question)}
-        target="_blank"
-        rel="noreferrer">Ask ChatGPT ↗</a
-      >{/if}
-  </div>
   {#if word.group.length > 1}<nav aria-label="Grouped uses">
       {#each word.group as id}<button
           class:current={id === draft.id}
@@ -322,20 +315,6 @@
           >{/each}</select
       ></label
     >
-    {#if grammar?.gender}
-      <label>Gender<select bind:value={() => draft.gender, (gender) => { draft = { ...draft, gender }; identity(); }}>
-        <option value={null}>Unspecified</option>
-        {#each grammar.gender as gender}
-          <option value={gender}>{genderLabels[gender]} ({gender})</option>
-        {/each}
-      </select></label>
-    {/if}
-    {#if grammar?.animacy}
-      <label>Animacy<select bind:value={() => draft.animacy, (animacy) => { draft = { ...draft, animacy }; identity(); }}>
-        <option value={null}>Unspecified</option>
-        {#each grammar.animacy as value}<option {value}>{value}</option>{/each}
-      </select></label>
-    {/if}
     {#if grammar?.aspect}
       <label>Aspect<select bind:value={draft.aspect}>
         <option value={null}>Unspecified</option>
@@ -351,8 +330,33 @@
       </select></label>
     {/if}
   </div>
-  <nav>
+  <div class="entry-options">
+    {#if grammar?.gender}
+      <div class="grammar">
+        Gender
+        <SegmentedControl
+          label="Gender"
+          options={grammar.gender.map(value => ({ value, label: genderLabels[value], title: value }))}
+          value={draft.gender ?? null}
+          onChange={gender => updateGrammar({ gender })}
+          onClear={() => updateGrammar({ gender: null })}
+        />
+      </div>
+    {/if}
+    {#if grammar?.animacy}
+      <div class="grammar">
+        Animacy
+        <SegmentedControl
+          label="Animacy"
+          options={grammar.animacy.map(value => ({ value, label: value }))}
+          value={draft.animacy ?? null}
+          onChange={animacy => updateGrammar({ animacy })}
+          onClear={() => updateGrammar({ animacy: null })}
+        />
+      </div>
+    {/if}
     <label class="check"><input type="checkbox" bind:checked={draft.loan} /> English loan</label>
+    {#if draft.loan}<EnglishLoanFlag />{/if}
     {#if canMatchAfterPossessive(language, draft.lemma)}
       <label class="check"><input type="checkbox" bind:checked={draft.afterPossessivePronoun} /> Also match after possessive pronouns</label>
     {/if}
@@ -360,7 +364,7 @@
       >{observed ? 'Attach to existing entry' : 'Find existing entry'}</button
     >
     {#if draft.id && ondeleted}<button onclick={() => changePanel('uses')}>POS uses</button>{/if}
-  </nav>
+  </div>
   {#if panel === 'attach' || panel === 'merge'}
     <div class="sub">
       <label
@@ -414,7 +418,13 @@
       </div>
     </div>{/if}
   <div class="meaning">
-    <label for={meaningId}>English meaning</label>
+    <div class="row">
+      <label for={meaningId}>English meaning</label>
+      {#if questionWord}
+        <a href={'https://chatgpt.com/?q=' + encodeURIComponent(question)}
+          target="_blank" rel="noreferrer">Ask ChatGPT ↗</a>
+      {/if}
+    </div>
     <MeaningInput id={meaningId} bind:value={draft.meaning} label="English meaning" {sheet} newlineOnEnter
       oncancel={sheet ? () => { draft.meaning = word.draft.meaning; } : undefined}
       onsave={saveMeaning} />
@@ -534,7 +544,7 @@
     margin: 0;
     min-width: 0;
   }
-  .heading,
+  .entry-options,
   nav,
   .row,
   .chips,
@@ -544,11 +554,8 @@
     flex-wrap: wrap;
     gap: 0.55rem;
   }
-  .heading h2 {
-    overflow-wrap: anywhere;
-    margin: 0.5rem 0;
-  }
-  .heading a {
+  .meaning a {
+    font-size: 0.88rem;
     margin-inline-start: auto;
     color: var(--accent);
   }
@@ -558,11 +565,24 @@
     gap: 0.75rem;
     margin: 1.1rem 0 0.6rem;
   }
+  .entry-options {
+    align-items: flex-end;
+  }
+  .entry-options .check,
+  .entry-options button {
+    min-height: 2rem;
+  }
+  .entry-options button {
+    padding: 0.3rem 0.55rem;
+    font-size: 0.84rem;
+  }
+  .grammar,
   label,
   legend {
     font-weight: 600;
     font-size: 0.88rem;
   }
+  .grammar,
   label:not(.check) {
     display: grid;
     gap: 0.3rem;
