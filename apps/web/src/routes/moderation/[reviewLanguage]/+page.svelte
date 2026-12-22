@@ -283,11 +283,11 @@
       ? `AI checks send the passages and candidate definitions to ${data.aiModel}.`
       : 'Set OPENAI_API_KEY to enable AI checks.'}</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    {#each rows as { token, textId, chapterIdx, context, surface, status, key, sourceEnd, spanEntries, reason, canMergeNext } (key)}
+    {#each rows as { token, textId, chapterIdx, context, heading, surface, status, key, sourceEnd, spanEntries, reason, canMergeNext } (key)}
       {@const candidates = [token, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
       <article>
         <header>
-          <h2 lang={language}>{language === 'hi' && token.confirmedMerge?.joined || surface}</h2>
+          <h2 lang={language}>{heading}</h2>
           <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)'
             : status === 'unconfirmed' ? 'Uncertain (unconfirmed)' : reviewStatusLabels[status]}</span>
           <a href={readerChapterHref(textId, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>

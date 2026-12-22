@@ -17,7 +17,8 @@ import { reviewAiQueue, reviewCatalog, reviewPage, reviewTokenWithAi } from './b
 import { persistTokens } from './in-process-dispatcher';
 import { setOccurrenceIgnored } from './ignored-occurrences';
 import { previewRussianMerge } from './russian-merges';
-import { confirmWordMerge, setDictionarySplit, undoWordMerge } from './dictionary-analysis';
+import { setDictionarySplit } from './dictionary-analysis';
+import { confirmWordMerge, undoWordMerge } from './word-merges';
 import { studyFrequencies } from './study-frequencies';
 import { loadChapterTokens } from './tokens';
 
@@ -106,7 +107,7 @@ it.skipIf(!url).each(['admin', 'staff'] as const)('%s can merge Russian fragment
         expect((await review('needs_review')).total).toBe(0);
         expect((await review('none_fit')).total).toBe(0);
         expect(await review('confirmed')).toMatchObject({ total: 1, occurrences: [
-          { surface: match.surface, token: { confirmedMerge: { lemmaId: verb } } },
+          { heading: match.surface, surface: match.surface, token: { confirmedMerge: { lemmaId: verb } } },
         ] });
       }
       await undoWordMerge(chapterId, match, actor);

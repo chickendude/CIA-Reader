@@ -6,8 +6,7 @@ import { supportsContextReview, type ReviewLanguage } from '$lib/dictionary/cont
 import { lemmaGrammar } from '$lib/dictionary/grammar';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
-import { russianPair } from './russian-merges.js';
-import { findHindiConjunctives } from './hindi-syllables.js';
+import { addMergeOptions, reviewHeading } from './word-merges.js';
 import { reviewSelection, reviewSeries } from './review-series.js';
 import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -172,13 +171,8 @@ async function renderReview(
       db.select({ idx: schema.textTokens.idx, surface: schema.textTokens.surface, isWord: schema.textTokens.isWord })
         .from(schema.textTokens).where(eq(schema.textTokens.chapterId, chapterId)).orderBy(schema.textTokens.idx),
     ]);
-    if (language === 'hi' && rendered?.some(t => t.canVerifyContext)) {
-      const options = await findHindiConjunctives(db, words);
-      for (const token of rendered) {
-        if (!token.canVerifyContext || token.confirmedMerge) continue;
-        const matches = options.filter(m => m.first === token.idx || m.last === token.idx);
-        if (matches.length) token.mergeOptions = matches;
-      }
+    if (rendered?.some(t => t.canVerifyContext)) {
+      await addMergeOptions(db, language, rendered, { view: 'review', words });
     }
     return [chapterId, { tokens: new Map(rendered?.map(token => [token.id, token])), words }] as const;
   })));
@@ -204,8 +198,8 @@ async function renderReview(
     const token = chapter.tokens.get(row.id);
     const context = token && wordContext(chapter.words, token.idx);
     if (!token || !context) return [];
-    const canMergeNext = language === 'ru' && token.canVerifyContext && row.surface === token.surface
-      && !!russianPair(chapter.words, token.idx);
+    const canMergeNext = !!token.canMergeNext && row.surface === token.surface;
+    const heading = reviewHeading(language, row.surface, token.confirmedMerge);
     if (row.surface.startsWith(context.match) && row.surface.length > context.match.length) {
       // A period inside a merged word can end the first fragment's context early.
       context.after = token.confirmedMerge
@@ -213,7 +207,7 @@ async function renderReview(
         : context.after.slice(row.surface.length - context.match.length);
       context.match = row.surface;
     }
-    return [{ token, context, canMergeNext, textId: row.textId, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
+    return [{ token, context, heading, canMergeNext, textId: row.textId, sourceEnd: row.stop, surface: row.surface, status: row.status, spanEntries: row.ids ?? [],
       reason: reasonBySpan.get(token.id + ':' + row.stop), chapterIdx: row.chapter_idx, key: token.id + ':' + row.stop }];
   });
   const next = new Map<string, AiCheck>();

@@ -25,8 +25,7 @@ import { lemmaBookFrequencies } from './book-frequency.js';
 import type { HindiStutter } from './hindi-stutters.js';
 import { russianNumberSpans } from './russian-ordinals';
 import { joinReaderSpans } from '$lib/components/reader/joined-tokens.js';
-import { findHindiMerges } from './hindi-syllables.js';
-import { russianPair } from './russian-merges.js';
+import { addMergeOptions } from './word-merges.js';
 import type { WordMerge } from '$lib/dictionary/word-merge';
 import { loadContextChoices, canVerifyContextChoice, contextVersion } from './context-choices.js';
 
@@ -606,25 +605,8 @@ export async function loadChapterTokens(
       if (split) anchor.dictionaryGroup = { last: match.end_idx - 1, surface: split.surface, separated: true };
     }
   }
-  if (canVerifyContext && analysis?.language === 'ru') {
-    for (const [i, token] of grouped.entries()) {
-      if (!token.ignoredHere && token.canVerifyContext && russianPair(grouped, i)) token.canMergeNext = true;
-    }
-  }
-  if (canVerifyContext && analysis?.language === 'hi') {
-    const saved = new Map(analysis.merges?.map(m => [m.first, m]));
-    for (const token of grouped) {
-      const merge = saved.get(token.idx);
-      if (merge?.surface === token.surface) token.confirmedMerge = merge;
-    }
-    const options = await findHindiMerges(connection, grouped);
-    if (options.length) {
-      for (const t of grouped) {
-        if (!t.isWord) continue;
-        const matches = options.filter(m => m.first <= t.idx && t.idx <= m.last);
-        if (matches.length) t.mergeOptions = matches;
-      }
-    }
+  if (canVerifyContext && supportsContextReview(analysis?.language)) {
+    await addMergeOptions(connection, analysis.language, grouped, { view: 'reader', saved: analysis.merges ?? [] });
   }
   return grouped;
 }

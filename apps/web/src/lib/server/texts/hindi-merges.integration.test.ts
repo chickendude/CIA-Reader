@@ -28,8 +28,8 @@ it.skipIf(!url)(
       await expect(
         drizzle(client, { schema }).transaction(async (tx) => {
           state.db = tx as unknown as DB;
-          const { persistDictionaryTokens, confirmWordMerge, undoWordMerge } =
-            await import('./dictionary-analysis');
+          const { persistDictionaryTokens } = await import('./dictionary-analysis');
+          const { confirmWordMerge, undoWordMerge } = await import('./word-merges');
           const { loadChapterTokens } = await import('./tokens');
           const { reviewPage } = await import('./book-review');
           const [user] = await tx
@@ -264,7 +264,8 @@ it.skipIf(!url)('confirms a spaced कर as a verb form and keeps the decision 
   try {
     await expect(drizzle(client, { schema }).transaction(async tx => {
       state.db = tx as unknown as DB;
-      const { persistDictionaryTokens, confirmWordMerge, undoWordMerge } = await import('./dictionary-analysis');
+      const { persistDictionaryTokens } = await import('./dictionary-analysis');
+      const { confirmWordMerge, undoWordMerge } = await import('./word-merges');
       const { loadChapterTokens } = await import('./tokens');
       const { reviewPage } = await import('./book-review');
       const [user] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid', role: 'admin' }).returning();
@@ -292,6 +293,7 @@ it.skipIf(!url)('confirms a spaced कर as a verb form and keeps the decision 
       const before = (await loadChapterTokens(id, user!.id))!;
       const option = before[2]!.mergeOptions!.find(m => m.lemmaId === lemmaId)!;
       expect(option).toMatchObject({ first: 0, last: 2, surface: 'भाग कर', joined: 'भागकर', headword: 'भागना' });
+      expect(before[0]!.mergeOptions).toContainEqual(option);
       expect(before.at(-1)!.mergeOptions).toBeUndefined();
       // Finish the initial parse before caching the first review page.
       await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
@@ -304,7 +306,9 @@ it.skipIf(!url)('confirms a spaced कर as a verb form and keeps the decision 
       const after = (await loadChapterTokens(id, user!.id))!;
       expect(after[0]).toMatchObject({ surface: 'भाग कर', lemmaId, confirmedMerge: option, selectionStatus: 'confirmed' });
       expect(after.map(t => t.surface).join('')).toBe(body);
-      expect((await reviewPage(book!.id, user!, 0, '', 'confirmed')).occurrences).toHaveLength(1);
+      expect((await reviewPage(book!.id, user!, 0, '', 'confirmed')).occurrences).toMatchObject([
+        { heading: 'भागकर', surface: 'भाग कर', context: { match: 'भाग कर' } },
+      ]);
       await undoWordMerge(id, option, user!);
       expect(await loadChapterTokens(id, user!.id)).toEqual(before);
       throw rollback;

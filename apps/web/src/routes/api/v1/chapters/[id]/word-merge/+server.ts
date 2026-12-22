@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireUser } from '$lib/server/auth/require-user';
 import { previewRussianMerge } from '$lib/server/texts/russian-merges';
-import { confirmWordMerge, undoWordMerge } from '$lib/server/texts/dictionary-analysis';
+import { confirmWordMerge, undoWordMerge } from '$lib/server/texts/word-merges';
 import type { RequestHandler } from './$types';
 
 const selection = z.object({

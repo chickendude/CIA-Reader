@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hindiSyllableRuns, matchHindiMerges } from './hindi-syllables';
+import { hindiSyllableRuns, matchHindiSyllables } from './hindi-syllables';
 
 function matches(text: string, headwords: string[]) {
   const tokens = [...text.matchAll(/[\p{L}\p{M}]+|\s+|./gu)].map(([surface], idx) => ({
@@ -7,7 +7,7 @@ function matches(text: string, headwords: string[]) {
     surface,
     isWord: /\p{L}/u.test(surface),
   }));
-  return matchHindiMerges(
+  return matchHindiSyllables(
     hindiSyllableRuns(tokens),
     headwords.map((headword) => ({ id: headword, headword, pos: 'NOUN' })),
   );

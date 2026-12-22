@@ -1,16 +1,30 @@
 import { error } from '@sveltejs/kit';
 import { sql } from 'drizzle-orm';
-import type { MergeToken, WordMergePreview, WordMergeSpan, WordMergeStep } from '$lib/dictionary/word-merge';
+import type { MergeSelection, MergeToken, WordMergePreview, WordMergeSpan, WordMergeStep } from '$lib/dictionary/word-merge';
 import { canReadChapter } from '../auth/can-read.js';
 import type { User } from '../db/schema.js';
 import { db, type DB } from '../db/index.js';
 import { liveDictionaryMatches } from '../dictionary/live-matches';
 import { canVerifyContextChoice } from './context-choices.js';
+import type { RenderedToken } from './tokens.js';
+import type { MergeSource } from './word-merges.js';
 
 type Connection = Pick<DB, 'execute'>;
 
 // The tokenizer keeps internal hyphens in words such as по-английски.
 const russianWord = /^(?:[а-яё]\u0301?)+(?:-(?:[а-яё]\u0301?)+)*$/iu;
+
+export function addRussianMergeOptions(tokens: RenderedToken[], source: MergeSource) {
+  for (const [i, token] of tokens.entries()) {
+    if (token.ignoredHere || !token.canVerifyContext) continue;
+    const pair = source.view === 'review' ? russianPair(source.words, token.idx) : russianPair(tokens, i);
+    if (pair) token.canMergeNext = true;
+  }
+}
+
+export function matchRussianSelections(connection: Connection, tokens: MergeToken[], selections: MergeSelection[]) {
+  return findRussianMerges(connection, selections.flatMap(m => russianMergeSpan(tokens, m.first, m.last) ?? []));
+}
 
 export function russianPair(tokens: MergeToken[], position: number) {
   if (!tokens[position]?.isWord) return;

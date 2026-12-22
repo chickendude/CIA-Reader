@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
-import { lockChapter } from './dictionary-analysis.js';
+import { lockChapter } from './dictionary-chapter.js';
 import { projectStutters } from './hindi-stutters.js';
 
 export async function reviewHindiStutter(
