@@ -15,6 +15,16 @@
   } = $props();
 
   const id = $props.id();
+  const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+  // Count visible characters so a vowel mark or emoji stays with its base.
+  function suffixStart(text: string) {
+    const segments = characters.segment(text);
+    let index = text.length;
+    for (let i = 0; i < 3 && index > 0; i++) index = segments.containing(index - 1)!.index;
+    return index;
+  }
+
   const selected = $derived(options.find(option => option.value === value));
   const indexed = $derived(options.map(option => ({ ...option, key: searchKey(option.label) })));
   // A blank search shows every option. Closing discards the search, even
@@ -63,13 +73,20 @@
   }
 </script>
 
+{#snippet itemLabel(fullLabel: string)}
+  {@const text = fullLabel.replace(/\s+/gu, ' ')}
+  {@const split = suffixStart(text)}
+  <bdi class="item-label" title={fullLabel}><span>{text.slice(0, split)}</span><span>{text.slice(split)}</span></bdi>
+{/snippet}
+
 <div class="picker" class:clearable={clearLabel && value}>
   {#if icon && selected && value}<div class="icon">{@render icon(selected)}</div>{/if}
   <TextField role="combobox" autocomplete="off" spellcheck={false} dir="auto"
     aria-label={label} aria-expanded={open} aria-autocomplete="list"
     aria-controls={open ? id : undefined}
     aria-activedescendant={open && matches[active] ? id + '-' + active : undefined}
-    value={query ?? selected?.label ?? ''} placeholder={selected?.label ?? placeholder} title={selected?.label ?? label}
+    value={query ?? selected?.label ?? ''} placeholder={selected?.label ?? placeholder}
+    title={open ? undefined : selected?.label}
     onfocus={show} onclick={show} onblur={() => query = null}
     onbeforeinput={event => { if (!open) event.currentTarget.select(); }}
     oninput={event => {
@@ -79,6 +96,9 @@
     }}
     onkeydown={navigate}
   />
+  {#if !open && selected}
+    <div class="display" aria-hidden="true">{@render itemLabel(selected.label)}</div>
+  {/if}
   {#if clearLabel && value}
     <Button variant="text" aria-label={clearLabel} title={clearLabel} onclick={() => { query = null; onChange(''); }}>
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
@@ -98,7 +118,7 @@
           class:active={active === index} onmousedown={event => event.preventDefault()}
           onclick={() => choose(option)}>
           {#if option.value}{@render icon?.(option)}{/if}
-          <bdi>{option.label}</bdi>
+          {@render itemLabel(option.label)}
         </li>
       {:else}
         <li role="option" aria-disabled="true" aria-selected="false">No matches</li>
@@ -108,11 +128,22 @@
 </div>
 
 <style>
-  .picker { position: relative; min-width: 0; }
-  .picker :global(input) { padding-right: 2rem; background: var(--paper); color: var(--ink); text-overflow: ellipsis; }
+  .picker { position: relative; min-width: 0; --left: .65rem; --right: 2rem; }
+  .picker:has(.icon) { --left: 2.35rem; }
+  .picker.clearable { --right: 3.8rem; }
+  .picker :global(input) {
+    padding-left: var(--left); padding-right: var(--right);
+    background: var(--paper); color: var(--ink); text-overflow: ellipsis;
+  }
+  .picker:has(.display) :global(input) { color: transparent; }
+  .display {
+    position: absolute; inset: 0 var(--right) 0 var(--left); pointer-events: none;
+    display: flex; align-items: center; color: var(--ink);
+  }
+  .item-label { display: flex; min-width: 0; white-space: pre; }
+  .item-label span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .item-label span:last-child { flex: none; }
   .icon { position: absolute; left: .5rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
-  .icon + :global(input) { padding-left: 2.35rem; }
-  .clearable :global(input) { padding-right: 3.8rem; }
   .picker :global(button) { position: absolute; right: 1.55rem; top: 0; height: 100%; min-height: 0; width: 2rem; }
   .arrow { position: absolute; right: .6rem; top: calc(50% - 7px); pointer-events: none; }
   ul {
@@ -124,7 +155,7 @@
   }
   li {
     display: flex; align-items: center; gap: .5rem; box-sizing: border-box; min-height: var(--touch-target);
-    padding: .4rem .55rem; border-radius: var(--radius-md); overflow-wrap: anywhere; cursor: pointer;
+    padding: .4rem .55rem; border-radius: var(--radius-md); cursor: pointer;
   }
   li[aria-selected='true'] { font-weight: 600; color: var(--accent); }
   li.active, li:hover { background: var(--accent-soft); }

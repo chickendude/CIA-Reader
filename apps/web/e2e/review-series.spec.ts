@@ -110,9 +110,24 @@ test('filters the dictionary Review tab by series and then episode', async ({ pa
     await expect(options.filter({ hasText: series })).toHaveCount(2);
     await group.fill(series.toLowerCase());
     await expect(options).toHaveCount(2);
+    async function checkTruncation(fullText: string) {
+      const longLabel = options.first().locator('bdi');
+      await expect(longLabel).toHaveAttribute('title', fullText);
+      await expect(longLabel.locator('span').last()).toHaveText(fullText.slice(-3));
+      expect(await longLabel.evaluate(label => {
+        const prefix = label.firstElementChild!;
+        const suffix = label.lastElementChild!;
+        return prefix.scrollWidth > prefix.clientWidth && getComputedStyle(prefix).textOverflow === 'ellipsis'
+          && prefix.getBoundingClientRect().top === suffix.getBoundingClientRect().top
+          && suffix.getBoundingClientRect().right <= label.getBoundingClientRect().right + 1;
+      })).toBe(true);
+    }
+    await checkTruncation(series);
     await options.first().click();
     await episode.click();
     await expect(options).toHaveText([series + ' / S1 E1 Opening 0', series + ' / S2 E1 Opening 1']);
+    await expect(episode).not.toHaveAttribute('title');
+    await checkTruncation(series + ' / S1 E1 Opening 0');
     const row = page.locator('aside .results button').filter({ hasText: 'कथाकल्पना' });
     await expect(row).toContainText('3');
     await expect(page.getByRole('combobox', { name: 'Example book' }).locator('option')).toHaveCount(2);
