@@ -2,11 +2,34 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { afterEach, expect, it, vi } from 'vitest';
 import { emptyDraft } from '$lib/dictionary/workshop';
 import { dictionaryProfile } from '$lib/dictionary/profiles';
-import { workshop } from '$lib/dictionary/workshop-client';
+import { workshop, WorkshopValidationError } from '$lib/dictionary/workshop-client';
 import WorkshopEditor from './WorkshopEditor.svelte';
 
-vi.mock('$lib/dictionary/workshop-client', () => ({ workshop: vi.fn() }));
+const { pushToast } = vi.hoisted(() => ({ pushToast: vi.fn() }));
+vi.mock('$lib/components/toast/toast-store.js', () => ({ getToastStore: () => ({ pushToast }) }));
+vi.mock(import('$lib/dictionary/workshop-client'), async original => ({ ...await original(), workshop: vi.fn() }));
 afterEach(cleanup);
+
+it('shows a failed save in a toast and keeps validation in the editor', async () => {
+  const draft = emptyDraft('घर');
+  let error = new Error('Dictionary request failed');
+  vi.mocked(workshop).mockImplementation(async action => {
+    if (action === 'save') throw error;
+    return action === 'patterns' ? [] : { forms: {} };
+  });
+  render(WorkshopEditor, {
+    language: 'hi', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: '', working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  const save = screen.getByRole('button', { name: 'Save' });
+  await fireEvent.click(save);
+  expect(pushToast).toHaveBeenCalledWith({ kind: 'error', message: error.message });
+  expect(screen.queryByText(error.message)).toBeNull();
+  error = new WorkshopValidationError('Enter a meaning.');
+  await fireEvent.click(save);
+  expect(await screen.findByText(error.message)).toBeTruthy();
+  expect(pushToast).toHaveBeenCalledTimes(1);
+});
 
 it('saves the possessive pronoun option on a Hindi phrase beginning with के', async () => {
   const draft = emptyDraft('के बारे में', 'ADP');

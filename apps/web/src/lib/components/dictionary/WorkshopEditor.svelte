@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getToastStore } from '$lib/components/toast/toast-store.js';
   import RelationEditor from './RelationEditor.svelte';
   import { genderLabels, grammarLabel, type LemmaGrammar } from '$lib/dictionary/grammar';
   import EnglishLoanFlag from '$lib/components/dictionary/EnglishLoanFlag.svelte';
@@ -8,7 +9,7 @@
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
   import { numberedMeanings } from '$lib/dictionary/meanings';
   import { untrack, type Snippet } from 'svelte';
-  import { workshop as send } from '$lib/dictionary/workshop-client';
+  import { workshop as send, WorkshopValidationError } from '$lib/dictionary/workshop-client';
   import {
     type Draft,
     type Inventory,
@@ -23,6 +24,7 @@
   } from '$lib/dictionary/workshop';
   import { dictionaryProfile } from '$lib/dictionary/profiles';
   import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
+  const { pushToast } = getToastStore();
   let {
     language,
     word,
@@ -62,6 +64,11 @@
     ? profile.partsOfSpeech : { ...profile.partsOfSpeech, [draft.pos]: draft.pos });
   function workshop<T>(action: string, fields: Record<string, unknown>, signal?: AbortSignal) {
     return send<T>(action, fields, signal, language);
+  }
+  function formError(error: unknown) {
+    if (error instanceof WorkshopValidationError) return error.message;
+    pushToast({ kind: 'error', message: (error as Error).message });
+    return '';
   }
   let message = $state(''),
     previewError = $state(''),
@@ -151,7 +158,7 @@
         inventory = r.inventory;
         previewError = '';
       } catch (e) {
-        if (!ctrl.signal.aborted) previewError = (e as Error).message;
+        if (!ctrl.signal.aborted) previewError = formError(e);
       }
     }, 220);
     return () => {
@@ -171,7 +178,7 @@
       try {
         matches = await workshop<Match[]>('search', { query: q, limit: 18 }, ctrl.signal);
       } catch (e) {
-        if (!ctrl.signal.aborted) message = (e as Error).message;
+        if (!ctrl.signal.aborted) pushToast({ kind: 'error', message: (e as Error).message });
       }
     }, 120);
     return () => {
@@ -186,7 +193,7 @@
     const ctrl = new AbortController();
     workshop<{ id: string; label: string }[]>('patterns', { pos }, ctrl.signal)
       .then((rows) => { if (!ctrl.signal.aborted) savedPatterns = rows; })
-      .catch((e) => { if (!ctrl.signal.aborted) message = (e as Error).message; });
+      .catch((e) => { if (!ctrl.signal.aborted) pushToast({ kind: 'error', message: (e as Error).message }); });
     return () => ctrl.abort();
   });
   async function act(fn: () => Promise<void>) {
@@ -196,7 +203,7 @@
     try {
       await fn();
     } catch (e) {
-      message = (e as Error).message;
+      message = formError(e);
     } finally {
       working = false;
     }

@@ -162,7 +162,7 @@
       if (param === 'kind') localStorage.setItem(kindPreference, selected);
       else localStorage.setItem(bookPreference, rememberedBook);
     } catch {
-      message = 'Your browser could not save this filter for next time.';
+      toastStore.pushToast({ kind: 'error', message: 'Your browser could not save this filter for next time.' });
     }
   }
   let rows = $state<Match[]>([]),
@@ -170,7 +170,6 @@
     total = $state(0),
     pending = $state(false);
   let active = $state<ReviewItem | null>(null),
-    message = $state(''),
     working = $state(false),
     generation = $state(0);
   let sampleBook = $state('');
@@ -214,7 +213,6 @@
       drafts.get(key()) && restore ? drafts.get(key())! : $state.snapshot(w.draft),
     );
     generation++;
-    message = '';
   }
   function clearSelection() {
     selection++;
@@ -243,7 +241,7 @@
       selectionSource = fromList ? 'list' : 'editor';
       if (attach && !draft.other.includes(attach)) draft.other = [...draft.other, attach];
     } catch (e) {
-      if (ticket === selection && !signal?.aborted) message = (e as Error).message;
+      if (ticket === selection && !signal?.aborted) toastStore.pushToast({ kind: 'error', message: (e as Error).message });
     } finally {
       if (ticket === selection) openingManually = false;
     }
@@ -351,7 +349,7 @@
       refresh++;
       toastStore.pushToast({ kind: 'success', message: confirm ? 'Stutter confirmed' : 'Kept as separate words' });
     } catch (e) {
-      message = (e as Error).message;
+      toastStore.pushToast({ kind: 'error', message: (e as Error).message });
     } finally {
       working = false;
     }
@@ -370,7 +368,7 @@
       refresh++;
       toastStore.pushToast({ kind: 'success', message: row.kind === 'ignored' ? 'Restored to review' : 'Ignored in this book' });
     } catch (e) {
-      message = (e as Error).message;
+      toastStore.pushToast({ kind: 'error', message: (e as Error).message });
     } finally {
       working = false;
     }
@@ -412,7 +410,7 @@
           else await selectFirstIfNeeded(result.rows, ctrl.signal);
         }
       } catch (e) {
-        if (!ctrl.signal.aborted) message = (e as Error).message;
+        if (!ctrl.signal.aborted) toastStore.pushToast({ kind: 'error', message: (e as Error).message });
       } finally {
         if (!ctrl.signal.aborted) pending = false;
       }
@@ -541,7 +539,7 @@
           hasNext={rows.length > limit} disabled={pending || working} onPage={(next) => { offset = next; updateListUrl(); }} />
       {/if}
     </aside>
-    {#if selectionSource !== 'none' || message}<article>
+    {#if selectionSource !== 'none'}<article>
       {#if active && sample}<div class="context">
           <div class="context-heading">
             {#if active.samples.length > 1}
@@ -573,7 +571,7 @@
           </Button>
         {/if}
       {/snippet}
-      {#if selectionSource !== 'none' && active?.kind !== 'stutter'}{#key generation}
+      {#if active?.kind !== 'stutter'}{#key generation}
         <WorkshopEditor
           {language}
           bind:draft
@@ -594,7 +592,6 @@
           }}
         />
       {/key}{/if}
-      {#if message}<p role="status">{message}</p>{/if}
     </article>{/if}
   </div>
 {/if}

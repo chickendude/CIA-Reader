@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getToastStore } from '$lib/components/toast/toast-store.js';
   import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
   import { onMount } from 'svelte';
   import WorkshopEditor from '$lib/components/dictionary/WorkshopEditor.svelte';
@@ -8,6 +9,7 @@
   import { wordContext } from '$lib/dictionary/word-context';
   import type { ServerToken } from './types';
 
+  const { pushToast } = getToastStore();
   let {
     language,
     token,
@@ -32,7 +34,6 @@
   let draft = $state<Draft>();
   let working = $state(false);
   let loading = $state(false);
-  let error = $state('');
   let request: AbortController | undefined;
   const context = $derived(wordContext(chapterTokens ?? [], token.idx));
 
@@ -41,7 +42,6 @@
     const controller = new AbortController();
     request = controller;
     loading = true;
-    error = '';
     try {
       const next = id
         ? await workshop<WorkshopWord>('word', { id }, controller.signal, language)
@@ -55,7 +55,9 @@
       word = next;
       draft = edit;
     } catch (e) {
-      if (!controller.signal.aborted) error = (e as Error).message;
+      if (controller.signal.aborted) return;
+      pushToast({ kind: 'error', message: (e as Error).message });
+      if (!word) onClose();
     } finally {
       if (!controller.signal.aborted) loading = false;
     }
@@ -93,5 +95,4 @@
       />
     {/key}
   {/if}
-  {#if error}<p role="alert">{error}</p>{/if}
 </Sheet>

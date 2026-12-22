@@ -5,7 +5,9 @@ import { workshop } from '$lib/dictionary/workshop-client';
 import ReaderDictionaryEditor from './ReaderDictionaryEditor.svelte';
 import type { ServerToken } from './types';
 
-vi.mock('$lib/dictionary/workshop-client', () => ({ workshop: vi.fn() }));
+const { pushToast } = vi.hoisted(() => ({ pushToast: vi.fn() }));
+vi.mock('$lib/components/toast/toast-store.js', () => ({ getToastStore: () => ({ pushToast }) }));
+vi.mock(import('$lib/dictionary/workshop-client'), async original => ({ ...await original(), workshop: vi.fn() }));
 
 const token: ServerToken = {
   id: 'missing',
@@ -27,6 +29,19 @@ const token: ServerToken = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('closes the empty sheet and shows a toast if the initial entry request fails', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  vi.mocked(workshop).mockRejectedValueOnce(new Error('Dictionary request failed'));
+  const onClose = vi.fn();
+  render(ReaderDictionaryEditor, {
+    language: 'hi', token, lemmaId: 'missing', headword: token.surface, sheet: true,
+    onClose, onSaved: vi.fn(),
+  });
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(pushToast).toHaveBeenCalledWith({ kind: 'error', message: 'Dictionary request failed' });
+  expect(screen.queryByText('Dictionary request failed')).toBeNull();
 });
 
 it('keeps a new entry open when marking it as an English loan after editing its meaning', async () => {

@@ -22,7 +22,6 @@
     filter = $state(''),
     report = $state<WorkshopReport | null>(null);
   let selected = $state<string[]>([]),
-    message = $state(''),
     busy = $state(false);
   const verb = $derived(
     reports.find((r) => r.name === name)?.action === 'merge' ? 'Merge' : 'Delete',
@@ -33,7 +32,6 @@
     report = null;
     selected = [];
     filter = '';
-    message = '';
   }
   async function preview() {
     busy = true;
@@ -41,7 +39,7 @@
     try {
       report = await workshop<WorkshopReport>('report', { report: name }, undefined, language);
     } catch (e) {
-      message = (e as Error).message;
+      pushToast({ kind: 'error', message: (e as Error).message });
     } finally {
       busy = false;
     }
@@ -65,7 +63,7 @@
       pushToast({ kind: 'success', message: count + (count === 1 ? ' entry updated.' : ' entries updated.') });
       await preview();
     } catch (e) {
-      message = (e as Error).message;
+      pushToast({ kind: 'error', message: (e as Error).message });
     } finally {
       busy = false;
     }
@@ -114,7 +112,7 @@
       {#if selected.length}<Button onclick={apply}>{verb} {selected.length} selected entries</Button
         >{/if}{/if}
   </fieldset>
-  {#if busy || message}<p role="status">{busy ? 'Loading…' : message}</p>{/if}
+  {#if busy}<p role="status">Loading…</p>{/if}
 </details>
 
 <style>

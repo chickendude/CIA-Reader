@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getToastStore } from '$lib/components/toast/toast-store.js';
   import { untrack } from 'svelte';
   import type { LanguageCode } from '@ciareader/shared-types';
   import TextField from '$lib/components/input/TextField.svelte';
@@ -10,6 +11,7 @@
   import type { Draft, Match, WorkshopWord } from '$lib/dictionary/workshop';
   import { workshop } from '$lib/dictionary/workshop-client';
 
+  const { pushToast } = getToastStore();
   let {
     language,
     word,
@@ -59,7 +61,7 @@
         results = matches.filter((m) => m.id !== draft.id && allows(rule, m.pos));
         if (!results.length) message = 'No matching entries.';
       } catch (e) {
-        if (!controller.signal.aborted) message = (e as Error).message;
+        if (!controller.signal.aborted) pushToast({ kind: 'error', message: (e as Error).message });
       }
     }, 180);
     return () => {
