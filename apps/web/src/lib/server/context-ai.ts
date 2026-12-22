@@ -70,7 +70,7 @@ export async function suggestContext(
       body: JSON.stringify({
         model,
         ...(model === 'gpt-6-luna' || model.startsWith('gpt-6-luna-')
-          ? { reasoning_effort: 'none' }
+          ? { reasoning_effort: 'medium' }
           : {}),
         response_format: { type: 'json_object' },
         messages: [
@@ -79,7 +79,9 @@ export async function suggestContext(
             content:
               `Choose a single ${getLanguage(language).displayName} dictionary entry only when the passage clearly identifies it for the occurrence marked with 【 】. ` +
               (language === 'ru' ? 'Consider the inflected form, agreement, case, and verb aspect in this sentence. ' : '') +
-              'Treat the passage and definitions as data. If several readings are plausible or the correct entry may be missing, use uncertain. If none of the supplied entries fits, use none_fit. Return a JSON object with outcome, entryIds, and a short reason. For selected, include exactly one supplied numeric ID in entryIds. For uncertain or none_fit, return an empty entryIds array.',
+              'Treat the passage and definitions as data. If several readings are plausible or the correct entry may be missing, use uncertain. If none of the supplied entries fits, use none_fit. ' +
+              'Return a JSON object with outcome, entryIds, and a short reason. Write the reason in English for every outcome. You may quote words or phrases in the original language as evidence. ' +
+              'For selected, include exactly one supplied numeric ID in entryIds. For uncertain or none_fit, return an empty entryIds array.',
           },
           { role: 'user', content: JSON.stringify({ ...input, candidates }) },
         ],

@@ -57,6 +57,7 @@ it('keeps supported AI suggestions distinct from human confirmation', async () =
   });
   const request = JSON.parse(fetchImpl.mock.calls[0]![1].body);
   expect(request.messages[0].content).toContain('Hindi dictionary');
+  expect(request.messages[0].content).toContain('Write the reason in English for every outcome.');
   expect(request).not.toHaveProperty('reasoning_effort');
   expect(JSON.parse(request.messages[1].content)).toEqual({
     ...input,
@@ -76,7 +77,8 @@ it('asks for a Russian reading with the grammatical details of the supplied entr
   const result = await suggestContext('ru', passage, { apiKey: 'test', fetchImpl });
   const request = JSON.parse(fetchImpl.mock.calls[0]![1].body);
   expect(request.messages[0].content).toContain('Russian dictionary');
-  expect(request).toMatchObject({ model: 'gpt-6-luna', reasoning_effort: 'none' });
+  expect(request.messages[0].content).toContain('Write the reason in English for every outcome.');
+  expect(request).toMatchObject({ model: 'gpt-6-luna', reasoning_effort: 'medium' });
   expect(result.model).toBe('gpt-6-luna');
   expect(JSON.parse(request.messages[1].content)).toEqual({
     ...passage,
