@@ -59,8 +59,9 @@ export async function librarySelection(params: URLSearchParams, user: Viewer) {
     (catalog !== 'personal' && catalog !== 'official')) error(404, 'Series not found');
   const personal = catalog === 'personal';
   if (personal && !user) error(401, 'Sign in to view your series.');
-  const [group] = (await seriesGroups({ series, mediaType, language, offset: 0, limit: 1 },
-    personal ? { ownerId: user!.id } : 'official')).cards;
+  const [group] = (await seriesGroups({
+    series, mediaType, language, offset: 0, limit: 1, userId: user?.id, role: user?.role,
+  }, personal ? { ownerId: user!.id } : 'official')).cards;
   if (!group) error(404, 'Series not found');
   const title = group.seriesTitle;
   const positions = group.parts.map(part => part.position);
@@ -72,7 +73,7 @@ export async function librarySelection(params: URLSearchParams, user: Viewer) {
   if (range) query.parts = range;
   const base = personal ? '/library?tab=your' : '/official?language=' + language;
   return {
-    id: null, query, range, positions,
+    id: null, query, range, positions, reprocess: group.reprocess,
     kind: 'series' as const, title, language, mediaType, seriesHref: null, seriesTitle: null,
     backHref: base + '&view=series',
     parts, count: parts.length, ...seriesMembers(parts),

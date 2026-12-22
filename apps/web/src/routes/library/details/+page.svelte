@@ -3,7 +3,7 @@
   import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import { seriesRange } from '$lib/library/series-range';
   import TextField from '$lib/components/input/TextField.svelte';
-  import { mediaLabels, seriesUnit, titleDetailsHref } from '$lib/library/media';
+  import { mediaLabels, seriesParams, seriesUnit, titleDetailsHref } from '$lib/library/media';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
@@ -12,6 +12,7 @@
   import BookStudyDeck from '$lib/components/library/BookStudyDeck.svelte';
   import VocabularySummary from '$lib/components/library/VocabularySummary.svelte';
   import DetailsLink from '$lib/components/library/DetailsLink.svelte';
+  import ReprocessSeries from '$lib/components/library/ReprocessSeries.svelte';
   import MediaMark from '$lib/components/library/MediaMark.svelte';
   import '$lib/styles/entry-table.css';
   import type { PageProps } from './$types';
@@ -68,7 +69,7 @@
   }
 
   $effect(() => {
-    if (data.ready + data.failed >= data.count) return;
+    if (data.ready + data.failed >= data.count && !(data.kind === 'series' && data.reprocess?.remaining)) return;
     const timer = setTimeout(() => void invalidateAll(), 6000);
     return () => clearTimeout(timer);
   });
@@ -107,6 +108,11 @@
           {/if}
           {#if problem}<small id="range-error" role="alert">{problem}</small>{/if}
         </form>
+        {#if data.reprocess?.total}
+          <ReprocessSeries title={data.title} count={data.positions.length} media={data.mediaType}
+            target={seriesParams(data.title, data.mediaType, data.language, data.query.catalog === 'personal')}
+            progress={data.reprocess} />
+        {/if}
       {:else}
         <Button href={data.openHref}>{data.kind === 'collection' ? 'Open collection' : 'Read'}</Button>
       {/if}

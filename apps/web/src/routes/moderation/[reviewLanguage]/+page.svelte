@@ -12,6 +12,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import Button from '$lib/components/input/Button.svelte';
+  import ReprocessSeries from '$lib/components/library/ReprocessSeries.svelte';
   import Pagination from '$lib/components/input/Pagination.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
   import ContextChoiceButton from '$lib/components/reader/ContextChoiceButton.svelte';
@@ -32,15 +33,22 @@
   const series = $derived(data.series.find(s => s.textIds.includes(anchor)));
   const scope = $derived(data.grouped ? 'Series' : 'Title');
 
-  let reprocessing = $state(false);
+  let processingBook = $state(false);
+  const processingSeries = $derived(data.grouped && !!series?.reprocess?.remaining);
+  const reprocessing = $derived(processingBook || processingSeries);
+  $effect(() => {
+    if (!data.grouped || !series?.reprocess?.remaining) return;
+    const timer = setTimeout(() => void invalidateAll(), 6000);
+    return () => clearTimeout(timer);
+  });
 
   async function reprocess() {
     if (!book?.canReprocess || reprocessing || busy) return;
-    reprocessing = true;
+    processingBook = true;
     try {
       if (await reprocessWithToast(book, toastStore)) await invalidateAll();
     } finally {
-      reprocessing = false;
+      processingBook = false;
     }
   }
 
@@ -225,6 +233,9 @@
         <Button disabled={reprocessing || busy} onclick={reprocess}>
           {reprocessing ? 'Reprocessing…' : 'Reprocess book'}
         </Button>
+      {:else if data.grouped && series?.reprocess?.total}
+        <ReprocessSeries title={series.title} media={series.mediaType} count={series.count}
+          progress={series.reprocess} target={{ review: anchor, language }} disabled={busy} />
       {/if}
       {#if data.result.stale && !reprocessing}
         <span role="status">{data.grouped ? 'Some titles need reprocessing.' : 'This book needs reprocessing.'}</span>

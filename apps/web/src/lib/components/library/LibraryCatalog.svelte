@@ -15,6 +15,7 @@
   import TextField from '$lib/components/input/TextField.svelte';
   import AddToLibrary from './AddToLibrary.svelte';
   import DetailsLink from './DetailsLink.svelte';
+  import ReprocessSeries from './ReprocessSeries.svelte';
   import VocabularySummary from './VocabularySummary.svelte';
   import MediaMark from './MediaMark.svelte';
   import BookActions from './BookActions.svelte';
@@ -63,7 +64,8 @@
   // are processing and once more when coverage catches up.
   let refreshing = false;
   $effect(() => {
-    const pending = series?.some(group => group.ready + group.failed < group.count) || cards.some((c) => c.status === 'pending' || c.status === 'processing');
+    const pending = series?.some(group => group.reprocess?.remaining || group.ready + group.failed < group.count)
+      || cards.some((c) => c.status === 'pending' || c.status === 'processing');
     if (!pending && !refreshing) return;
     const timer = setTimeout(() => {
       refreshing = pending;
@@ -270,7 +272,8 @@
       {@const details = seriesDetailsHref(group.seriesTitle, group.mediaType, group.language, personal)}
       {@const showLibraryShortcut = !personal && staff}
       {@const reading = personal && signedIn && group.reading && (staff || !group.reading.staffOnly) ? group.reading : null}
-      <article class="group" class:stacked={showLibraryShortcut}>
+      <article class="group" class:stacked={showLibraryShortcut || !!group.reprocess?.total}
+        class:three-actions={showLibraryShortcut && !!group.reprocess?.total}>
         <div class="identity">
           <MediaMark type={group.mediaType} />
           <div class="info">
@@ -297,7 +300,12 @@
           </div>
         </div>
         <VocabularySummary stats={group.stats} {signedIn} />
-        {#if group.ready < group.count}
+        {#if group.reprocess?.remaining}
+          <div class="group-footer" role="status">
+            Reprocessing {group.reprocess.total - group.reprocess.remaining} of {group.reprocess.total}
+            {group.failed ? ', ' + group.failed + ' failed' : ''}
+          </div>
+        {:else if group.ready < group.count}
           <div class="group-footer" role="status">
             {group.ready} of {group.count} analyzed{group.failed ? ', ' + group.failed + ' failed' : ''}
           </div>
@@ -305,6 +313,10 @@
         <div class="shortcuts">
           <div class="title-links">
             <DetailsLink href={details} title={group.seriesTitle} />
+            {#if group.reprocess?.total}
+              <ReprocessSeries icon title={group.seriesTitle} count={group.count} media={group.mediaType}
+                target={seriesParams(group.seriesTitle, group.mediaType, group.language, personal)} progress={group.reprocess} />
+            {/if}
             {#if showLibraryShortcut}
               {@const params = seriesParams(group.seriesTitle, group.mediaType, group.language, false)}
               <AddToLibrary
@@ -567,7 +579,8 @@
     gap: .5rem 2rem;
     align-items: center;
   }
-  .group.stacked { min-height: calc(2 * var(--touch-target) + 1rem); }
+  .group.stacked { --actions: 2; min-height: calc(var(--actions) * var(--touch-target) + 1rem); }
+  .group.three-actions { --actions: 3; }
   article:hover {
     border-color: var(--accent);
   }
@@ -632,7 +645,8 @@
     .identity { gap: .75rem; }
     .identity .info { flex: 1; min-width: 0; }
     .identity :is(h2, .meta) { padding-inline-end: 2.25rem; }
-    .group.stacked .identity { min-height: calc(2 * var(--touch-target) - .55rem); }
+    .group.stacked .identity { min-height: calc(var(--actions) * var(--touch-target) - .55rem); }
+    .group.stacked .current-reading { padding-inline-end: 2.25rem; }
     .group-footer { padding-inline-start: 0; }
   }
   .groups { container: catalog / inline-size; }

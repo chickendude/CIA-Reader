@@ -39,7 +39,7 @@ vi.mock('./in-process-dispatcher.js', () => ({
   processTextNow: (...a: unknown[]) => processTextNow(...a),
 }));
 
-const { bulkReprocessTexts, queueReprocessTexts, withRequestPriority } = await import('./bulk-reprocess.js');
+const { bulkReprocessTexts, queueReprocessTexts, reprocessProgress, withRequestPriority } = await import('./bulk-reprocess.js');
 
 beforeEach(() => {
   rows.length = 0;
@@ -65,10 +65,12 @@ describe('bulkReprocessTexts', () => {
     processTextNow.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const batch = ['a', 'b', 'c'].map((id) => ({ id, sourceType: 'txt' as const }));
     expect(queueReprocessTexts(batch)).toEqual(['a', 'b', 'c']);
+    expect(reprocessProgress(['a', 'b', 'c', 'c'])).toEqual({ total: 3, remaining: 3 });
     expect(queueReprocessTexts([...batch, { id: 'd', sourceType: 'pdf' }])).toEqual(['d']);
     expect(processTextNow.mock.calls).toEqual([['a'], ['b']]);
     first.reject(new Error('Chapter failed'));
     await vi.waitFor(() => expect(reprocessPdfText).toHaveBeenCalledWith('d'));
+    expect(reprocessProgress(['a', 'b', 'c'])).toEqual({ total: 3, remaining: 1 });
     expect(processTextNow.mock.calls).toEqual([['a'], ['b'], ['c']]);
     second.resolve(0);
     await second.promise;

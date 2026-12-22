@@ -1,5 +1,6 @@
 import { mediaFilter, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
 import { seriesReadingPositions, type SeriesPosition } from './series-progress.js';
+import { reprocessProgress } from './bulk-reprocess.js';
 import { catalogTitles, catalogEntries, officialCatalog, NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
 import { groupWordStats, scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
@@ -120,6 +121,7 @@ function mediaConditions(opts: MediaFilter) {
 }
 
 type SeriesOptions = MediaFilter & {
+  role?: User['role'];
   sort?: CoverageSort;
   direction?: SortDirection;
   language?: LanguageCode; limit: number; offset: number; userId?: string;
@@ -138,13 +140,15 @@ export type SeriesPart = {
 };
 
 type Group = {
+  owned: boolean;
   seriesTitle: string;
   language: LanguageCode;
   mediaType: MediaType;
   parts: SeriesPart[];
 };
 
-export type SeriesCard = Omit<Group, 'parts'> & {
+export type SeriesCard = Omit<Group, 'parts' | 'owned'> & {
+  reprocess: ReturnType<typeof reprocessProgress> | null;
   inLibrary: boolean;
   reading: SeriesPosition | null;
   count: number;
@@ -158,6 +162,7 @@ export type SeriesCard = Omit<Group, 'parts'> & {
 // selects the entire group, including volumes outside the current titles page.
 export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
   const { limit, offset } = clampPage(opts);
+  const viewer = scope === 'official' ? opts.userId : scope.ownerId;
   // One saved official title brings its whole series into this view. A private
   // series with the same name must not pull in official titles on its own.
   const remaining = scope === 'official' ? sql`` : sql`
@@ -189,7 +194,8 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
     ), page AS (
       SELECT * FROM grouped ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}
     ), expanded AS (
-      SELECT p.*, jsonb_agg(jsonb_build_object(
+      SELECT p.*, bool_and(i."isOwner" AND coalesce(ch.owned, true)) AS owned,
+      jsonb_agg(jsonb_build_object(
         'id', i.id, 'title', i.title, 'position', i."seriesPosition",
         'visibility', i.visibility, 'collection', i."chapterCount" IS NOT NULL,
         'inLibrary', i."isOwner" OR i."isSaved",
@@ -201,6 +207,7 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
         AND lower(i."seriesTitle")=lower(p."seriesTitle")
       LEFT JOIN LATERAL (
         SELECT array_agg(t.id ORDER BY ci.position) AS ids,
+          bool_and(coalesce(t.owner_id = ${viewer ?? null}, false)) AS owned,
           bool_or(t.status IN ('pending','processing')) AS pending, bool_or(t.status='failed') AS failed
         FROM collection_items ci JOIN texts t ON t.id=ci.text_id
         WHERE i."chapterCount" IS NOT NULL AND ci.collection_id=i.id
@@ -211,7 +218,12 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
     SELECT (SELECT count(*)::int FROM grouped) AS total,
       coalesce(jsonb_agg(to_jsonb(expanded) - 'created_at' ORDER BY ${order}),'[]'::jsonb) AS cards FROM expanded
   `);
-  return { cards: result?.cards ?? [], totalCount: result?.total ?? 0, limit, offset };
+  const cards = (result?.cards ?? []).map(({ owned, ...group }) => ({
+    ...group,
+    reprocess: opts.role === 'admin' || owned
+      ? reprocessProgress(group.parts.flatMap(part => part.textIds)) : null,
+  }));
+  return { cards, totalCount: result?.total ?? 0, limit, offset };
 }
 
 export function seriesMembers(parts: Pick<SeriesPart, 'pending' | 'failed' | 'textIds'>[]) {

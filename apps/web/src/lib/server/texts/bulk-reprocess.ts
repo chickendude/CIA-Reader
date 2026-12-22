@@ -10,6 +10,16 @@ type ReprocessText = Pick<Text, 'id' | 'sourceType'>;
 const pending = new Map<string, ReprocessText>();
 const running = new Set<string>();
 
+// Queued titles retain their previous database status until their turn starts.
+export function reprocessProgress(ids: string[]) {
+  const unique = new Set(ids);
+  let remaining = 0;
+  for (const id of unique) {
+    if (pending.has(id) || running.has(id)) remaining++;
+  }
+  return { total: unique.size, remaining };
+}
+
 // Allow two imports to overlap when idle. While people use the site, finish
 // existing writes but start only one import at a time so the queue still advances.
 let activeRequests = 0;

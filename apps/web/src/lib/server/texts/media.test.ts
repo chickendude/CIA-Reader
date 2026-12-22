@@ -9,7 +9,9 @@ import * as schema from '../db/schema';
 import { mediaFilter } from '../../library/media';
 
 const enqueue = vi.hoisted(() => vi.fn());
-vi.mock('./bulk-reprocess.js', () => ({ queueReprocessTexts: enqueue }));
+vi.mock('./bulk-reprocess.js', async (original) => ({
+  ...await original<typeof import('./bulk-reprocess.js')>(), queueReprocessTexts: enqueue,
+}));
 
 const state = vi.hoisted(() => ({ db: undefined as unknown as DB }));
 vi.mock('../db/index.js', async () => ({
@@ -21,6 +23,7 @@ vi.mock('../db/index.js', async () => ({
 
 import { importOfficialBook, importOfficialSeries, removeLibrarySave } from './official';
 import { libraryDetails, librarySelection } from './library-details';
+import { reprocessSeries, seriesRequest } from './series-reprocess';
 import { libraryDeckRows, studyCards } from './study-deck';
 import { studyDeckPlan } from '../../library/study-deck';
 import { catalogChoices, saveCatalogMedia, transcript } from './media';
@@ -54,6 +57,13 @@ it('rejects catalog edits from non-admins before reading the batch', async () =>
     await expect(saveCatalogMedia(actor, new FormData())).rejects.toMatchObject({ status: 403 });
     await expect(catalogChoices(actor, 'ru')).rejects.toMatchObject({ status: 403 });
   }
+});
+
+it('rejects partial or client-supplied membership for a series reprocess', () => {
+  const series = { series: 'Test', media: 'book', language: 'ru', catalog: 'personal' };
+  expect(seriesRequest.safeParse({ ...series, parts: '1-2' }).success).toBe(false);
+  expect(seriesRequest.safeParse({ ...series, textIds: [randomUUID()] }).success).toBe(false);
+  expect(seriesRequest.safeParse({ ...series, language: undefined }).success).toBe(false);
 });
 
 const url = process.env.MEDIA_TEST_DATABASE_URL;
@@ -279,6 +289,7 @@ it.skipIf(!url)('combines series coverage and deck frequencies across volumes, c
       const filtered = await libraryDetails(params, reader);
       expect(filtered).toMatchObject({
         count: 2, offset: 0, query: { parts: '1-2, 1' },
+        reprocess: { total: 22, remaining: 0 },
         stats: { words: 4, uniqueWords: 2, unparsedWords: 1, knownPct: 50, learningPct: 75 },
       });
       expect(filtered.parts.map(p => p.position)).toEqual([1, 2]);
@@ -297,6 +308,11 @@ it.skipIf(!url)('combines series coverage and deck frequencies across volumes, c
       await expect(librarySelection(params, { ...reader, id: randomUUID() })).rejects.toMatchObject({ status: 404 });
       params.set('catalog', 'official');
       await expect(librarySelection(params, reader)).rejects.toMatchObject({ status: 404 });
+      await tx.update(schema.texts).set({ status: 'failed' }).where(eq(schema.texts.id, texts[0]!.id));
+      enqueue.mockImplementationOnce(rows => rows.map((row: { id: string }) => row.id));
+      const target = { series, media: 'book', language: 'eu', catalog: 'personal' } as const;
+      expect(await reprocessSeries(reader, target)).toEqual({ dispatched: 22 });
+      expect(enqueue.mock.lastCall![0].map((row: { id: string }) => row.id)).toEqual(texts.map(t => t.id));
       throw rollback;
     })).rejects.toBe(rollback);
   } finally {
@@ -356,6 +372,23 @@ it.skipIf(!url)('adds every eligible title in an official series once, including
       expect(titles.cards).toMatchObject([{ id: saved }]);
       const params = new URLSearchParams({ series, media: 'show', language: 'ru', catalog: 'personal' });
       const details = await librarySelection(params, listener);
+      expect(details).toMatchObject({ reprocess: null });
+      const target = { series, media: 'show', language: 'ru', catalog: 'official' } as const;
+      await expect(reprocessSeries(listener, { ...target, catalog: 'personal' })).rejects.toMatchObject({ status: 404 });
+      await expect(reprocessSeries(listener, target)).rejects.toMatchObject({ status: 404 });
+      await expect(reprocessSeries({ id: reader, role: 'user' }, target)).rejects.toMatchObject({ status: 404 });
+      const review = { language: 'ru', review: saved } as const;
+      await expect(reprocessSeries(listener, review)).rejects.toMatchObject({ status: 404 });
+      const admin = { ...listener, role: 'admin' as const };
+      for (const request of [target, review]) {
+        enqueue.mockImplementationOnce(rows => rows.map((row: { id: string }) => row.id));
+        expect(await reprocessSeries(admin, request)).toEqual({ dispatched: 25 });
+        const queued = enqueue.mock.lastCall![0];
+        expect(queued.map((row: { id: string }) => row.id)).toEqual([
+          ...episodes.slice(0, 24).map(row => row.id), chapter!.id,
+        ]);
+        expect(queued[23].sourceType).toBe('pdf');
+      }
       expect(details.positions).toEqual(Array.from({ length: 26 }, (_, i) => i + 1));
       expect(details.parts.filter(part => part.inLibrary).map(part => part.id)).toEqual([saved]);
       await tx.insert(schema.userTextProgress).values({ userId: listener.id, textId: saved, pctRead: 100 });
