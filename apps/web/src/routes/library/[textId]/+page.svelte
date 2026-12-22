@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mediaLabels, seriesDetailsHref } from '$lib/library/media';
+  import { episodeLabel, mediaLabels, seriesDetailsHref } from '$lib/library/media';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import { reviewHref, supportsContextReview } from '$lib/dictionary/context-review';
   import { page } from '$app/state';
@@ -14,7 +14,7 @@
   let { data, form }: PageProps = $props();
   let importing = $state(false);
   const book = $derived(data.book);
-  const seriesUrl = $derived(book.seriesTitle ? seriesDetailsHref(book.seriesTitle, book.mediaType, book.language, false) : null);
+  const seriesUrl = $derived(book.seriesTitle ? seriesDetailsHref(book.seriesTitle, book.mediaType, book.language, false, book.season ?? undefined) : null);
 </script>
 
 <svelte:head><title>{book.title} | Official | Parhiba</title></svelte:head>
@@ -34,7 +34,7 @@
     <div class="book-info">
       <div class="media">
         <span>{mediaLabels[book.mediaType ?? 'book'][0]}</span>
-        {#if seriesUrl}<a href={seriesUrl}>{book.seriesTitle} #{book.seriesPosition}</a>{/if}
+        {#if seriesUrl}<a href={seriesUrl}>{book.seriesTitle} {book.season && book.seriesPosition ? episodeLabel(book.season, book.seriesPosition) : '#' + book.seriesPosition}</a>{/if}
       </div>
       <section class="coverage" aria-label="Title statistics">
         <BookMetrics stats={book.words ? book : null} bands={data.deckBands} signedIn={data.isAuthenticated} showUniqueCoverage />

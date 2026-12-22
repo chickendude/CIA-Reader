@@ -5,6 +5,8 @@
   import CollectionTitles from './CollectionTitles.svelte';
   import type { LanguageCode } from '@ciareader/shared-types';
   import {
+    episodeLabel,
+    supportsSeasons,
     mediaGroups,
     mediaLabels,
     maxBatch,
@@ -13,7 +15,7 @@
     type CatalogChoice,
   } from '$lib/library/media';
   import FileDropZone from '$lib/components/input/FileDropZone.svelte';
-  import { prepareMediaFiles, type MediaFile } from '$lib/library/media-files';
+  import { filenameEpisodes, prepareMediaFiles, type MediaFile } from '$lib/library/media-files';
   import { uploadPdfFile } from '$lib/pdf/render-client';
   import Modal from '$lib/components/overlay/Modal.svelte';
   import Button from '$lib/components/input/Button.svelte';
@@ -32,6 +34,7 @@
       language: LanguageCode | null;
       mediaType: MediaType;
       seriesTitle?: string;
+      season?: number | null;
       edit?: Pick<CatalogChoice, 'id' | 'title' | 'collection'> & {
         englishTitle?: string | null;
         romanizedTitle?: string | null;
@@ -39,7 +42,7 @@
       };
     };
     onClose: () => void;
-    onSave?: (language: LanguageCode, type: MediaType, series: string | null) => Promise<void>;
+    onSave?: (language: LanguageCode, type: MediaType, series: string | null, season: number | null) => Promise<void>;
   } = $props();
 
   const { pushToast } = getToastStore();
@@ -54,11 +57,19 @@
   let mediaType = $state(seed.mediaType);
   let grouped = $state(!!seed.seriesTitle);
   let series = $state(seed.seriesTitle ?? '');
-  let manualStart = $state<number | undefined>(seed.edit?.seriesPosition ?? undefined);
+  let seasonNumber = $state<number | null>();
+  const seasonal = $derived(grouped && supportsSeasons(mediaType));
+  let manualStart = $state<number>();
   let mode = $state<(typeof modes)[number]['value']>(seed.edit ? 'catalog' : 'files');
   let available = $state<CatalogChoice[]>([]);
   let selected = $state<CatalogChoice[]>([]);
   let files = $state<MediaFile[]>([]);
+  let useFilenames = $state(true);
+  const detected = $derived(seasonal && mode === 'files' ? filenameEpisodes(files.map(row => row.file.name)) : null);
+  const episodes = $derived(useFilenames ? detected : null);
+  // Clearing a suggested season explicitly keeps the episodes unassigned.
+  const suggestedSeason = $derived(episodes?.season ?? seed.season ?? null);
+  const season = $derived(seasonal ? (seasonNumber === undefined ? suggestedSeason : seasonNumber) : null);
   let numberedTitles = $state(false);
   const unit = $derived(seriesUnit(mediaType, 1));
   let prefix = $derived(unit.charAt(0).toUpperCase() + unit.slice(1));
@@ -87,20 +98,22 @@
   const next = $derived(
     available.reduce(
       (n, t) =>
-        t.mediaType === mediaType && t.seriesTitle?.toLowerCase() === series.trim().toLowerCase()
+        t.mediaType === mediaType && t.season === season && t.seriesTitle?.toLowerCase() === series.trim().toLowerCase()
           ? Math.max(n, (t.seriesPosition ?? 0) + 1)
           : n,
       1,
     ),
   );
   const count = $derived(seed.edit || mode === 'paste' ? 1 : mode === 'files' ? files.length : selected.length);
-  const start = $derived(manualStart ?? next);
+  const sameSeries = $derived(mediaType === seed.mediaType && series.trim() === seed.seriesTitle &&
+    season === (seed.season ?? null));
+  const start = $derived(manualStart ?? (sameSeries ? seed.edit?.seriesPosition : null) ?? next);
   const mediaChanged = $derived(
     mediaType !== seed.mediaType || grouped !== !!seed.seriesTitle ||
-    (grouped && (series.trim() !== seed.seriesTitle || start !== seed.edit?.seriesPosition)),
+    (grouped && (!sameSeries || start !== seed.edit?.seriesPosition)),
   );
   const disabled = $derived(
-    saving || reading || !count || (grouped && !series.trim()) ||
+    saving || reading || !!episodes?.error || !count || (grouped && !series.trim()) ||
     (numbering && !prefix.trim()) ||
     (loading && (!seed.edit || mediaChanged)) || (!!seed.edit && !title.trim()),
   );
@@ -150,9 +163,13 @@
     }
   }
 
+  function position(index: number) {
+    return episodes ? episodes.positions[index] ?? '?' : start + index;
+  }
+
   function fileTitle(row: MediaFile, index: number) {
     if (!numbering) return row.title;
-    return Number.isFinite(start) ? `${prefix.trim()} ${start + index}` : prefix.trim();
+    return episodes || Number.isFinite(start) ? `${prefix.trim()} ${position(index)}` : prefix.trim();
   }
 
   async function fileItems(data: FormData, language: LanguageCode) {
@@ -190,7 +207,7 @@
     await tick();
     const row = formElement.querySelectorAll('.item')[Math.min(index + change, count - 1)];
     const buttons = row?.querySelectorAll('button');
-    const preferred = buttons?.[change === 0 ? 2 : change < 0 ? 0 : 1];
+    const preferred = buttons?.[change === 0 ? buttons.length - 1 : change < 0 ? 0 : 1];
     const fallback =
       row?.querySelector<HTMLElement>('button:enabled') ??
       formElement.querySelector<HTMLElement>('.dropzone button, input[type=search]');
@@ -228,7 +245,9 @@
       language,
       mediaType,
       seriesTitle: grouped ? series : null,
-      start: grouped ? start : 1,
+      season,
+      start: grouped && !episodes ? start : 1,
+      positions: episodes?.positions,
       items,
     }));
     return fetch(endpoint, { method: 'POST', body: data });
@@ -253,7 +272,7 @@
           kind: 'success',
           message: `Saved ${count} ${count === 1 ? 'title' : 'titles'} to ${personal ? 'your library' : 'the official catalog'}.`,
         });
-        await onSave?.(language, mediaType, result.seriesTitle);
+        await onSave?.(language, mediaType, result.seriesTitle, result.season);
       }
     } catch (e) {
       message = e instanceof Error ? e.message : 'Could not save these titles.';
@@ -311,7 +330,7 @@
           onChange={(v) => (grouped = v)}
         />
         {#if grouped}
-          <div class="pair numbered">
+          <div class="pair numbered" class:seasonal={seasonal && !episodes}>
             <label
               >Series name
               <TextField
@@ -326,18 +345,30 @@
             <datalist id={listId}
               >{#each names as name}<option value={name}></option>{/each}</datalist
             >
-            <label
-              >{count > 1 ? 'Start at' : 'Position'}
-              <input
-                type="number"
-                min="1"
-                max={2147483647 - maxBatch}
-                step="1"
-                required
-                value={start}
-                oninput={(e) => (manualStart = e.currentTarget.valueAsNumber)}
-              />
-            </label>
+            {#if seasonal}
+              <label>
+                Season
+                <input type="number" min="1" max="2147483647" step="1" placeholder="None"
+                  value={season ?? ''} oninput={(event) => {
+                    seasonNumber = event.currentTarget.value ? event.currentTarget.valueAsNumber : null;
+                    manualStart = undefined;
+                  }} />
+              </label>
+            {/if}
+            {#if !episodes}
+              <label>
+                {count > 1 ? 'Start at' : 'Position'}
+                <input
+                  type="number"
+                  min="1"
+                  max={2147483647 - maxBatch}
+                  step="1"
+                  required
+                  value={start}
+                  oninput={(e) => (manualStart = e.currentTarget.valueAsNumber)}
+                />
+              </label>
+            {/if}
           </div>
         {/if}
       {/if}
@@ -362,6 +393,21 @@
             </small>
           {/if}
           {#if grouped && files.length}
+            {#if detected}
+              <div class="naming">
+                <span>Episode numbers</span>
+                <SegmentedControl
+                  label="Episode numbers"
+                  options={[
+                    { label: 'From filenames', value: true },
+                    { label: 'Sequential', value: false },
+                  ]}
+                  value={useFilenames}
+                  onChange={(v) => { useFilenames = v; message = ''; }}
+                />
+              </div>
+              {#if episodes?.error}<small role="alert">{episodes.error}</small>{/if}
+            {/if}
             <div class="naming">
               <SegmentedControl
                 label="File titles"
@@ -399,7 +445,8 @@
                 disabled={count >= maxBatch}
               >
                 <span>+ {choice.title}</span>
-                <small>{mediaLabels[choice.mediaType][0]} {choice.seriesTitle ?? ''}</small>
+                <small>{mediaLabels[choice.mediaType][0]} {choice.seriesTitle ?? ''}
+                  {#if choice.season && choice.seriesPosition}{episodeLabel(choice.season, choice.seriesPosition)}{/if}</small>
               </button>
             {:else}
               <small>{loading ? 'Loading…' : 'No matching titles.'}</small>
@@ -410,14 +457,14 @@
           <div class="order">
             {#each mode === 'files' ? files : selected as row, i (row)}
               {@const rowTitle = 'file' in row ? fileTitle(row, i) : row.title}
-              <div class="item">
+              <div class="item" class:fixed={!!episodes}>
                 {#if numbering && 'file' in row}
                   <span class="preview" dir="auto">
                     {rowTitle}
                     <small dir="auto">{row.file.name}</small>
                   </span>
                 {:else}
-                  <small>{grouped ? start + i : i + 1}</small>
+                  <small>{grouped ? position(i) : i + 1}</small>
                   {#if 'file' in row}
                     <TextField
                       aria-label={`Title for ${row.file.name}`}
@@ -426,19 +473,21 @@
                       maxlength={200}
                     />
                   {:else}
-                    <span>{row.title}</span>
+                    <span>{row.title}{#if row.season && row.seriesPosition} <small>{episodeLabel(row.season, row.seriesPosition)}</small>{/if}</span>
                   {/if}
                 {/if}
-                <Button
-                  aria-label={`Move ${rowTitle} up`}
-                  disabled={!i}
-                  onclick={() => move(i, -1)}>↑<Tooltip label="Move up" /></Button
-                >
-                <Button
-                  aria-label={`Move ${rowTitle} down`}
-                  disabled={i === count - 1}
-                  onclick={() => move(i, 1)}>↓<Tooltip label="Move down" /></Button
-                >
+                {#if !episodes}
+                  <Button
+                    aria-label={`Move ${rowTitle} up`}
+                    disabled={!i}
+                    onclick={() => move(i, -1)}>↑<Tooltip label="Move up" /></Button
+                  >
+                  <Button
+                    aria-label={`Move ${rowTitle} down`}
+                    disabled={i === count - 1}
+                    onclick={() => move(i, 1)}>↓<Tooltip label="Move down" /></Button
+                  >
+                {/if}
                 <Button aria-label={`Remove ${rowTitle}`} onclick={() => move(i, 0)}>×<Tooltip label="Remove" /></Button>
               </div>
             {/each}
@@ -490,6 +539,9 @@
   }
   .numbered {
     grid-template-columns: minmax(0, 1fr) 6rem;
+  }
+  .seasonal {
+    grid-template-columns: minmax(0, 1fr) 6rem 6rem;
   }
   .naming {
     display: grid;
@@ -552,6 +604,9 @@
     grid-template-columns: auto minmax(0, 1fr) repeat(3, auto);
     gap: 0.35rem;
   }
+  .item.fixed {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
   .item :global(button) {
     min-width: 2rem;
     padding-inline: 0.35rem;
@@ -565,6 +620,7 @@
     overflow-wrap: anywhere;
   }
   [role='alert'] {
+    overflow-wrap: anywhere;
     color: var(--err);
   }
   @media (width < 540px) {
@@ -578,14 +634,20 @@
     .numbered {
       grid-template-columns: minmax(0, 1fr) 4.5rem;
     }
-    .item :global(input),
-    .item > span {
-      grid-column: 2 / -1;
+    .seasonal {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .item > .preview {
+    .seasonal label:first-child {
       grid-column: 1 / -1;
     }
-    .item :global(button:first-of-type) {
+    .item:not(.fixed) :global(input),
+    .item:not(.fixed) > span {
+      grid-column: 2 / -1;
+    }
+    .item:not(.fixed) > .preview {
+      grid-column: 1 / -1;
+    }
+    .item:not(.fixed) :global(button:first-of-type) {
       grid-column: 3;
     }
     .item :global(button) {

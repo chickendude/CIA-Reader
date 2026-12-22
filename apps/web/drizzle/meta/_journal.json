@@ -687,6 +687,13 @@
       "when": 1797810000002,
       "tag": "0097_legacy_reader_bookmarks",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797810000003,
+      "tag": "0098_series_seasons",
+      "breakpoints": true
     }
   ]
 }

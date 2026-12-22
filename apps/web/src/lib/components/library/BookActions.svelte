@@ -155,6 +155,7 @@
         language: media && isSupportedLanguage(media.language) ? media.language : null,
         mediaType: media?.mediaType ?? 'book',
         seriesTitle: media?.seriesTitle ?? undefined,
+        season: media?.season,
         edit: { id, title, englishTitle, romanizedTitle, collection, seriesPosition: media?.seriesPosition },
       }}
       onClose={() => editing = false}

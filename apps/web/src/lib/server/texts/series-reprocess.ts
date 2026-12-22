@@ -8,7 +8,7 @@ import type { User } from '../db/schema';
 import { isModerator } from '../dictionary/permissions';
 import { queueReprocessTexts, reprocessProgress } from './bulk-reprocess';
 import { seriesGroups } from './library';
-import { reviewSeries } from './review-series';
+import { reviewSelection, reviewSeries } from './review-series';
 
 export const seriesRequest = z.union([
   z.object({
@@ -17,7 +17,7 @@ export const seriesRequest = z.union([
     language: z.custom<LanguageCode>(value => typeof value === 'string' && isSupportedLanguage(value)),
     catalog: z.enum(['personal', 'official']),
   }).strict(),
-  z.object({ review: z.string().uuid(), language: z.enum(['hi', 'ru']) }).strict(),
+  z.object({ review: z.string().uuid(), language: z.enum(['hi', 'ru']), episode: z.string().uuid().optional() }).strict(),
 ]);
 
 type Actor = Pick<User, 'id' | 'role'>;
@@ -29,9 +29,9 @@ async function seriesTexts(actor: Actor, target: Target) {
   if ('review' in target) {
     if (!isModerator(actor)) error(403, 'Staff access required');
     const groups = await reviewSeries(actor, target.language);
-    const group = groups.find(g => g.textIds.includes(target.review));
-    if (!group?.reprocess) error(404, 'Series not found');
-    return group.textIds;
+    const selection = reviewSelection(groups, target.review, target.episode ?? null);
+    if (!selection?.reprocess) error(404, 'Series not found');
+    return selection.textIds;
   }
   const [group] = (await seriesGroups({
     userId: actor.id, role: actor.role, language: target.language, series: target.series,

@@ -51,6 +51,20 @@ it('reads subtitles without timestamps or cue metadata, preserving multiline dia
   expect(() => transcript('bad.mp3', 'invalid')).toThrow();
 });
 
+it('rejects missing, duplicate or invalid episode positions before importing files', async () => {
+  const actor = { id: randomUUID(), role: 'admin' as const };
+  const items = ['First', 'Second'].map(title => ({ kind: 'file', title }));
+  for (const positions of [[1], [1, 1], [1, 2, 3], [1, 0], [1, 2.5]]) {
+    const form = new FormData();
+    form.set('batch', JSON.stringify({
+      language: 'hi', mediaType: 'cartoon', seriesTitle: 'Cartoon', season: 1, start: 1, positions, items,
+    }));
+    form.set('file0', new File(['एक कहानी'], 'first.txt'));
+    form.set('file1', new File(['एक कहानी'], 'second.txt'));
+    await expect(saveCatalogMedia(actor, form)).rejects.toMatchObject({ status: 400 });
+  }
+});
+
 it('rejects catalog edits from non-admins before reading the batch', async () => {
   for (const role of ['user', 'curator'] as const) {
     const actor = { role, id: randomUUID() };
@@ -380,6 +394,10 @@ it.skipIf(!url)('adds every eligible title in an official series once, including
       const review = { language: 'ru', review: saved } as const;
       await expect(reprocessSeries(listener, review)).rejects.toMatchObject({ status: 404 });
       const admin = { ...listener, role: 'admin' as const };
+      await expect(reprocessSeries(admin, { ...review, episode: episodes[26]!.id })).rejects.toMatchObject({ status: 404 });
+      enqueue.mockImplementationOnce(rows => rows.map((row: { id: string }) => row.id));
+      expect(await reprocessSeries(admin, { ...review, episode: collection!.id })).toEqual({ dispatched: 1 });
+      expect(enqueue.mock.lastCall![0]).toMatchObject([{ id: chapter!.id }]);
       for (const request of [target, review]) {
         enqueue.mockImplementationOnce(rows => rows.map((row: { id: string }) => row.id));
         expect(await reprocessSeries(admin, request)).toEqual({ dispatched: 25 });
@@ -421,6 +439,86 @@ it.skipIf(!url)('adds every eligible title in an official series once, including
       expect(await importOfficialSeries(selection, staff)).toEqual({ added: 1 });
       const savedProgress = await tx.select().from(schema.userTextProgress).where(eq(schema.userTextProgress.userId, staff));
       expect(savedProgress).toMatchObject([{ textId: first, pctRead: 100 }]);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
+
+it('only accepts positive season numbers on TV show and cartoon series', async () => {
+  const actor = { id: randomUUID(), role: 'admin' as const };
+  const defaults = { language: 'ru', seriesTitle: 'Orbit', mediaType: 'show', season: 1, start: 1 };
+  for (const invalid of [{ season: 0 }, { season: 1.5 }, { mediaType: 'book' }, { seriesTitle: null }]) {
+    const form = new FormData();
+    form.set('batch', JSON.stringify({ ...defaults, ...invalid, items: [{ kind: 'paste', title: 'Pilot' }] }));
+    form.set('body', 'Мы читаем.');
+    await expect(saveCatalogMedia(actor, form)).rejects.toMatchObject({ status: 400 });
+  }
+});
+
+it.skipIf(!url)('numbers episodes within each season and scopes vocabulary before paging', async () => {
+  if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)) {
+    throw new Error('Use a local test database');
+  }
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback seasons fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const reader = { id: randomUUID(), role: 'user' as const };
+      await tx.insert(schema.users).values({ ...reader, email: reader.id + '@example.invalid' });
+      const series = 'Show ' + randomUUID();
+      const common = { language: 'eu' as const, seriesTitle: series, mediaType: 'show' as const };
+      const episodes = await tx.insert(schema.texts).values(['First', 'Second', 'Special'].map((title, i) => ({
+        ...common, title, ownerId: reader.id, seriesPosition: i + 1, sourceType: 'txt' as const, status: 'ready' as const,
+      }))).returning();
+      const [word] = await tx.insert(schema.lemmas).values({
+        language: 'eu', script: 'Latn', headword: 'etxe', pos: 'NOUN', source: 'curator',
+      }).returning();
+      for (const [i, episode] of episodes.entries()) {
+        const [ch] = await tx.insert(schema.textChapters).values({ textId: episode.id, idx: 0, body: 'sample' }).returning();
+        await tx.insert(schema.textTokens).values(Array.from({ length: i + 1 }, (_, idx) => ({
+          chapterId: ch!.id, idx, surface: word!.headword, lemmaId: word!.id,
+        })));
+      }
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const assign = (index: number, season: number) => {
+        const form = new FormData();
+        form.set('batch', JSON.stringify({
+          ...common, season, start: 1, items: [{ kind: 'catalog', id: episodes[index]!.id, collection: false }],
+        }));
+        return saveCatalogMedia(reader, form, 'personal');
+      };
+      await tx.insert(schema.userTextProgress).values({ userId: reader.id, textId: episodes[0]!.id, pctRead: 100 });
+      await assign(1, 2);
+      await expect(assign(0, 2)).rejects.toMatchObject({ status: 409 });
+      await assign(0, 1);
+
+      const options = { language: common.language, mediaType: common.mediaType, series, limit: 1, offset: 0 };
+      const groups = await listSeries(options, { ownerId: reader.id });
+      expect(groups).toMatchObject({ totalCount: 1, cards: [{
+        count: 3, stats: { words: 6, uniqueWords: 1 }, reading: { season: 2, number: 1, textId: episodes[1]!.id },
+      }] });
+      const page = await listPersonalCatalog(reader.id, { ...options, season: 2, sort: 'position', query: 'Second' });
+      expect(page).toMatchObject({ seasons: [1, 2, null], totalCount: 1, cards: [{ season: 2, seriesPosition: 1 }] });
+      const params = new URLSearchParams({ series, media: 'show', language: 'eu', catalog: 'personal' });
+      expect((await libraryDetails(params, reader)).parts.map(p => p.title)).toEqual(['First', 'Second', 'Special']);
+      params.set('season', 'none');
+      expect((await libraryDetails(params, reader)).stats).toMatchObject({ words: 3 });
+      params.set('season', '2');
+      params.set('parts', '1');
+      const details = await libraryDetails(params, reader);
+      expect(details).toMatchObject({
+        seasons: [1, 2, null], count: 1, seriesCount: 3, stats: { words: 2, uniqueWords: 1 },
+        parts: [{ title: 'Second', season: 2, position: 1 }], query: { season: '2', parts: '1' },
+      });
+      const selected = await librarySelection(new URLSearchParams(details.query), reader);
+      expect(await libraryDeckRows(selected, reader.id)).toMatchObject([{ word: 'etxe', frequency: 2 }]);
+      for (const season of ['3', '-1', 'bogus']) {
+        params.set('season', season);
+        await expect(librarySelection(params, reader)).rejects.toMatchObject({ status: 404 });
+      }
       throw rollback;
     })).rejects.toBe(rollback);
   } finally {

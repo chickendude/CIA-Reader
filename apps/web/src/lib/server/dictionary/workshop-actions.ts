@@ -16,6 +16,9 @@ import {
 import { mergeStatus, processMergeJobs, queueMerge } from './merge-jobs';
 import { reviewQueue } from './relations';
 import { workshopQueue } from '$lib/server/dictionary/workshop-queue';
+import { reviewSelection, reviewSeries } from '$lib/server/texts/review-series';
+import { reviewSources } from '$lib/server/texts/book-review';
+import { mediaTypes } from '$lib/library/media';
 import { generateForms, listParadigmsForLemma, loadParadigm } from './paradigms';
 import { deleteLemma } from '$lib/server/dictionary/curator';
 import { HindiDictionaryError } from './hindi-runtime';
@@ -59,6 +62,9 @@ const workshopInput = (language: LanguageCode) =>
       action: z.literal('queue'),
       offset: z.number().int().nonnegative().default(0),
       book: id.nullable(),
+      series: id.optional(),
+      episode: id.optional(),
+      media: z.enum(mediaTypes).optional(),
       kind: z.enum(['', 'unresolved', 'missing-definition', 'ignored', 'stutter']),
       query,
       limit,
@@ -177,10 +183,20 @@ export async function workshopAction(language: LanguageCode, { request, locals }
         return json(await getWorkshopWord(await saveDraft(p.draft, actor.id, language), language));
       case 'preview':
         return json(await previewDraft(language, p.draft, p.inventory));
-      case 'queue':
-        return json(
-          await workshopQueue(actor.id, p.book, p.kind, p.query, p.limit, p.offset, language),
-        );
+      case 'queue': {
+        if ((p.series && p.book) || (p.episode && !p.series)) error(400, 'Invalid review filters');
+        let books: string[] | string | null = p.book;
+        if (p.series) {
+          const groups = await reviewSeries(actor, language);
+          const selection = reviewSelection(groups, p.series, p.episode ?? null);
+          if (!selection) error(404, 'Series or episode not found');
+          books = selection.textIds;
+        } else if (p.media && !p.book) {
+          const sources = await reviewSources(actor, language);
+          books = sources.books.filter(book => book.mediaType === p.media).map(book => book.id);
+        }
+        return json(await workshopQueue(actor.id, books, p.kind, p.query, p.limit, p.offset, language));
+      }
       case 'group':
         await groupUses(language, p.id, p.members, actor.id);
         return json(await getWorkshopWord(p.id, language));

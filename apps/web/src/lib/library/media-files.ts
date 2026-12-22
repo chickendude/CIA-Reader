@@ -3,6 +3,40 @@ import type { PdfUpload } from '$lib/pdf/render-client';
 
 export type MediaFile = PdfUpload & { kind: 'pdf' | 'file' };
 
+// Only use explicit episode markers. A year, language suffix or resolution
+// elsewhere in a subtitle filename should never become the episode number.
+function episodeMarker(name: string) {
+  const marker = /(?:^|[^a-z0-9])(?:s(?:eason)?[ ._-]*(\d+)[ ._-]*)?e(?:p(?:isode)?)?[ ._#-]*(\d+)(?![a-z0-9])/i.exec(name)
+    ?? /(?:^|[^a-z0-9])(\d{1,2})x(\d{1,4})(?![a-z0-9])/i.exec(name);
+  if (!marker) return null;
+  return { season: Number(marker[1]) || null, position: Number(marker[2]) };
+}
+
+export function filenameEpisodes(names: string[]) {
+  const markers = names.map(episodeMarker);
+  if (!markers.some(Boolean)) return null;
+  const positions = markers.map(marker => marker?.position ?? null);
+  const seen = new Set<number>();
+  let season: number | null = null;
+  let error = '';
+  for (const [i, marker] of markers.entries()) {
+    if (marker?.season && marker.season > 2147483647) {
+      error = 'Invalid season number in ' + names[i] + '.';
+    } else if (!marker || !marker.position || marker.position > 2147483647) {
+      error = 'Cannot read a positive episode number from ' + names[i] + '.';
+    } else if (marker.season && season && marker.season !== season) {
+      error = 'Choose files from one season at a time.';
+    } else if (seen.has(marker.position)) {
+      error = 'Episode ' + marker.position + ' appears more than once.';
+    } else {
+      season ??= marker.season;
+      seen.add(marker.position);
+    }
+    if (error) break;
+  }
+  return { positions, season, error };
+}
+
 export async function prepareMediaFiles(existing: MediaFile[], incoming: File[]): Promise<MediaFile[]> {
   const added: MediaFile[] = [];
   let bytes = existing.reduce((total, row) => total + row.file.size, 0);

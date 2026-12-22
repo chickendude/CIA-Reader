@@ -1,14 +1,21 @@
 import { getLanguage } from '@ciareader/shared-types';
+import type { MediaType } from '$lib/library/media';
 
 export type ReviewLanguage = 'hi' | 'ru';
+export type ReviewTarget = string | { textId: string; grouped: boolean; episode?: string; media?: MediaType };
 
 export function supportsContextReview(language?: string): language is ReviewLanguage {
   return language === 'hi' || language === 'ru';
 }
 
-export function reviewHref(language: ReviewLanguage, from: URL, textId?: string) {
+export function reviewHref(language: ReviewLanguage, from: URL, target?: ReviewTarget) {
   const params = new URLSearchParams({ returnTo: from.pathname + from.search + from.hash });
-  if (textId) params.set('textId', textId);
+  if (target && typeof target === 'object') {
+    if (target.textId) params.set('textId', target.textId);
+    if (target.grouped) params.set('view', 'series');
+    if (target.episode) params.set('episode', target.episode);
+    if (target.media) params.set('media', target.media);
+  } else if (target) params.set('textId', target);
   return `/moderation/${language === 'ru' ? 'russian' : 'hindi'}?${params}`;
 }
 

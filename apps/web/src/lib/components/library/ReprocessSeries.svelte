@@ -21,6 +21,7 @@
   let open = $state(false);
   let submitting = $state(false);
   const running = $derived(progress.remaining > 0);
+  const scope = $derived(target.episode ? seriesUnit(media, 1) : 'series');
   const label = $derived(running
     ? `Reprocessing ${progress.total - progress.remaining} of ${progress.total}`
     : 'Reprocess');
@@ -35,7 +36,7 @@
       });
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
-        throw new Error(detail?.message || 'Could not reprocess the series.');
+        throw new Error(detail?.message || `Could not reprocess the ${scope}.`);
       }
       const { dispatched } = await response.json();
       pushToast({
@@ -45,7 +46,7 @@
       open = false;
       await invalidateAll();
     } catch (error) {
-      pushToast({ kind: 'error', message: error instanceof Error ? error.message : 'Could not reprocess the series.' });
+      pushToast({ kind: 'error', message: error instanceof Error ? error.message : `Could not reprocess the ${scope}.` });
     } finally {
       submitting = false;
     }
@@ -65,8 +66,12 @@
 
 <!-- Move the host before opening the dialog so the focus trap keeps keyboard focus. -->
 <div use:portal>
-  <Modal {open} title="Reprocess series" onClose={() => open = false} width={440}>
-    Reprocess {count === 1 ? 'the' : 'all ' + count} {seriesUnit(media, count)} in “{title}”?
+  <Modal {open} title={'Reprocess ' + scope} onClose={() => open = false} width={440}>
+    {#if target.episode}
+      Reprocess “{title}”?
+    {:else}
+      Reprocess {count === 1 ? 'the' : 'all ' + count} {seriesUnit(media, count)} in “{title}”?
+    {/if}
     {#snippet footer()}
       <Button onclick={() => open = false}>Cancel</Button>
       <Button variant="primary" disabled={submitting || running || disabled} onclick={submit}>

@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import Button from '$lib/components/input/Button.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
+  import { searchKey } from '$lib/components/input/search-key';
   import CollectionTitles from '$lib/components/library/CollectionTitles.svelte';
   import type { PageData } from './$types';
 
@@ -20,19 +21,12 @@
   let open = $state(false);
   let active = $state(-1);
 
-  // Fold accents on Latin letters only. Other scripts use combining marks
-  // for vowels that distinguish one title from another.
-  function normalize(value: string) {
-    return value.trim().toLowerCase().normalize('NFD')
-      .replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').replace(/\s+/g, ' ');
-  }
-
   const indexed = $derived(collections.map((item) => ({
     item,
-    names: [item.title, item.englishTitle, item.romanizedTitle].map((name) => normalize(name ?? '')),
+    names: [item.title, item.englishTitle, item.romanizedTitle].map((name) => searchKey(name ?? '')),
   })));
   const options = $derived.by(() => {
-    const search = normalize(query);
+    const search = searchKey(query);
     const matches = indexed.filter(({ names }) => names.some((name) => name.includes(search)));
     // Enter should choose an exact title before a longer title containing it.
     if (search) matches.sort((a, b) => Number(b.names.includes(search)) - Number(a.names.includes(search)));

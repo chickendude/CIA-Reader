@@ -7,18 +7,19 @@ import { SENTENCE_END_RE } from '../texts/sentences';
 
 export async function workshopQueue(
   actor: string,
-  book: string | null,
+  selection: string | string[] | null,
   kind: string,
   query: string,
   limit: number,
   offset = 0,
   language: LanguageCode = 'hi',
 ) {
+  const textIds = typeof selection === 'string' ? [selection] : selection;
   const pattern = query.replace(/[\\%_]/g, '\\$&') + '%';
   const boundary = `${SENTENCE_END_RE.source}|\n[[:space:]]*\n`;
   const rows = await db.execute<ReviewItem & { total: number }>(sql`
     WITH books AS (SELECT id FROM texts WHERE language=${language} AND (owner_id=${actor} OR visibility='official')
-      AND (${book}::uuid IS NULL OR id=${book}::uuid)),
+      ${textIds ? sql`AND id=ANY(${sql.param(textIds)}::uuid[])` : sql``}),
     live AS MATERIALIZED (${liveTokenMatches(sql`SELECT id FROM books`)}),
     items AS (
       SELECT t.surface word,NULL::uuid id,CASE WHEN i.surface IS NULL THEN 'unresolved' ELSE 'ignored' END kind,

@@ -33,7 +33,7 @@ export function catalogTitles(scope: CatalogScope, language?: LanguageCode, user
         ${personal ? sql`coalesce(s.saved_at, texts.created_at)` : sql`texts.created_at`} AS created_at,
         NULL::int AS "chapterCount", coalesce(texts.owner_id = ${viewer ?? null}, false) AS "isOwner",
         s.user_id IS NOT NULL AS "isSaved",
-        texts.media_type AS "mediaType", texts.series_title AS "seriesTitle", texts.series_position AS "seriesPosition",
+        texts.media_type AS "mediaType", texts.series_title AS "seriesTitle", texts.series_position AS "seriesPosition", texts.season,
         NULL::text AS "englishTitle", NULL::text AS "romanizedTitle"
       FROM texts LEFT JOIN library_saves s ON s.text_id=texts.id AND s.user_id=${viewer ?? null}
       WHERE ${personal ? sql`((texts.owner_id=${viewer} AND ${NOT_A_LEGACY_COPY})
@@ -45,7 +45,7 @@ export function catalogTitles(scope: CatalogScope, language?: LanguageCode, user
         ${personal ? sql`coalesce(s.saved_at, c.created_at)` : sql`c.created_at`},
         (SELECT count(*)::int FROM collection_items ci WHERE ci.collection_id=c.id),
         coalesce(c.owner_id = ${viewer ?? null}, false), s.user_id IS NOT NULL,
-        c.media_type, c.series_title, c.series_position, c.english_title, c.romanized_title
+        c.media_type, c.series_title, c.series_position, c.season, c.english_title, c.romanized_title
       FROM collections c LEFT JOIN library_saves s ON s.collection_id=c.id AND s.user_id=${viewer ?? null}
       WHERE ${personal ? sql`(c.owner_id=${viewer} OR (c.visibility='official' AND s.user_id IS NOT NULL))`
         : sql`c.visibility='official'`} AND c.kind='chapter_book'

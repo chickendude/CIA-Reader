@@ -315,6 +315,11 @@ it.skipIf(!url)('keeps Russian context choices, counts and revisions independent
       expect(combined.nextAiChecks).toEqual([
         ...await reviewAiQueue(earlier!.id, actor, 'стали', 'uncertain'), ...initial.nextAiChecks,
       ]);
+      const episode = await reviewCatalog(actor, 'ru', earlier!.id, true, 0, 'стали', 'uncertain', textId);
+      expect(episode.selection).toMatchObject({ episodeId: textId, textIds: [textId], reprocess: { total: 1 } });
+      expect(episode.result).toMatchObject({ total: 2, nextAiChecks: initial.nextAiChecks, attentionCounts: { uncertain: 2 } });
+      await expect(reviewCatalog(actor, 'ru', textId, true, 0, '', 'uncertain', hidden!.id))
+        .rejects.toMatchObject({ status: 404 });
       await expect(reviewCatalog(actor, 'ru', hidden!.id, true, 0, '', 'uncertain')).rejects.toMatchObject({ status: 404 });
       await expect(reviewCatalog({ ...actor, role: 'user' }, 'ru', textId, true, 0, '', 'uncertain'))
         .rejects.toMatchObject({ status: 403 });

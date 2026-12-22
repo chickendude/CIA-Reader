@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { canEditDictionary } from '$lib/server/dictionary/permissions';
-import { reviewBooks } from '$lib/server/texts/book-review';
+import { reviewSources } from '$lib/server/texts/book-review';
 import { getWorkshopWord } from './workshop';
 import { z } from 'zod';
 import type { User } from '$lib/server/db/schema';
@@ -30,7 +30,9 @@ export async function loadWorkshop(
   const id = url.searchParams.get('id');
   if (id && !z.string().uuid().safeParse(id).success) error(404, 'Entry not found');
   const adapter = workshopAdapter(language);
-  const reports = adapter.listReports ? await adapter.listReports() : [];
+  const [reports, { books, groups }] = await Promise.all([
+    adapter.listReports?.() ?? [], reviewSources(user, language),
+  ]);
   return {
     language: getLanguage(language),
     browse: url.searchParams.get('view') !== 'review',
@@ -38,7 +40,11 @@ export async function loadWorkshop(
     offset: Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '', 10) || 0),
     stutterReview: Boolean(adapter.reviewStutter),
     reports,
-    books: await reviewBooks(user, language),
+    books,
+    series: groups.map(({ title, mediaType, parts, textIds }) => ({
+      id: textIds[0]!, label: title, mediaType,
+      parts: parts.map(({ id, label }) => ({ id, label, mediaType })),
+    })),
     initial: id ? await getWorkshopWord(id, language) : null,
     observed: url.searchParams.get('word')?.slice(0, 400) ?? '',
   };

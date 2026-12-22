@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { isSupportedLanguage } from '@ciareader/shared-types';
 import { eq } from 'drizzle-orm';
-import { mediaFilter, seriesParams, seriesDetailsHref } from '../../library/media.js';
+import { mediaFilter, seasonParam, seriesParams, seriesDetailsHref } from '../../library/media.js';
 import { seriesRange } from '../../library/series-range.js';
 import { canReadText } from '../auth/can-read.js';
 import { loadCollectionDetail, viewerHasCollectionShare } from '../collections.js';
@@ -48,11 +48,12 @@ export async function librarySelection(params: URLSearchParams, user: Viewer) {
       openHref: collection ? '/collections/' + id : '/reader/' + id,
       backHref: official ? '/library?tab=official' : owner ? '/library' : '/library?tab=shared',
       seriesHref: title.seriesTitle && (owner || official)
-        ? seriesDetailsHref(title.seriesTitle, title.mediaType, title.language, !official) : null,
-      seriesTitle: title.seriesTitle, parts: [] as SeriesPart[], count: parts.length, ...seriesMembers(parts),
+        ? seriesDetailsHref(title.seriesTitle, title.mediaType, title.language, !official, title.season ?? undefined) : null,
+      seriesTitle: title.seriesTitle, season: title.season, position: title.seriesPosition,
+      parts: [] as SeriesPart[], count: parts.length, ...seriesMembers(parts),
     };
   }
-  const { series, mediaType } = mediaFilter(params);
+  const { series, mediaType, season } = mediaFilter(params);
   const language = params.get('language');
   const catalog = params.get('catalog');
   if (!series || !mediaType || !language || !isSupportedLanguage(language) ||
@@ -64,16 +65,21 @@ export async function librarySelection(params: URLSearchParams, user: Viewer) {
   }, personal ? { ownerId: user!.id } : 'official')).cards;
   if (!group) error(404, 'Series not found');
   const title = group.seriesTitle;
-  const positions = group.parts.map(part => part.position);
+  const seasons = [...new Set(group.parts.map(part => part.season))];
+  if (params.has('season') && (season === undefined || !seasons.includes(season)))
+    error(404, 'Season not found');
+  const seasonParts = season === undefined ? group.parts : group.parts.filter(part => part.season === season);
+  const positions = seasonParts.map(part => part.position);
   const range = params.get('parts')?.trim() ?? '';
   const result = seriesRange(range, positions);
   if (result.error) error(400, result.error);
-  const parts = group.parts.filter(part => result.selected.has(part.position));
+  const parts = seasonParts.filter(part => result.selected.has(part.position));
   const query: Record<string, string> = seriesParams(title, mediaType, language, personal);
+  if (season !== undefined) query.season = seasonParam(season);
   if (range) query.parts = range;
   const base = personal ? '/library?tab=your' : '/official?language=' + language;
   return {
-    id: null, query, range, positions, reprocess: group.reprocess,
+    id: null, query, range, positions, season, seasons, seriesCount: group.parts.length, reprocess: group.reprocess,
     kind: 'series' as const, title, language, mediaType, seriesHref: null, seriesTitle: null,
     backHref: base + '&view=series',
     parts, count: parts.length, ...seriesMembers(parts),
@@ -95,8 +101,8 @@ export async function libraryDetails(params: URLSearchParams, user: Viewer) {
   ]);
   return {
     ...info, stats: stats[0] ?? null, books, bands, offset, limit,
-    parts: page.map(({ id, title, position, visibility, collection, failed, pending }, i) => ({
-      id, title, position, visibility, collection, failed, pending, stats: stats[i + 1] ?? null,
+    parts: page.map(({ id, title, position, season, visibility, collection, failed, pending }, i) => ({
+      id, title, position, season, visibility, collection, failed, pending, stats: stats[i + 1] ?? null,
     })),
   };
 }

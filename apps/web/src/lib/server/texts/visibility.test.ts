@@ -105,7 +105,7 @@ describe('setTextVisibility', () => {
     chain.returning.mockReturnValueOnce([{ id: 'tx-1', ownerId: ADMIN.id, visibility: 'private' }]);
     await setTextVisibility({ textId: 'tx-1', actor: ADMIN, next: 'private' });
     expect(chain.set).toHaveBeenCalledWith(expect.objectContaining({
-      visibility: 'private', ownerId: ADMIN.id, seriesTitle: null, seriesPosition: null,
+      visibility: 'private', ownerId: ADMIN.id, seriesTitle: null, seriesPosition: null, season: null,
     }));
   });
 

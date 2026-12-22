@@ -10,7 +10,7 @@ it('shows the reanalysis notice only to staff viewing an outdated analysis', asy
   const data: PageData = {
     user: null, currentLanguage: 'hi', availableLanguages: [], addableLanguages: [],
     book: {
-      mediaType: 'book', seriesTitle: null, seriesPosition: null,
+      mediaType: 'book', seriesTitle: null, seriesPosition: null, season: null,
       id: 'book', title: 'Test book', language: 'hi', staffOnly: false, status: 'ready',
       chapters: 1, words: 10, uniqueWords: 5, unresolved: 0, unparsedWords: 0,
       knownWords: 0, learningWords: 0, knownHeadwords: 0, learningHeadwords: 0,

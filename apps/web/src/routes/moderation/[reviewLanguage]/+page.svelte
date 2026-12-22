@@ -5,7 +5,10 @@
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
-  import { mediaLabels, seriesUnit } from '$lib/library/media';
+  import { page } from '$app/state';
+  import { mediaTypes, seriesUnit, type MediaType } from '$lib/library/media';
+  import ReviewPicker from '$lib/components/dictionary/ReviewPicker.svelte';
+  import ReviewMediaFilter from '$lib/components/dictionary/ReviewMediaFilter.svelte';
   import FilterDropdown from '$lib/components/input/FilterDropdown.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
   import { reviewStatusLabels, reviewFilters, type ReviewFilter } from '$lib/dictionary/review-status';
@@ -30,14 +33,26 @@
   const books = $derived(new Map(data.books.map(b => [b.id, b])));
   const anchor = $derived(data.result?.book.id ?? '');
   const book = $derived(data.grouped ? undefined : books.get(anchor));
-  const series = $derived(data.series.find(s => s.textIds.includes(anchor)));
+  const series = $derived(data.series.find(s => s.id === anchor));
+  const selection = $derived(data.selection);
+  const episodeId = $derived(selection?.episodeId ?? null);
+  const unit = $derived(series ? seriesUnit(series.mediaType, 1) : 'episode');
+  const partLabel = $derived(unit[0]!.toUpperCase() + unit.slice(1));
+  const partByText = $derived(new Map(selection?.parts.flatMap(part => part.textIds.map(id => [id, part.id] as const))));
   const scope = $derived(data.grouped ? 'Series' : 'Title');
+  const sources = $derived(data.grouped ? data.series : data.books);
+  const media = $derived(mediaTypes.find(type => type === page.url.searchParams.get('media')
+    && type === (data.grouped ? series : book)?.mediaType));
+  const choices = $derived(sources.filter(item => !media || item.mediaType === media).map(item => ({
+    ...item, label: 'count' in item
+      ? item.title + ' (' + item.count + ' ' + seriesUnit(item.mediaType, item.count) + ')' : item.label,
+  })));
 
   let processingBook = $state(false);
-  const processingSeries = $derived(data.grouped && !!series?.reprocess?.remaining);
+  const processingSeries = $derived(!!selection?.reprocess?.remaining);
   const reprocessing = $derived(processingBook || processingSeries);
   $effect(() => {
-    if (!data.grouped || !series?.reprocess?.remaining) return;
+    if (!selection?.reprocess?.remaining) return;
     const timer = setTimeout(() => void invalidateAll(), 6000);
     return () => clearTimeout(timer);
   });
@@ -88,21 +103,37 @@
     return () => window.removeEventListener('context-choice-changed', refresh);
   });
 
-  function link(status: ReviewFilter = data.status, textId = anchor, offset = 0, grouped = data.grouped) {
+  function link({
+    status = data.status, textId = anchor, offset = 0, grouped = data.grouped, episode = episodeId, type = media,
+  }: { status?: ReviewFilter; textId?: string; offset?: number; grouped?: boolean; episode?: string | null; type?: MediaType | null } = {}) {
     const params = new URLSearchParams({ textId, returnTo: data.destination.href });
     if (grouped) params.set('view', 'series');
+    if (grouped && episode) params.set('episode', episode);
+    if (type) params.set('media', type);
     if (status !== 'attention' || language === 'ru') params.set('status', status);
     if (word) params.set('q', word);
     if (offset) params.set('offset', String(offset));
     return `?${params}`;
   }
 
-  async function changeView(grouped: boolean) {
+  async function changeFilter(url: string) {
     clearTimeout(timer);
     const version = ++searchVersion;
-    const id = grouped && !series ? data.series[0]?.textIds[0] : anchor;
-    await goto(link(data.status, id, 0, grouped), { keepFocus: true, noScroll: true });
+    await goto(url, { keepFocus: true, noScroll: true });
     if (version === searchVersion) draft = null;
+  }
+
+  function changeView(grouped: boolean) {
+    const first = data.series.find(item => !media || item.mediaType === media) ?? data.series[0];
+    const textId = grouped && !series ? first?.id
+      : episodeId && !selection?.textIds.includes(anchor) ? selection?.textIds[0] : anchor;
+    return changeFilter(link({ textId, grouped, type: grouped && !series && first?.mediaType !== media ? null : media }));
+  }
+
+  function changeMedia(type?: MediaType) {
+    const keep = !type || (data.grouped ? series : book)?.mediaType === type;
+    const textId = keep ? anchor : sources.find(item => item.mediaType === type)?.id;
+    return changeFilter(link({ type: type ?? null, textId, episode: keep ? episodeId : null }));
   }
 
   function queueSearch(value: string) {
@@ -125,7 +156,7 @@
     try {
       // Fetch one title at a time so a large series can start immediately
       // and Stop does not have to wait for every episode to be indexed.
-      const ids = all && data.grouped && series ? series.textIds : [anchor];
+      const ids = all && selection ? selection.textIds : [anchor];
       const params = new URLSearchParams({ status: data.status, q: data.query });
       for (const [index, id] of ids.entries()) {
         if (stopping) break;
@@ -184,7 +215,8 @@
   </div>
 
   {#if data.result}
-    <div class="filters">
+    <ReviewMediaFilter items={sources} value={media} onChange={changeMedia} />
+    <div class="filters" class:grouped={data.grouped}>
       {#if data.series.length}
         <SegmentedControl
           label="Review scope"
@@ -194,24 +226,17 @@
         />
       {/if}
       <div class="field book-field"><span>{scope}</span>
-        {#if data.grouped}
-          <FilterDropdown label={scope} value={anchor} options={data.series.map(group => {
-            const id = group === series ? anchor : group.textIds[0]!;
-            const unit = seriesUnit(group.mediaType, group.count);
-            const type = group.mediaType === 'show' || group.mediaType === 'cartoon' ? ' (' + mediaLabels[group.mediaType][0] + ')' : '';
-            return {
-              value: id, href: link(data.status, id),
-              label: group.title + (group.official ? ' (Official)' : ''),
-              detail: `${group.count} ${unit}${type}`,
-            };
-          })} />
-        {:else}
-          <FilterDropdown label={scope} value={anchor} options={data.books.map(book => ({
-            value: book.id, label: book.title + (book.visibility === 'official' ? ' (Official)' : ''),
-            href: link(data.status, book.id),
-          }))} />
-        {/if}
+        <ReviewPicker label={scope} value={anchor} {choices}
+          onChange={textId => changeFilter(link({ textId, episode: null }))} />
       </div>
+      {#if selection && series}
+        <div class="field book-field"><span>{partLabel}</span>
+          <ReviewPicker label={partLabel} value={episodeId ?? ''} placeholder={'All ' + seriesUnit(series.mediaType, 2)}
+            clearLabel={'Clear ' + unit}
+            choices={selection.parts.map(part => ({ ...part, mediaType: series!.mediaType }))}
+            onChange={episode => changeFilter(link({ episode: episode || null }))} />
+        </div>
+      {/if}
       <label class="field">Word
         <TextField type="search" lang={language} name="q" maxlength={200} value={word}
           oninput={event => queueSearch(event.currentTarget.value)}
@@ -223,7 +248,7 @@
           value: status, label: reviewStatusLabels[status],
           detail: counts ? (counts[status] ?? 0).toLocaleString()
             : status === data.status && total != null ? total.toLocaleString() : streamed === null ? undefined : '…',
-          href: link(status),
+          href: link({ status }),
         }))} />
       </div>
     </div>
@@ -233,19 +258,20 @@
         <Button disabled={reprocessing || busy} onclick={reprocess}>
           {reprocessing ? 'Reprocessing…' : 'Reprocess book'}
         </Button>
-      {:else if data.grouped && series?.reprocess?.total}
-        <ReprocessSeries title={series.title} media={series.mediaType} count={series.count}
-          progress={series.reprocess} target={{ review: anchor, language }} disabled={busy} />
+      {:else if series && selection?.reprocess?.total}
+        <ReprocessSeries title={selection.title} media={series.mediaType} count={episodeId ? 1 : series.count}
+          progress={selection.reprocess} target={{ review: anchor, language, ...(episodeId && { episode: episodeId }) }} disabled={busy} />
       {/if}
       {#if data.result.stale && !reprocessing}
-        <span role="status">{data.grouped ? 'Some titles need reprocessing.' : 'This book needs reprocessing.'}</span>
+        <span role="status">{episodeId ? `This ${unit} needs reprocessing.`
+          : data.grouped ? 'Some titles need reprocessing.' : 'This book needs reprocessing.'}</span>
       {/if}
       {#if rows.length}
         <Button disabled={busy || reprocessing || !data.aiConfigured || nextChecks.length === 0} onclick={() => void runAi(false)}>
           AI check next {nextChecks.length}
         </Button>
         <Button disabled={busy || reprocessing || !data.aiConfigured || !data.result.hasAiAlternatives} onclick={() => void runAi(true)}>
-          {data.grouped ? 'AI check full series' : 'AI check all'}
+          {episodeId ? 'AI check ' + unit : data.grouped ? 'AI check full series' : 'AI check all'}
         </Button>
         {#if busy}
           <Button disabled={stopping} onclick={() => stopping = true}>{stopping ? 'Stopping…' : 'Stop'}</Button>
@@ -267,7 +293,8 @@
           <a href={readerChapterHref(textId, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
         {#if data.grouped}
-          <a class="source" dir="auto" href={link(data.status, textId, 0, false)}>{books.get(textId)?.title}</a>
+          <a class="source" dir="auto" href={episodeId ? link({ textId, grouped: false })
+            : link({ episode: partByText.get(textId) })}>{books.get(textId)?.title}</a>
         {/if}
         <p class="sentence" lang={language}>{context.before}<mark>{context.match}</mark>{context.after}</p>
         {#if reason}<p class="review-note"><strong>Saved review note</strong> {reason}</p>{/if}
@@ -294,7 +321,7 @@
         {/if}
       </article>
     {/each}
-    <Pagination offset={data.result.offset} limit={20} {total} hasNext={data.result.hasNext} hrefFor={(offset) => link(data.status, anchor, offset)} />
+    <Pagination offset={data.result.offset} limit={20} {total} hasNext={data.result.hasNext} hrefFor={(offset) => link({ offset })} />
   {:else}<p>No {data.language.displayName} {data.grouped ? 'series' : 'titles'} are available for review.</p>{/if}
 </div>
 </PageLayout>
@@ -314,7 +341,12 @@
   }
   .filters :global(.segments span) { display: grid; min-height: 2.125rem; box-sizing: border-box; place-items: center; }
   .field { flex: 1 1 11rem; display: grid; gap: .25rem; min-width: 0; color: var(--ink-2); font-size: .85rem; }
-  .book-field { flex: 2 1 17rem; --filter-menu-width: max-content; }
+  .book-field { flex: 2 1 17rem; }
+  .review-page :global([aria-label="Media type"]) { margin-block-end: .75rem; }
+  @media (min-width: 44.01rem) {
+    .filters.grouped { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); }
+    .grouped label { grid-column: 2; }
+  }
   .source { display: inline-block; margin-top: .35rem; color: var(--ink-2); font-size: .85rem; overflow-wrap: anywhere; }
   @media (max-width: 44rem) {
     .book-field { flex-basis: 100%; }

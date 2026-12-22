@@ -1,10 +1,13 @@
 <script lang="ts">
   import { grammarLabel } from '$lib/dictionary/grammar';
+  import { mediaTypes, seriesUnit } from '$lib/library/media';
   import EnglishLoanFlag from './EnglishLoanFlag.svelte';
   import { formatHeadwords } from '$lib/dictionary/headwords';
   import { readerChapterHref } from '$lib/components/reader/url-anchor.js';
   import { numberedMeanings } from '$lib/dictionary/meanings';
   import Pagination from '$lib/components/input/Pagination.svelte';
+  import ReviewPicker from './ReviewPicker.svelte';
+  import ReviewMediaFilter from './ReviewMediaFilter.svelte';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { page } from '$app/state';
@@ -46,6 +49,12 @@
     offset = $state(untrack(() => data.offset)),
     refresh = $state(0);
   let reviewLinks = $state(untrack(() => page.url.searchParams.has('relations')));
+  // Shallow history updates leave page.url at the last full navigation.
+  // Keep the latest filters together until the next navigation replaces them.
+  let listUrl: URL = $derived(page.url);
+  export function currentUrl() {
+    return listUrl;
+  }
   const limit = 40;
   const bookPreference = $derived(`parhiba.${profile.preferenceKey ?? language}.reviewBook.${page.data.user?.id}`);
   const kindPreference = $derived(`parhiba.${profile.preferenceKey ?? language}.reviewKind.${page.data.user?.id}`);
@@ -67,20 +76,42 @@
       rememberedKind = null;
     }
   });
-  const book = $derived.by(() => {
-    const requested = page.url.searchParams.get('textId') ?? rememberedBook;
-    return data.books.find((item) => item.id === requested)?.id ?? '';
+  const scope = $derived.by(() => {
+    const params = listUrl.searchParams;
+    if (params.has('textId') || params.has('series') || params.has('media')) return params;
+    // Older preferences contain just a book ID. Series selections need both filters.
+    return rememberedBook.includes('=')
+      ? new URLSearchParams(rememberedBook) : new URLSearchParams({ textId: rememberedBook });
   });
+  const media = $derived(mediaTypes.find(type => type === scope.get('media') && data.books.some(b => b.mediaType === type)));
+  const groups = $derived(media ? data.series.filter(group => group.mediaType === media) : data.series);
+  const books = $derived(media ? data.books.filter(b => b.mediaType === media) : data.books);
+  const series = $derived(groups.find(group => group.id === scope.get('series')));
+  const episode = $derived(series?.parts.find(part => part.id === scope.get('episode')));
+  const book = $derived(series ? '' : books.find(item => item.id === scope.get('textId'))?.id ?? '');
 
   const kind = $derived.by(() => {
-    const requested = page.url.searchParams.get('kind') ?? rememberedKind;
+    const requested = listUrl.searchParams.get('kind') ?? rememberedKind;
     return reviewTypes.find(type => type.value === requested)?.value ?? '';
   });
 
-  function updateListUrl(id?: string) {
-    const url = new URL(page.url);
-    if (tab === 'review') url.searchParams.set('view', 'review');
-    else url.searchParams.delete('view');
+  function reviewFilters() {
+    const params = new URLSearchParams();
+    if (media) params.set('media', media);
+    if (series) params.set('series', series.id);
+    else params.set('textId', book);
+    if (episode) params.set('episode', episode.id);
+    return params;
+  }
+
+  function updateListUrl(id?: string, filters = reviewFilters(), reviewKind = kind) {
+    const url = new URL(listUrl);
+    if (tab === 'review') {
+      url.searchParams.set('view', 'review');
+      for (const key of ['media', 'series', 'episode', 'textId']) url.searchParams.delete(key);
+      for (const [key, value] of filters) url.searchParams.set(key, value);
+      url.searchParams.set('kind', reviewKind);
+    } else url.searchParams.delete('view');
     if (reviewLinks) url.searchParams.set('relations', '1');
     else url.searchParams.delete('relations');
     if (query) url.searchParams.set('q', query);
@@ -90,6 +121,7 @@
     if (id) url.searchParams.set('id', id);
     else url.searchParams.delete('id');
     url.searchParams.delete('word');
+    listUrl = url;
     replaceState(url, page.state);
   }
 
@@ -106,22 +138,29 @@
     }
   });
 
-  function selectFilter(param: 'textId' | 'kind', selected: string) {
-    const url = new URL(page.url);
-    url.searchParams.set(param, selected);
-    url.searchParams.set('view', 'review');
-    url.searchParams.delete('offset');
-    url.searchParams.delete('id');
-    replaceState(url, page.state);
+  function selectFilter(param: 'textId' | 'series' | 'episode' | 'kind' | 'media', selected: string) {
+    const filters = reviewFilters();
+    if (param === 'media' || param === 'series') {
+      filters.delete('episode');
+      filters.delete('series');
+      filters.set('textId', '');
+    }
+    if (param === 'series' && selected) filters.delete('textId');
+    if (param !== 'kind') {
+      if (selected || param === 'textId') filters.set(param, selected);
+      else filters.delete(param);
+    }
     offset = 0;
+    updateListUrl(undefined, filters, param === 'kind' ? selected : kind);
     if (active) {
       remember();
       clearSelection();
     }
-    if (param === 'textId') rememberedBook = selected;
-    else rememberedKind = selected;
+    if (param === 'kind') rememberedKind = selected;
+    else rememberedBook = filters.toString();
     try {
-      localStorage.setItem(param === 'textId' ? bookPreference : kindPreference, selected);
+      if (param === 'kind') localStorage.setItem(kindPreference, selected);
+      else localStorage.setItem(bookPreference, rememberedBook);
     } catch {
       message = 'Your browser could not save this filter for next time.';
     }
@@ -209,8 +248,9 @@
       if (ticket === selection) openingManually = false;
     }
   }
-  export function selectedReviewBook() {
-    return book;
+  export function selectedReviewScope() {
+    const textId = series?.id ?? (book || (media && books[0]?.id) || '');
+    return { textId, grouped: !!series, episode: episode?.id, media };
   }
 
   export function previewSelection() {
@@ -341,6 +381,9 @@
     const view = tab,
       q = query,
       b = book,
+      mediaType = media,
+      seriesId = series?.id,
+      episodeId = episode?.id,
       k = kind,
       start = offset;
     // Track explicit refreshes alongside the search filters.
@@ -358,7 +401,8 @@
         } else {
           const result = await workshop<{ rows: ReviewItem[]; total: number }>(
             'queue',
-            { query: q, book: b || null, kind: k, limit: limit + 1, offset: start },
+            { query: q, book: b || null, media: mediaType, series: seriesId, episode: episodeId,
+              kind: k, limit: limit + 1, offset: start },
             ctrl.signal,
           );
           if (ctrl.signal.aborted) return;
@@ -405,14 +449,20 @@
           >{/each}
       </nav>
       {#if tab === 'review'}
-        <select
-          aria-label="Review book"
-          value={book}
-          onchange={(event) => selectFilter('textId', event.currentTarget.value)}
-          ><option value="">All books</option>{#each data.books as b}<option value={b.id}
-              >{b.title}</option
-            >{/each}</select
-        >
+        <ReviewMediaFilter items={data.books} value={media} onChange={type => selectFilter('media', type ?? '')} />
+        {#if groups.length}
+          <ReviewPicker label="Review series" choices={groups} value={series?.id ?? ''} placeholder="All series"
+            clearLabel="Clear series" onChange={value => selectFilter('series', value)} />
+        {/if}
+        {#if series}
+          <ReviewPicker label={'Review ' + seriesUnit(series.mediaType, 1)} choices={series.parts}
+            value={episode?.id ?? ''} placeholder={'All ' + seriesUnit(series.mediaType, 2)}
+            clearLabel={'Clear ' + seriesUnit(series.mediaType, 1)}
+            onChange={value => selectFilter('episode', value)} />
+        {:else}
+          <ReviewPicker label="Review book" choices={books} value={book} placeholder="All titles"
+            clearLabel="Clear title" onChange={value => selectFilter('textId', value)} />
+        {/if}
         <select
           aria-label="Review type"
           value={kind}
@@ -498,7 +548,7 @@
               <select aria-label="Example book" bind:value={sampleBook} title={reviewBook?.title}>
                 {#each active.samples as example}
                   <option value={example.book}>
-                    {data.books.find((b) => b.id === example.book)?.title} ({example.count})
+                    {data.books.find((b) => b.id === example.book)?.label} ({example.count})
                   </option>
                 {/each}
               </select>

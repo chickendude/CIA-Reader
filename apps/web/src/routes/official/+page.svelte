@@ -22,6 +22,7 @@
   {@render heading()}
   <LibraryCatalog
     cards={data.page.cards}
+    seasons={data.page.seasons}
     series={data.seriesPage?.cards}
     total={data.page.totalCount}
     limit={data.page.limit}

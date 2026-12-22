@@ -1064,6 +1064,7 @@ function mediaColumns() {
   return {
     mediaType: mediaType('media_type').notNull().default('book'),
     seriesTitle: text('series_title'),
+    season: integer('season'),
     seriesPosition: integer('series_position'),
   };
 }

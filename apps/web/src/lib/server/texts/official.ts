@@ -19,6 +19,7 @@ export class OfficialBookError extends Error {
 export async function getOfficialBookMetadata(textId: string) {
   const [text] = await db.select({ id: schema.texts.id, title: schema.texts.title, ownerId: schema.texts.ownerId,
     mediaType: schema.texts.mediaType, seriesTitle: schema.texts.seriesTitle, seriesPosition: schema.texts.seriesPosition,
+    season: schema.texts.season,
     language: schema.texts.language, staffOnly: schema.texts.staffOnly, status: schema.texts.status })
     .from(schema.texts).where(and(eq(schema.texts.id, textId), eq(schema.texts.visibility, 'official'))).limit(1);
   return text ?? null;

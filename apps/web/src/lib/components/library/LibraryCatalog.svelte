@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { onDestroy, type ComponentProps, type Snippet } from 'svelte';
   import { LANGUAGES, isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
-  import { seriesParams, seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
+  import { episodeLabel, seasonParam, seriesParams, seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
   import type { User } from '$lib/server/db/schema';
   import type { CoverageSort, LibraryGridCard, SeriesCard, SortDirection } from '$lib/server/texts/library';
   import type { BookWordStats } from '$lib/server/texts/book-stats';
@@ -20,11 +20,13 @@
   import MediaMark from './MediaMark.svelte';
   import BookActions from './BookActions.svelte';
   import BookMetrics from './BookMetrics.svelte';
+  import SeasonFilter from './SeasonFilter.svelte';
   import MediaEditor from './MediaEditor.svelte';
 
   let {
     cards,
     series,
+    seasons,
     total,
     offset,
     limit,
@@ -40,6 +42,7 @@
   }: {
     cards: LibraryGridCard[];
     series?: SeriesCard[];
+    seasons: (number | null)[];
     total: number;
     offset: number;
     limit: number;
@@ -90,6 +93,7 @@
     const url = new URL(page.url);
     if (personal) url.searchParams.set('tab', 'your');
     url.searchParams.delete('offset');
+    if ('series' in changes) url.searchParams.delete('season');
     // Include edits even when another filter is used before the search timer fires.
     if (draft !== null) changes = { q: draft.trim(), ...changes };
     if (sort === 'position' && 'series' in changes && !changes.series) {
@@ -102,12 +106,13 @@
     return url.pathname + url.search;
   }
 
-  function seriesHref(name: string, type: MediaType, code: string) {
+  function seriesHref(name: string, type: MediaType, code: string, season?: number) {
     if (!personal && !publicPage && code !== language) {
-      return '/official?' + new URLSearchParams({ language: code, media: type, series: name });
+      return '/official?' + new URLSearchParams({ language: code, media: type, series: name, ...(season && { season: String(season) }) });
     }
     return href({
       series: name,
+      season: seasonParam(season),
       sort: undefined,
       dir: undefined,
       media: type,
@@ -122,13 +127,14 @@
       language: language ?? currentLanguage ?? 'hi',
       mediaType: filters.mediaType ?? 'book',
       seriesTitle: filters.series,
+      season: filters.season,
     };
   }
 
-  async function saved(code: LanguageCode, type: MediaType, name: string | null) {
+  async function saved(code: LanguageCode, type: MediaType, name: string | null, season: number | null) {
     editor = undefined;
     const dest = name
-      ? seriesHref(name, type, code)
+      ? seriesHref(name, type, code, season ?? undefined)
       : !personal && !publicPage && code !== language
         ? '/official?' + new URLSearchParams({ language: code, media: type, sort: 'recent' })
         : href({
@@ -260,8 +266,9 @@
   {#if filters.series}
     <h2 dir="auto">{filters.series}</h2>
     {#if filters.mediaType && language}
-      <DetailsLink href={seriesDetailsHref(filters.series, filters.mediaType, language, personal)} title={filters.series} />
+      <DetailsLink href={seriesDetailsHref(filters.series, filters.mediaType, language, personal, filters.season)} title={filters.series} />
     {/if}
+    <SeasonFilter {seasons} value={filters.season} onChange={season => updateFilters({ season })} />
     <a href={href({ series: undefined, view: 'series', q: undefined })}>All series</a>
   {/if}
   <span>{total.toLocaleString('en')} {series ? 'series' : total === 1 ? 'title' : 'titles'}</span>
@@ -288,7 +295,11 @@
               {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
               {#if reading}
                 {@const unit = group.mediaType === 'book' ? 'Book' : seriesUnit(group.mediaType, 1)}
-                <span class="part">{unit} {reading.number}{reading.number <= group.count ? ' of ' + group.count : ''}</span>
+                {#if reading.season}
+                  <span class="part">{episodeLabel(reading.season, reading.number)}</span>
+                {:else}
+                  <span class="part">{unit} {reading.number}{reading.number <= group.count ? ' of ' + group.count : ''}</span>
+                {/if}
               {:else}
                 <span>{group.count} {seriesUnit(group.mediaType, group.count)}</span>
               {/if}
@@ -353,8 +364,8 @@
             {#if card.status && card.status !== 'ready'}<span>{card.status}</span>{/if}
           </div>
           {#if card.seriesTitle}
-            <a class="series" href={seriesHref(card.seriesTitle, media, card.language)}>
-              <bdi>{card.seriesTitle}</bdi> <span>#{card.seriesPosition}</span>
+            <a class="series" href={seriesHref(card.seriesTitle, media, card.language, card.season ?? undefined)}>
+              <bdi>{card.seriesTitle}</bdi> <span>{card.season && card.seriesPosition ? episodeLabel(card.season, card.seriesPosition) : '#' + card.seriesPosition}</span>
             </a>
           {/if}
           {#if progress && signedIn}<small>{progress[card.id] ?? 0}% read</small>{/if}
@@ -624,6 +635,7 @@
     margin-top: 0.45rem;
   }
   .series span {
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   small {

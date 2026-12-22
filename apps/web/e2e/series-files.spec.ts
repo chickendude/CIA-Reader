@@ -166,3 +166,138 @@ test('numbers uploaded files by series position and keeps individual edits when 
     }
   }
 });
+
+test('adds seasons to one cartoon and switches between season and series statistics', async ({ page, request }) => {
+  const series = 'Cartoon ' + randomUUID();
+  const api = '/api/v1/library/media?scope=personal';
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/library', { waitUntil: 'networkidle' });
+  const dialog = page.getByRole('dialog');
+  const season = dialog.getByRole('spinbutton', { name: 'Season' });
+  const picker = page.getByRole('combobox', { name: 'Season' });
+  const cards = page.getByRole('article');
+  try {
+    for (const n of [1, 2, 3]) {
+      await page.getByRole('button', { name: n === 1 ? 'Add media' : 'Add to series' }).press('Enter');
+      if (n === 1) {
+        await dialog.getByRole('radio', { name: 'Series' }).check();
+        await expect(season).toHaveCount(0);
+        await dialog.getByLabel('Media type').selectOption('cartoon');
+        await dialog.getByLabel('Series name').fill(series);
+      } else {
+        await expect(season).toHaveValue(String(n - 1));
+        await expect(dialog.getByLabel('Position')).toHaveValue('3');
+      }
+      await season.fill(String(n));
+      await dialog.locator('input[type=file]').setInputFiles(['A', 'B'].map(letter => ({
+        name: letter + n + '.txt', mimeType: 'text/plain', buffer: Buffer.from('एक कहानी'),
+      })));
+      await expect(dialog.getByLabel('Start at')).toHaveValue('1');
+      await dialog.getByRole('button', { name: 'Add 2 titles' }).press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(picker).toHaveValue(String(n));
+      await expect(cards.getByRole('heading')).toHaveText(['A' + n, 'B' + n]);
+    }
+    await cards.first().getByRole('button', { name: 'Actions for A3' }).press('Enter');
+    await cards.first().getByRole('button', { name: 'Edit' }).press('Enter');
+    await expect(season).toHaveValue('3');
+    await season.fill('1');
+    await expect(dialog.getByLabel('Position')).toHaveValue('3');
+    await season.fill('3');
+    await expect(dialog.getByLabel('Position')).toHaveValue('1');
+    await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
+    await picker.press('Home');
+    await expect(cards).toHaveCount(6);
+    await expect(cards.locator('.series span')).toHaveText(['S1 E1', 'S1 E2', 'S2 E1', 'S2 E2', 'S3 E1', 'S3 E2']);
+    await page.getByRole('link', { name: 'Details for ' + series }).press('Enter');
+    const overview = page.getByRole('region', { name: 'Series statistics' });
+    await expect(overview).toContainText('6 episodes');
+    await picker.selectOption('2');
+    await expect(overview).toContainText('2 episodes');
+    const rows = page.getByRole('table').locator('.row-link');
+    await expect(rows).toHaveText(['A2', 'B2']);
+    await overview.getByRole('textbox', { name: 'Episodes' }).fill('1');
+    await expect(rows).toHaveText(['A2']);
+    await page.reload({ waitUntil: 'networkidle' });
+    await expect(picker).toHaveValue('2');
+    await expect(rows).toHaveText(['A2']);
+    await picker.press('ArrowDown');
+    await expect(rows).toHaveText(['A3', 'B3']);
+    await expect(picker).toBeFocused();
+    await expect(overview.getByRole('textbox', { name: 'Episodes' })).toHaveValue('');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  } finally {
+    const choices = await (await request.get(api + '&language=hi')).json();
+    for (const item of choices) {
+      if (item.seriesTitle === series) await expect(await request.delete('/api/v1/texts/' + item.id)).toBeOK();
+    }
+  }
+});
+
+test('keeps gaps from subtitle filenames in both episode titles and saved positions', async ({ page, request }) => {
+  const series = 'Cartoon ' + randomUUID();
+  const api = '/api/v1/library/media?scope=personal&language=hi';
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/library', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Add media' }).press('Enter');
+  const dialog = page.getByRole('dialog');
+  const upload = (numbers: number[], season = 1) => dialog.locator('input[type=file]').setInputFiles(numbers.map(n => ({
+    name: 'Pokemon - S0' + season + 'E' + n + '.hi.srt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nएक कहानी'),
+  })));
+  await dialog.getByLabel('Media type').selectOption('cartoon');
+  await dialog.getByRole('radio', { name: 'Series' }).check();
+  await dialog.getByLabel('Series name').fill(series);
+  const previews = dialog.locator('.preview');
+  const fromNames = dialog.getByRole('radio', { name: 'From filenames' });
+  const numbered = dialog.getByRole('radio', { name: 'Numbered titles' });
+  try {
+    await upload([21, 18, 20]);
+    await expect(dialog.getByLabel('Season', { exact: true })).toHaveValue('1');
+    await expect(fromNames).toBeChecked();
+    await numbered.check();
+    await expect(previews).toHaveText([
+      'Episode 18 Pokemon - S01E18.hi.srt',
+      'Episode 20 Pokemon - S01E20.hi.srt',
+      'Episode 21 Pokemon - S01E21.hi.srt',
+    ]);
+    await fromNames.press('ArrowRight');
+    await dialog.getByLabel('Start at').fill('18');
+    await expect(previews.nth(1)).toContainText('Episode 19');
+    await dialog.getByRole('radio', { name: 'Sequential' }).press('ArrowLeft');
+    await expect(dialog.getByLabel('Start at')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Remove Episode 18' }).press('Enter');
+    await expect(previews.first()).toContainText('Episode 20');
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await dialog.getByRole('button', { name: 'Add 2 titles' }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add to series' }).press('Enter');
+    await upload([18, 22]);
+    await numbered.check();
+    await dialog.getByRole('button', { name: 'Add 2 titles' }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    const cards = page.getByRole('article');
+    await expect(cards.getByRole('heading')).toHaveText(['Episode 18', 'Episode 20', 'Episode 21', 'Episode 22']);
+    await expect(cards.locator('.series span')).toHaveText(['S1 E18', 'S1 E20', 'S1 E21', 'S1 E22']);
+    await page.getByRole('button', { name: 'Add to series' }).press('Enter');
+    await upload([19, 22]);
+    await dialog.getByRole('button', { name: 'Add 2 titles' }).press('Enter');
+    await expect(dialog.getByRole('alert')).toContainText('Episode 22');
+    await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
+    await expect(cards).toHaveCount(4);
+    await page.getByRole('button', { name: 'Add to series' }).press('Enter');
+    const season = dialog.getByLabel('Season', { exact: true });
+    await expect(season).toHaveValue('1');
+    await upload([12], 2);
+    await expect(season).toHaveValue('2');
+    await season.fill('3');
+    await upload([14], 2);
+    await expect(season).toHaveValue('3');
+    await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
+  } finally {
+    for (const item of await (await request.get(api)).json()) {
+      if (item.seriesTitle === series) await expect(await request.delete('/api/v1/texts/' + item.id)).toBeOK();
+    }
+  }
+});

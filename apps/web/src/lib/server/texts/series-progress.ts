@@ -15,6 +15,7 @@ type Chapter = {
 export type SeriesPosition = {
   title: string;
   number: number;
+  season: number | null;
   textId: string;
   staffOnly: boolean;
   percent: number;
@@ -45,7 +46,7 @@ function readingPosition(parts: SeriesPart[], chapters: Map<string, Chapter>): S
       })), { position: index, pctRead: chapter.pctRead })
     : Math.round(chapter.pctRead);
   return {
-    title: chapter.title, number: part.position, textId: id, staffOnly: chapter.staffOnly,
+    title: chapter.title, number: part.position, season: part.season, textId: id, staffOnly: chapter.staffOnly,
     percent: finished ? 100 : Math.min(99, pct),
   };
 }

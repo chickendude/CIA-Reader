@@ -7,7 +7,7 @@ import { lemmaGrammar } from '$lib/dictionary/grammar';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
 import { russianPair } from './russian-merges.js';
-import { reviewSeries } from './review-series.js';
+import { reviewSelection, reviewSeries } from './review-series.js';
 import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { and, eq, sql } from 'drizzle-orm';
@@ -26,6 +26,7 @@ export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
     .select({
       id: schema.texts.id,
       title: schema.texts.title,
+      mediaType: schema.texts.mediaType,
       sourceType: schema.texts.sourceType,
       visibility: schema.texts.visibility,
       canReprocess: sql<boolean>`${actor.role === 'admin'}::boolean OR ${schema.texts.ownerId} = ${actor.id}`,
@@ -35,6 +36,22 @@ export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
       sql`${schema.texts.language}=${language} AND (${schema.texts.ownerId}=${actor.id} OR ${schema.texts.visibility}='official')`,
     )
     .orderBy(schema.texts.title);
+}
+
+export async function reviewSources(actor: Actor, language: LanguageCode) {
+  const [titles, groups] = await Promise.all([reviewBooks(actor, language), reviewSeries(actor, language)]);
+  const byText = new Map(groups.flatMap(group =>
+    group.parts.flatMap(part => part.textIds.map(id => [id, { part, mediaType: group.mediaType }] as const))));
+  const books = titles.map(book => {
+    const member = byText.get(book.id);
+    const part = member?.part;
+    // A chapter can have its own title under a numbered volume.
+    const label = !part ? book.title : part.id === book.id ? part.label : part.label + ' / ' + book.title;
+    return { ...book, label, mediaType: member?.mediaType ?? book.mediaType };
+  });
+  const order = new Intl.Collator(language, { numeric: true });
+  books.sort((a, b) => order.compare(a.label, b.label));
+  return { books, groups };
 }
 
 async function reviewBook(textId: string, actor: Actor, language?: ReviewLanguage) {
@@ -100,21 +117,25 @@ export async function reviewAiQueue(textId: string, actor: Actor, query: string,
 
 export async function reviewCatalog(
   actor: Actor, language: ReviewLanguage, anchor: string | null, grouped: boolean,
-  offset: number, query: string, filter: ReviewFilter,
+  offset: number, query: string, filter: ReviewFilter, episodeId: string | null = null,
 ) {
-  const [books, series] = await Promise.all([reviewBooks(actor, language), reviewSeries(actor, language)]);
+  const { books, groups } = await reviewSources(actor, language);
   // Use the originating title as the URL anchor so switching back restores it.
   // Membership always comes from the current staff member's visible catalog.
-  const textId = anchor ?? (grouped ? series[0]?.textIds[0] : books[0]?.id);
-  if (!textId) return { books, series, grouped, result: null };
+  const textId = anchor ?? (grouped ? groups[0]?.textIds[0] : books[0]?.id);
+  const series = groups.map(group => ({
+    id: textId && group.textIds.includes(textId) ? textId : group.textIds[0]!,
+    title: group.title, mediaType: group.mediaType, official: group.official, count: group.parts.length,
+  }));
+  if (!textId) return { books, series, grouped, selection: null, result: null };
   if (!grouped) {
     const result = await reviewPage(textId, actor, offset, query, filter, language);
-    return { books, series, grouped, result };
+    return { books, series, grouped, selection: null, result };
   }
-  const selected = series.find(group => group.textIds.includes(textId));
-  if (!selected) throw new ContextChoiceError('Series not found', 404);
-  const result = await renderReview({ id: textId, title: selected.title }, selected.textIds, actor, offset, query, filter, language);
-  return { books, series, grouped, result };
+  const selection = reviewSelection(groups, textId, episodeId);
+  if (!selection) throw new ContextChoiceError('Series or episode not found', 404);
+  const result = await renderReview({ id: textId, title: selection.title }, selection.textIds, actor, offset, query, filter, language);
+  return { books, series, grouped, selection, result };
 }
 
 export async function reviewPage(

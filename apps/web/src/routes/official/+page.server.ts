@@ -33,7 +33,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   const { filters, grouped, sort, direction } = catalogParams(url, locals.user?.id);
   const options = { ...filters, userId: locals.user?.id, language: language ?? undefined, limit, offset, sort, direction };
   const seriesPage = grouped ? await listSeries({ ...options, role: locals.user?.role }) : null;
-  const page = seriesPage ? { ...seriesPage, cards: [] } : await listOfficialBooks(options);
+  const page = seriesPage ? { ...seriesPage, cards: [], seasons: [] } : await listOfficialBooks(options);
 
   return {
     page,

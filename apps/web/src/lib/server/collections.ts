@@ -165,7 +165,7 @@ export async function insertChapterBook(
         ownerId: official ? null : input.ownerId,
         language: input.language,
         mediaType: input.mediaType,
-        ...(catalog && { seriesTitle: catalog.seriesTitle, seriesPosition: catalog.seriesPosition }),
+        ...(catalog && { seriesTitle: catalog.seriesTitle, season: catalog.season, seriesPosition: catalog.seriesPosition }),
         kind: 'chapter_book',
         title,
         visibility: official ? 'official' : 'private',
@@ -326,6 +326,7 @@ export async function updateCollection(
       (input.patch.visibility && input.patch.visibility !== 'official')) {
     set.seriesTitle = null;
     set.seriesPosition = null;
+    set.season = null;
   }
 
   const [updated] = await db

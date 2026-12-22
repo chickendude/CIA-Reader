@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { maxBatch, maxBatchBytes, mediaTypes, type CatalogChoice } from '../../library/media.js';
+import { maxBatch, maxBatchBytes, mediaTypes, supportsSeasons, type CatalogChoice } from '../../library/media.js';
 import { db, schema } from '../db/index.js';
 import type { User } from '../db/schema.js';
 import { NOT_A_CHAPTER_BOOK_MEMBER, catalogTitles, type CatalogScope } from './official-catalog.js';
@@ -37,6 +37,8 @@ const batch = z.object({
   language: z.string().refine(isSupportedLanguage),
   mediaType: z.enum(mediaTypes),
   seriesTitle: z.string().trim().min(1).max(200).nullable(),
+  season: z.number().int().positive().max(2147483647).nullable().default(null),
+  positions: z.array(z.number().int().positive().max(2147483647)).max(maxBatch).optional(),
   start: z
     .number()
     .int()
@@ -60,7 +62,7 @@ function catalogScope(actor: Actor, target: Target): CatalogScope {
 
 function choices(language: LanguageCode, scope: CatalogScope) {
   return sql`SELECT id, title, "chapterCount" IS NOT NULL AS collection,
-    "mediaType", "seriesTitle", "seriesPosition"
+    "mediaType", "seriesTitle", "seriesPosition", season
     FROM (${catalogTitles(scope, language)}) titles
     ${scope !== 'official' ? sql`WHERE visibility <> 'official'` : sql``} ORDER BY title, id`;
 }
@@ -122,7 +124,15 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
   }
   const parsed = batch.safeParse(payload);
   if (!parsed.success) error(400, 'Check the language, media type, titles and series order.');
-  const { items, language, mediaType, start } = parsed.data;
+  const { items, language, mediaType, start, season } = parsed.data;
+  if (season !== null && (!parsed.data.seriesTitle || !supportsSeasons(mediaType)))
+    error(400, 'Seasons require a TV show or cartoon series.');
+  const positions = parsed.data.positions ?? items.map((_, i) => start + i);
+  if (parsed.data.positions && (!parsed.data.seriesTitle || !supportsSeasons(mediaType) ||
+      items.some(item => item.kind !== 'file' && item.kind !== 'pdf')))
+    error(400, 'Episode numbers require a TV show or cartoon file import.');
+  if (positions.length !== items.length || new Set(positions).size !== items.length)
+    error(400, 'Choose a distinct episode number for each file.');
   if (parsed.data.seriesTitle?.includes('\0')) error(400, 'Invalid series name.');
   const seriesTitle = parsed.data.seriesTitle?.normalize().replace(/\s+/gu, ' ') ?? null;
   if (items.filter((item) => item.kind === 'paste').length > 1)
@@ -182,16 +192,18 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
       const occupied = await tx.execute<{ id: string; position: number }>(sql`
         SELECT id, "seriesPosition" AS position FROM (${catalogTitles(scope, language)}) titles
         WHERE "mediaType" = ${mediaType} AND lower("seriesTitle") = lower(${seriesTitle})
-          AND "seriesPosition" BETWEEN ${start} AND ${start + items.length - 1}`);
+          AND season IS NOT DISTINCT FROM ${season}
+          AND "seriesPosition" = ANY(${sql.param(positions)}::int[])`);
       const conflict = occupied.find((item) => !seen.has(item.id));
       if (conflict)
         error(
           409,
-          `Position ${conflict.position} is already in use. Choose another starting number.`,
+          parsed.data.positions ? `Episode ${conflict.position} is already in this series.`
+            : `Position ${conflict.position} is already in use. Choose another starting number.`,
         );
     }
     for (const [index, item] of prepared.entries()) {
-      const media = { mediaType, seriesTitle, seriesPosition: seriesTitle ? start + index : null };
+      const media = { mediaType, seriesTitle, season, seriesPosition: seriesTitle ? positions[index]! : null };
       if (item.kind === 'epub') {
         const book = await insertChapterBook(tx, writePages, {
           ownerId: actor.id, language, mediaType, title: item.title,
@@ -268,5 +280,5 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
   });
   // The existing bulk queue limits concurrent NLP work and reads committed chapters.
   if (uploads.length) queueReprocessTexts(uploads);
-  return { count: items.length, mediaType, seriesTitle, language };
+  return { count: items.length, mediaType, seriesTitle, season, language };
 }

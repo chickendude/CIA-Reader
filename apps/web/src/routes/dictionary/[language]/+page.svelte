@@ -18,11 +18,11 @@
   const editor = $derived(data.staff ?? (data.canEdit && retained?.language.code === data.language.code ? retained : null));
   const moderator = $derived(canModerate(data.user?.role));
   const reviewHref = $derived(moderator && data.staff && dictionaryProfile(data.language.code).reviewHref?.(
-    page.url, workshop?.selectedReviewBook() ?? page.url.searchParams.get('textId') ?? undefined,
+    workshop?.currentUrl() ?? page.url, workshop?.selectedReviewScope() ?? page.url.searchParams.get('textId') ?? undefined,
   ));
 
   async function toggleStaff() {
-    const url = new URL(page.url);
+    const url = new URL(workshop?.currentUrl() ?? page.url);
     let openAfterSwitch: { id: string; query: string } | undefined;
     if (data.staff) {
       // Keep the editor mounted so a preview round trip preserves unsaved drafts.

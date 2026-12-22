@@ -3,7 +3,7 @@
   import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import { seriesRange } from '$lib/library/series-range';
   import TextField from '$lib/components/input/TextField.svelte';
-  import { mediaLabels, seriesParams, seriesUnit, titleDetailsHref } from '$lib/library/media';
+  import { episodeLabel, mediaLabels, seriesParams, seriesUnit, titleDetailsHref } from '$lib/library/media';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
   import SubpageHeading from '$lib/components/shell/SubpageHeading.svelte';
@@ -12,6 +12,7 @@
   import BookStudyDeck from '$lib/components/library/BookStudyDeck.svelte';
   import VocabularySummary from '$lib/components/library/VocabularySummary.svelte';
   import DetailsLink from '$lib/components/library/DetailsLink.svelte';
+  import SeasonFilter from '$lib/components/library/SeasonFilter.svelte';
   import ReprocessSeries from '$lib/components/library/ReprocessSeries.svelte';
   import MediaMark from '$lib/components/library/MediaMark.svelte';
   import '$lib/styles/entry-table.css';
@@ -38,6 +39,17 @@
     }
   });
   onDestroy(() => clearTimeout(timer));
+
+  function changeSeason(season: string) {
+    clearTimeout(timer);
+    draft = null;
+    problem = '';
+    const params = new URLSearchParams(data.query);
+    params.delete('parts');
+    if (season) params.set('season', season);
+    else params.delete('season');
+    void goto('/library/details?' + params, { keepFocus: true, noScroll: true });
+  }
 
   function clearRange() {
     filter('', true);
@@ -93,13 +105,17 @@
           {#if series}
             <span aria-live="polite">{data.range ? data.count + ' of ' : ''}{data.positions.length} {unit}</span>
           {:else if data.kind === 'collection'}<span>{data.count} {data.count === 1 ? 'part' : 'parts'}</span>{/if}
-          {#if data.seriesHref}<a href={data.seriesHref}>{data.seriesTitle}</a>{/if}
+          {#if data.kind !== 'series' && data.seriesHref}
+            <a href={data.seriesHref}>{data.seriesTitle}{#if data.season && data.position} {episodeLabel(data.season, data.position)}{/if}</a>
+          {/if}
         </div>
       </div>
       {#if data.kind === 'series'}
+        <SeasonFilter seasons={data.seasons} value={data.season} onChange={changeSeason} />
         <form class="range" onsubmit={(event) => { event.preventDefault(); filter(input, true); }}>
           <TextField aria-label={label} bind:element={field} value={input}
-            placeholder={`filter ${plural} (1-10, 15, 17-20)`}
+            placeholder={data.seasons.length > 1 && data.season === undefined
+              ? 'Episode numbers across seasons' : `filter ${plural} (1-10, 15, 17-20)`}
             autocomplete="off" spellcheck={false} aria-invalid={!!problem}
             aria-describedby={problem ? 'range-error' : undefined}
             oninput={(event) => filter(event.currentTarget.value)} />
@@ -109,7 +125,7 @@
           {#if problem}<small id="range-error" role="alert">{problem}</small>{/if}
         </form>
         {#if data.reprocess?.total}
-          <ReprocessSeries title={data.title} count={data.positions.length} media={data.mediaType}
+          <ReprocessSeries title={data.title} count={data.seriesCount} media={data.mediaType}
             target={seriesParams(data.title, data.mediaType, data.language, data.query.catalog === 'personal')}
             progress={data.reprocess} />
         {/if}
@@ -146,7 +162,7 @@
           {#each data.parts as part}
             {@const details = titleDetailsHref(part.id, part.collection, part.visibility)}
             <tr class="linked-row">
-              <td>{part.position}</td>
+              <td>{part.season && data.season === undefined ? episodeLabel(part.season, part.position) : part.position}</td>
               <td>
                 <a class="row-link" dir="auto" href={part.collection ? '/collections/' + part.id
                   : part.visibility === 'official' ? details : '/reader/' + part.id}>{part.title}</a>

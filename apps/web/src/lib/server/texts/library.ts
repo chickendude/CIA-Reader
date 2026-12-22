@@ -1,4 +1,4 @@
-import { mediaFilter, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
+import { mediaFilter, supportsSeasons, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
 import { seriesReadingPositions, type SeriesPosition } from './series-progress.js';
 import { reprocessProgress } from './bulk-reprocess.js';
 import { catalogTitles, catalogEntries, officialCatalog, NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
@@ -131,6 +131,7 @@ export type SeriesPart = {
   id: string;
   title: string;
   position: number;
+  season: number | null;
   collection: boolean;
   visibility: string;
   textIds: string[];
@@ -196,13 +197,13 @@ export async function seriesGroups(opts: SeriesOptions, scope: CatalogScope) {
     ), expanded AS (
       SELECT p.*, bool_and(i."isOwner" AND coalesce(ch.owned, true)) AS owned,
       jsonb_agg(jsonb_build_object(
-        'id', i.id, 'title', i.title, 'position', i."seriesPosition",
+        'id', i.id, 'title', i.title, 'season', i.season, 'position', i."seriesPosition",
         'visibility', i.visibility, 'collection', i."chapterCount" IS NOT NULL,
         'inLibrary', i."isOwner" OR i."isSaved",
         'textIds', CASE WHEN i."chapterCount" IS NULL THEN ARRAY[i.id] ELSE coalesce(ch.ids,'{}') END,
         'pending', i.status IN ('pending','processing') OR coalesce(ch.pending,false),
         'failed', i.status='failed' OR coalesce(ch.failed,false)
-      ) ORDER BY i."seriesPosition", i.title, i.id) AS parts
+      ) ORDER BY i.season, i."seriesPosition", i.title, i.id) AS parts
       FROM page p JOIN items i ON i.language=p.language AND i."mediaType"=p."mediaType"
         AND lower(i."seriesTitle")=lower(p."seriesTitle")
       LEFT JOIN LATERAL (
@@ -461,7 +462,7 @@ type CatalogOptions = MediaFilter & {
 function titleOrder({ sort, direction }: CatalogOptions) {
   const order = sortDirection(sort, direction);
   switch (sort) {
-    case 'position': return sql`"seriesPosition" ${order}, title, id`;
+    case 'position': return sql`season ${order} NULLS LAST, "seriesPosition" ${order}, title, id`;
     case 'title': return sql`lower(title) ${order}, id`;
     case 'recent': return sql`created_at ${order}, lower(title), id`;
     case 'reading': return sql`learning_ratio ${order} NULLS LAST, title, id`;
@@ -485,9 +486,15 @@ async function listCatalogBooks(scope: CatalogScope, opts: CatalogOptions, userI
   // Only published titles are in the shared coverage cache.
   const cached = scope === 'official' && userId;
   const hasIgnores = cached ? await ensureReaderCoverage(cached) : Boolean(userId);
-  const rows = await db.execute<{ cards: Card[]; total: number }>(sql`
-    WITH catalog AS (
-      SELECT * FROM (${catalogTitles(scope, opts.language, userId)}) visible ${mediaConditions(opts)}
+  // Keep all season choices available while searching or paging within one season.
+  const showSeasons = opts.series && opts.mediaType && supportsSeasons(opts.mediaType);
+  const rows = await db.execute<{ cards: Card[]; total: number; seasons: (number | null)[] }>(sql`
+    WITH series_titles AS (
+      SELECT * FROM (${catalogTitles(scope, opts.language, userId)}) visible
+      ${mediaConditions({ mediaType: opts.mediaType, series: opts.series })}
+    ), catalog AS (
+      SELECT * FROM series_titles ${mediaConditions({ query: opts.query })}
+      ${opts.season !== undefined ? sql`AND season IS NOT DISTINCT FROM ${opts.season}` : sql``}
     ), candidates AS (
       SELECT * FROM catalog
       ${pageBeforeScoring ? sql`ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}` : sql``}
@@ -512,6 +519,7 @@ async function listCatalogBooks(scope: CatalogScope, opts: CatalogOptions, userI
       WHERE c."chapterCount" IS NOT NULL AND c.base_stats IS NOT NULL
     ), unparsed AS (${unparsedWordCounts(hasIgnores ? userId : undefined)})
     SELECT (SELECT count(*)::int FROM catalog) AS total,
+      ${showSeasons ? sql`(SELECT jsonb_agg(DISTINCT season ORDER BY season) FROM series_titles)` : sql`NULL`} AS seasons,
       coalesce(jsonb_agg(
         (to_jsonb(c) - 'created_at' - 'learning_ratio' - 'unique_ratio' - 'base_stats') ||
         jsonb_build_object(
@@ -520,5 +528,5 @@ async function listCatalogBooks(scope: CatalogScope, opts: CatalogOptions, userI
         ORDER BY ${order}), '[]') AS cards
     FROM selected c LEFT JOIN unparsed USING (id)
   `);
-  return { cards: rows[0]?.cards ?? [], totalCount: rows[0]?.total ?? 0, limit, offset };
+  return { seasons: rows[0]?.seasons ?? [], cards: rows[0]?.cards ?? [], totalCount: rows[0]?.total ?? 0, limit, offset };
 }

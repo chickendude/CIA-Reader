@@ -23,9 +23,9 @@ export const load: PageServerLoad = async ({ locals, url, params }) => {
     const status = readReviewFilter(url.searchParams.get('status') ?? (view === 'unparsed' ? 'unparsed' : language === 'ru' ? 'uncertain' : null));
     const query = (url.searchParams.get('q') ?? '').slice(0, 200);
     if (textId && !z.string().uuid().safeParse(textId).success) throw error(404, 'Book not found');
-    const catalog = await reviewCatalog(locals.user, language, textId, grouped, offset, query, status);
-    const selected = grouped && catalog.result && !catalog.result.attentionCounts
-      ? catalog.series.find(group => group.textIds.includes(catalog.result!.book.id)) : null;
+    const episodeId = grouped ? url.searchParams.get('episode') : null;
+    const catalog = await reviewCatalog(locals.user, language, textId, grouped, offset, query, status, episodeId);
+    const selected = catalog.result && !catalog.result.attentionCounts ? catalog.selection : null;
     return {
       language: getLanguage(language),
       ...catalog,

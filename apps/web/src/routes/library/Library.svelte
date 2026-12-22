@@ -171,7 +171,7 @@
   {#if data.tab === 'official' || personal}
     {#key data.tab}
       <LibraryCatalog personalActions={personal ? personalActions : undefined}
-        cards={data.page.cards} series={data.seriesPage?.cards}
+        cards={data.page.cards} series={data.seriesPage?.cards} seasons={data.seasons}
         total={data.page.totalCount} limit={data.page.limit} offset={data.page.offset}
         filters={data.filters} sort={data.sort} direction={data.direction} language={data.language} stats={data.stats}
         role={data.user?.role} progress={data.progress} />

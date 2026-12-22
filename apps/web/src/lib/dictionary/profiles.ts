@@ -1,7 +1,7 @@
 import type { LanguageCode } from '@ciareader/shared-types';
 import { genders, animacies, aspects, motions, type GrammarChoices, type LemmaGrammar } from './grammar';
 import { russianPatterns } from './russian-patterns';
-import { reviewHref } from './context-review';
+import { reviewHref, type ReviewTarget } from './context-review';
 import { hindiPatterns, normalizeHindiForm } from './hindi-patterns';
 import { partsOfSpeech, type Inventory } from './workshop';
 import { relatedWord, russianCounterparts, type RelationRule } from './relations';
@@ -30,7 +30,7 @@ interface DictionaryProfile {
   phraseWord: RegExp;
   verbHint?: (word: string) => boolean;
   negativeVariants?: readonly string[];
-  reviewHref?: (from: URL, textId?: string) => string;
+  reviewHref?: (from: URL, target?: ReviewTarget) => string;
   preferenceKey?: string;
   inventory: (lemma: string, pos: string, paradigm: string, options?: PatternOptions) => Inventory;
   generate: (lemma: string, pos: string, paradigm: string, options?: PatternOptions) => string[];
@@ -85,7 +85,7 @@ const russianVerb = { aspect: aspects, motion: motions };
 const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
   ru: {
     ...savedFormProfile(russianPatterns),
-    reviewHref: (from, textId) => reviewHref('ru', from, textId),
+    reviewHref: (from, target) => reviewHref('ru', from, target),
     relations: [...russianCounterparts, relatedWord],
     grammar: { NOUN: russianNoun, PROPN: russianNoun, VERB: russianVerb, AUX: russianVerb },
     spellingKey: (word) => word.toLowerCase().replace(/\u0301/gu, ''),
@@ -104,7 +104,7 @@ const profiles: Partial<Record<LanguageCode, DictionaryProfile>> = {
     phraseWord: /^(?=.*\p{L})[\p{Script_Extensions=Devanagari}\p{M}\p{N}]+$/u,
     verbHint: (word) => word.endsWith('ना'),
     negativeVariants: ['न', 'नहीं'],
-    reviewHref: (from, textId) => reviewHref('hi', from, textId),
+    reviewHref: (from, target) => reviewHref('hi', from, target),
     preferenceKey: 'hindi',
     normalize: normalizeHindiForm,
     partsOfSpeech,
