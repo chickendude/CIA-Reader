@@ -147,6 +147,9 @@ current page or **AI check all** for every eligible occurrence matching the book
 word, and status filters across all pages. Keep the page open while checks run.
 **Stop** finishes the current check and keeps saved results. The checks use
 `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_CONTEXT_MODEL` (default `gpt-6-luna`).
+Dictionary checks use medium reasoning effort when the model is GPT-6 Luna.
+The prompt asks for a short reason in English for every outcome and allows
+quotes in the original language.
 Each request contains the marked word, up to 150 characters on either side, and
 numbered dictionary candidates. Translation uses its own `OPENAI_MODEL` setting.
 Suggestions remain labelled as AI. Human confirmations are never overwritten.

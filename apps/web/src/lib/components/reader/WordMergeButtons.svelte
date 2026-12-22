@@ -112,8 +112,8 @@
   >
 {/if}
 {#each options as option}
-  <Button disabled={saving} onclick={() => save(option, 'POST')}>
-    Merge as <span lang={language}>{option.headword}</span>
+  <Button disabled={saving || disabled} onclick={() => save(option, 'POST')}>
+    Merge as <span lang={language}>{option.joined ? option.joined + ' (' + option.headword + ')' : option.headword}</span>
     {#if options.some((other) => other.lemmaId !== option.lemmaId && other.headword === option.headword)}
       ({option.pos})
     {/if}

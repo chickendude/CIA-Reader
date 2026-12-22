@@ -9,7 +9,9 @@ import {
   sameMerge,
   storedWordMerges,
 } from '../src/lib/server/texts/word-merge-projection.ts';
-import { hindiSyllableRuns, matchHindiMerges } from '../src/lib/dictionary/hindi-syllables.ts';
+import {
+  hindiConjunctiveSpans, hindiSyllableRuns, matchHindiConjunctives, matchHindiMerges,
+} from '../src/lib/dictionary/hindi-syllables.ts';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const hash = createHash('sha256').update(input.body).digest('hex');
@@ -21,12 +23,11 @@ const { tokens, analysis } = applyHindiStutters(
   hash,
 );
 const saved = storedWordMerges(previous);
-const options = saved.length
-  ? matchHindiMerges(
-      hindiSyllableRuns(tokens.map((t) => ({ ...t, isWord: t.is_word }))),
-      input.entries,
-    )
-  : [];
+const words = saved.length ? tokens.map((t) => ({ ...t, isWord: t.is_word })) : [];
+const options = [
+  ...matchHindiMerges(hindiSyllableRuns(words), input.entries),
+  ...matchHindiConjunctives(hindiConjunctiveSpans(words), input.forms ?? []),
+];
 const result = projectWordMerges(
   tokens,
   analysis.occurrences,

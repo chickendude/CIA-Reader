@@ -255,3 +255,61 @@ it.skipIf(!url)(
     }
   },
 );
+
+it.skipIf(!url)('confirms a spaced कर as a verb form and keeps the decision through reprocessing', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const { persistDictionaryTokens, confirmWordMerge, undoWordMerge } = await import('./dictionary-analysis');
+      const { loadChapterTokens } = await import('./tokens');
+      const { reviewPage } = await import('./book-review');
+      const [user] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid', role: 'admin' }).returning();
+      const [book] = await tx.insert(schema.texts).values({
+        ownerId: user!.id, language: 'hi', title: 'Conjunctive', sourceType: 'paste',
+      }).returning();
+      const body = 'भाग कर कभी नहीं बदलेगा। भाग\nकर';
+      const [chapter] = await tx.insert(schema.textChapters).values({ textId: book!.id, idx: 0, body }).returning();
+      const id = chapter!.id;
+      await tx.insert(schema.hindiDictionaryState).values({ id: 1 }).onConflictDoNothing();
+      const [entry] = await tx.insert(schema.lemmas).values({
+        language: 'hi', script: 'Deva', pos: 'VERB', source: 'curator', headword: 'भागना',
+      }).returning();
+      const lemmaId = entry!.id;
+      await tx.insert(schema.lemmaForms).values({ lemmaId, surface: 'भागकर', createdBy: 'curator' });
+      const [dict] = await tx.select().from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, 'hi'));
+      const tokens: NlpToken[] = [...body.matchAll(/[\p{L}\p{M}]+|\s+|./gu)].map(([surface], idx) => ({
+        idx, surface, candidates: [], is_word: /\p{L}/u.test(surface), is_oov: /\p{L}/u.test(surface),
+        number_forms: null, romanization: null, is_ambiguous: false,
+      }));
+      const parse = () => persistDictionaryTokens(id, tokens, {
+        revision: dict!.revision, parser_version: 'test', stats: { source_words: 7, unresolved_occurrences: 7 }, occurrences: [],
+      });
+      await parse();
+      const before = (await loadChapterTokens(id, user!.id))!;
+      const option = before[2]!.mergeOptions!.find(m => m.lemmaId === lemmaId)!;
+      expect(option).toMatchObject({ first: 0, last: 2, surface: 'भाग कर', joined: 'भागकर', headword: 'भागना' });
+      expect(before.at(-1)!.mergeOptions).toBeUndefined();
+      // Finish the initial parse before caching the first review page.
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const review = await reviewPage(book!.id, user!, 0, 'कर', 'unparsed');
+      expect(review.occurrences.find(o => o.token.idx === 2)?.token.mergeOptions).toContainEqual(option);
+      await tx.execute(sql`SET CONSTRAINTS ALL DEFERRED`);
+      await confirmWordMerge(id, option, user!);
+      await parse();
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      const after = (await loadChapterTokens(id, user!.id))!;
+      expect(after[0]).toMatchObject({ surface: 'भाग कर', lemmaId, confirmedMerge: option, selectionStatus: 'confirmed' });
+      expect(after.map(t => t.surface).join('')).toBe(body);
+      expect((await reviewPage(book!.id, user!, 0, '', 'confirmed')).occurrences).toHaveLength(1);
+      await undoWordMerge(id, option, user!);
+      expect(await loadChapterTokens(id, user!.id)).toEqual(before);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});

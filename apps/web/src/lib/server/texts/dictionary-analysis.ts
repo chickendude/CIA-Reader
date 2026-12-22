@@ -56,7 +56,7 @@ export async function persistDictionaryTokens(
       .from(schema.hindiDictionaryState).where(eq(schema.hindiDictionaryState.language, language)).for('share');
     if (!state || state.revision !== analysis.revision)
       throw new Error('The dictionary changed during processing. Reprocess this text.');
-    if (language !== 'hi' || /[-‐‑]/u.test(chapter.body)) {
+    if (language !== 'hi' || /[-‐‑]/u.test(chapter.body) || storedWordMerges(previous?.stats).length) {
       if (tokens.map((t) => t.surface).join('') !== chapter.body)
         error(409, 'The chapter changed during processing.');
       const reviewed =

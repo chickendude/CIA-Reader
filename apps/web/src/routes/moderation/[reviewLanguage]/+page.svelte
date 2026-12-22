@@ -287,7 +287,7 @@
       {@const candidates = [token, ...token.candidates].filter(c => c.lemmaId && spanEntries.includes(c.lemmaId))}
       <article>
         <header>
-          <h2 lang={language}>{surface}</h2>
+          <h2 lang={language}>{language === 'hi' && token.confirmedMerge?.joined || surface}</h2>
           <span class="status">{status === 'none_fit' ? 'Uncertain (no fitting entry)'
             : status === 'unconfirmed' ? 'Uncertain (unconfirmed)' : reviewStatusLabels[status]}</span>
           <a href={readerChapterHref(textId, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
@@ -298,8 +298,9 @@
         {/if}
         <p class="sentence" lang={language}>{context.before}<mark>{context.match}</mark>{context.after}</p>
         {#if reason}<p class="review-note"><strong>Saved review note</strong> {reason}</p>{/if}
-        {#if canMergeNext}
-          <WordMergeButtons {language} chapterId={token.chapterId} first={token.idx} disabled={busy || reprocessing} onSaved={invalidateAll} />
+        {#if canMergeNext || token.mergeOptions?.length}
+          <WordMergeButtons {language} chapterId={token.chapterId} first={canMergeNext ? token.idx : undefined}
+            options={token.mergeOptions} disabled={busy || reprocessing} onSaved={invalidateAll} />
         {/if}
         {#if status === 'unparsed' || candidates.length === 0}
           <Button href={`/dictionary/${language}?view=review&textId=${textId}&word=${encodeURIComponent(surface)}`}>Find dictionary entry</Button>

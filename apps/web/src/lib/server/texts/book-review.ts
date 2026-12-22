@@ -7,6 +7,7 @@ import { lemmaGrammar } from '$lib/dictionary/grammar';
 import type { ReviewFilter, ReviewStatus } from '$lib/dictionary/review-status';
 import { wordContext } from '$lib/dictionary/word-context';
 import { russianPair } from './russian-merges.js';
+import { findHindiConjunctives } from './hindi-syllables.js';
 import { reviewSelection, reviewSeries } from './review-series.js';
 import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
@@ -171,6 +172,14 @@ async function renderReview(
       db.select({ idx: schema.textTokens.idx, surface: schema.textTokens.surface, isWord: schema.textTokens.isWord })
         .from(schema.textTokens).where(eq(schema.textTokens.chapterId, chapterId)).orderBy(schema.textTokens.idx),
     ]);
+    if (language === 'hi' && rendered?.some(t => t.canVerifyContext)) {
+      const options = await findHindiConjunctives(db, words);
+      for (const token of rendered) {
+        if (!token.canVerifyContext || token.confirmedMerge) continue;
+        const matches = options.filter(m => m.first === token.idx || m.last === token.idx);
+        if (matches.length) token.mergeOptions = matches;
+      }
+    }
     return [chapterId, { tokens: new Map(rendered?.map(token => [token.id, token])), words }] as const;
   })));
 
