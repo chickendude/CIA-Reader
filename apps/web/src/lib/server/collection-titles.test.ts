@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
-import { collectionSearchOptions } from './collection-titles.js';
+import { collectionSearchOptions, romanizeTitle, romanizeTitles } from './collection-titles.js';
 import { nlpClient } from './nlp-client.js';
 
 vi.mock('./nlp-client.js', () => ({ nlpClient: { romanize: vi.fn() } }));
@@ -27,4 +27,24 @@ it('keeps saved titles searchable if romanization fails', async () => {
   await expect(collectionSearchOptions([{ collection }], 'hi')).resolves.toEqual([
     { id: '1', mediaType: 'movie', title: 'भारत', englishTitle: 'India', romanizedTitle: '' },
   ]);
+});
+
+it('generates Russian titles locally, preserving punctuation, capitals and Latin text', async () => {
+  vi.mocked(nlpClient.romanize).mockClear();
+  const title = 'Д. Н. Музраева. Тибето-монгольская литература XVII-XVIII вв.';
+  expect(await romanizeTitle('ru', title)).toBe('D. N. Muzraeva. Tibeto-mongolskaya literatura XVII-XVIII vv.');
+  expect(await romanizeTitle('ru', 'Щука, Ёж и ЧАЙ')).toBe('Shchuka, Yozh i CHAY');
+  expect(await romanizeTitle('eu', 'Gero')).toBeNull();
+  expect(nlpClient.romanize).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['hi', 'भारत', 'bhārat'],
+  ['mr', 'घर', 'ghara'],
+  ['or', 'ଘର', 'ghara'],
+  ['yi', 'ייִדיש', 'yidish'],
+] as const)('uses the configured default for %s and batches repeated titles once', async (language, title, result) => {
+  vi.mocked(nlpClient.romanize).mockResolvedValueOnce({ romanizations: [result] });
+  expect(await romanizeTitles(language, [title, title, 'Latin'])).toEqual(new Map([[title, result]]));
+  expect(nlpClient.romanize).toHaveBeenLastCalledWith(language, [title], expect.any(AbortSignal));
 });

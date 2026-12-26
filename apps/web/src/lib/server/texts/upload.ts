@@ -1,4 +1,5 @@
-import type { Media, MediaType } from '../../library/media.js';
+import { resolveAuthor } from './authors.js';
+import type { Author, Media, MediaType } from '../../library/media.js';
 import { and, eq, ne } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
@@ -87,6 +88,7 @@ export type SourceType = 'paste' | 'txt' | 'epub' | 'zip';
 type UploadMetadata = {
   language: string;
   title: string;
+  author?: Author;
   mediaType?: MediaType;
 };
 
@@ -167,6 +169,7 @@ export async function insertTextWithChapters(
   args: {
     collectionId?: string;
     mediaType?: MediaType;
+    author?: Author;
     sourceType: SourceType;
     language: LanguageCode;
     title: string;
@@ -178,9 +181,9 @@ export async function insertTextWithChapters(
     }>;
     now: Date;
   },
-  catalog?: { tx: Pick<typeof db, 'insert'>; media: Media; target: 'official' | 'personal' },
+  catalog?: { tx: Pick<typeof db, 'insert'>; media: Media & { authorNameId?: string | null }; target: 'official' | 'personal' },
 ): Promise<CreatedText> {
-  async function insertRows(conn: Pick<typeof db, 'insert'>): Promise<CreatedText> {
+  async function insertRows(conn: Pick<typeof db, 'insert'>, authorNameId?: string | null): Promise<CreatedText> {
     const official = catalog?.target === 'official';
     const [text] = await conn
       .insert(schema.texts)
@@ -192,7 +195,7 @@ export async function insertTextWithChapters(
         status: 'pending',
         visibility: official ? 'official' : 'private',
         staffOnly: official,
-        ...(catalog?.media ?? { mediaType: args.mediaType }),
+        ...(catalog?.media ?? { mediaType: args.mediaType, authorNameId }),
         createdAt: args.now,
         updatedAt: args.now,
       })
@@ -227,7 +230,8 @@ export async function insertTextWithChapters(
     const destination = args.collectionId
       ? await prepareCollectionAppend(tx, args.collectionId, owner.id, args.language)
       : null;
-    const created = await insertRows(tx);
+    const authorNameId = await resolveAuthor(tx, args.language, args.mediaType, args.author);
+    const created = await insertRows(tx, authorNameId);
     if (destination) {
       await tx.insert(schema.collectionItems).values({
         collectionId: destination.collection.id,
@@ -266,6 +270,7 @@ export async function createPastedText(
     sourceType: 'paste',
     collectionId: input.collectionId,
     mediaType: input.mediaType,
+    author: input.author,
     language,
     title,
     chapters: drafts,
@@ -290,6 +295,7 @@ export async function createTxtText(
     sourceType: 'txt',
     collectionId: input.collectionId,
     mediaType: input.mediaType,
+    author: input.author,
     language,
     title,
     chapters: drafts,
@@ -344,50 +350,53 @@ export async function createPdfText(
     throw new TextValidationError(`PDF exceeds ${MAX_PDF_PAGES} pages`);
   }
 
-  const [text] = await db
-    .insert(schema.texts)
-    .values({
-      ownerId: owner.id,
-      language,
-      title,
-      mediaType: input.mediaType,
-      sourceType: 'pdf',
-      status: 'pending',
-      visibility: 'private',
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
-  if (!text) throw new Error('Failed to insert text row');
-
-  const chapterRows = (await db
-    .insert(schema.textChapters)
-    .values(
-      Array.from({ length: pageCount }, (_unused, i) => ({
-        textId: (text as Text).id,
-        idx: i,
-        title: null,
-        // Body + image fill in as each page is OCR'd; placeholder for now.
-        body: '',
-        tokenCount: 0,
+  return db.transaction(async (tx) => {
+    const [text] = await tx
+      .insert(schema.texts)
+      .values({
+        ownerId: owner.id,
+        language,
+        title,
+        mediaType: input.mediaType,
+        authorNameId: await resolveAuthor(tx, language, input.mediaType, input.author),
+        sourceType: 'pdf',
+        status: 'pending',
+        visibility: 'private',
         createdAt: now,
-      })),
-    )
-    .returning()) as TextChapter[];
-  if (chapterRows.length === 0) throw new Error('Failed to insert chapter rows');
-  chapterRows.sort((a, b) => a.idx - b.idx);
+        updatedAt: now,
+      })
+      .returning();
+    if (!text) throw new Error('Failed to insert text row');
 
-  // Audit-trail job row, inserted directly (NOT via enqueueNlpJob, which
-  // would dispatch the in-process text worker against empty page bodies).
-  await db
-    .insert(schema.nlpJobs)
-    .values({ textId: (text as Text).id, status: 'pending', createdAt: now });
+    const chapterRows = (await tx
+      .insert(schema.textChapters)
+      .values(
+        Array.from({ length: pageCount }, (_unused, i) => ({
+          textId: (text as Text).id,
+          idx: i,
+          title: null,
+          // Body + image fill in as each page is OCR'd; placeholder for now.
+          body: '',
+          tokenCount: 0,
+          createdAt: now,
+        })),
+      )
+      .returning()) as TextChapter[];
+    if (chapterRows.length === 0) throw new Error('Failed to insert chapter rows');
+    chapterRows.sort((a, b) => a.idx - b.idx);
 
-  return {
-    text: text as Text,
-    chapter: chapterRows[0]!,
-    chapters: chapterRows,
-  };
+    // Audit-trail job row, inserted directly (NOT via enqueueNlpJob, which
+    // would dispatch the in-process text worker against empty page bodies).
+    await tx
+      .insert(schema.nlpJobs)
+      .values({ textId: (text as Text).id, status: 'pending', createdAt: now });
+
+    return {
+      text: text as Text,
+      chapter: chapterRows[0]!,
+      chapters: chapterRows,
+    };
+  });
 }
 
 export type CreateChapterBookFromEpubInput = UploadMetadata & {
@@ -487,6 +496,7 @@ async function createSingleChapterFallback(
   owner: Pick<User, 'id'>,
   args: {
     mediaType?: MediaType;
+    author?: Author;
     sourceType: 'epub' | 'zip';
     language: LanguageCode;
     title: string;
@@ -506,6 +516,7 @@ async function createSingleChapterFallback(
   return insertTextWithChapters(owner, {
     sourceType: args.sourceType,
     mediaType: args.mediaType,
+    author: args.author,
     language: args.language,
     title: args.title,
     chapters: [{ ...args.draft, body, tokenCount }],
@@ -592,6 +603,7 @@ export async function createChapterBookFromEpub(
       const images = draft.images;
       return chapterBookTransaction(async (tx, writePages) => {
         const [text] = await tx.insert(schema.texts).values({
+          authorNameId: await resolveAuthor(tx, language, input.mediaType, input.author),
           ownerId: owner.id, language, title, mediaType: input.mediaType, sourceType: 'epub', status: 'ready',
           visibility: 'private', createdAt: now, updatedAt: now,
         }).returning();
@@ -603,6 +615,7 @@ export async function createChapterBookFromEpub(
     }
     const single = await createSingleChapterFallback(owner, {
       mediaType: input.mediaType,
+      author: input.author,
       sourceType: 'epub',
       language,
       title,
@@ -620,6 +633,7 @@ export async function createChapterBookFromEpub(
   const created = await createChapterBookCollection({
     collectionId: input.collectionId,
     mediaType: input.mediaType,
+    author: input.author,
     ownerId: owner.id,
     language,
     title,
@@ -681,6 +695,7 @@ export async function createChapterBookFromZip(
   if (drafts.length === 1 && !input.collectionId) {
     const single = await createSingleChapterFallback(owner, {
       mediaType: input.mediaType,
+      author: input.author,
       sourceType: 'zip',
       language,
       title,
@@ -698,6 +713,7 @@ export async function createChapterBookFromZip(
   const created = await createChapterBookCollection({
     collectionId: input.collectionId,
     mediaType: input.mediaType,
+    author: input.author,
     ownerId: owner.id,
     language,
     title,

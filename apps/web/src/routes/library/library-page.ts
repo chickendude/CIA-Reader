@@ -129,6 +129,7 @@ export async function loadLibrary(
     };
     collections = paged.map((row) => ({
       id: row.collection.id,
+      author: row.author,
       title: row.collection.title,
       mediaType: row.collection.mediaType,
       seriesTitle: row.collection.seriesTitle,

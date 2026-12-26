@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AuthorName from '$lib/components/library/AuthorName.svelte';
   import { onDestroy } from 'svelte';
   import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import { seriesRange } from '$lib/library/series-range';
@@ -100,6 +101,7 @@
       <MediaMark type={data.mediaType} />
       <div class="identity">
         {#if series}<PageTitle dir="auto">{data.title}</PageTitle>{/if}
+        {#if data.kind !== 'series'}<AuthorName author={data.author} language={data.language} />{/if}
         <div class="meta">
           <strong>{mediaLabels[data.mediaType][0]}{series ? ' series' : ''}</strong>
           {#if series}

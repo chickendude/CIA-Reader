@@ -217,6 +217,12 @@ describe('createCollection', () => {
     expect(arg.coverUrl).toBeNull();
   });
 
+  it('saves a generated title for a new collection without a preview', async () => {
+    queue.push([{ ...baseCollection }]);
+    await createCollection({ ownerId: OWNER.id, language: 'ru', title: 'Сказки' });
+    expect(chain.values).toHaveBeenCalledWith(expect.objectContaining({ romanizedTitle: 'Skazki' }));
+  });
+
   it('rejects an empty title', async () => {
     await expect(
       createCollection({ ownerId: OWNER.id, language: 'hi', title: '   ' }),
@@ -307,12 +313,13 @@ describe('createChapterBookCollection', () => {
 
     const result = await createChapterBookCollection({
       ownerId: OWNER.id,
-      language: 'hi',
-      title: 'My book',
+      language: 'ru',
+      title: 'Чтение',
       sourceType: 'epub',
       chapters: [draft(0, 'Chapter One'), draft(1, 'Chapter Two')],
     });
 
+    expect(chain.values).toHaveBeenCalledWith(expect.objectContaining({ romanizedTitle: 'Chtenie' }));
     expect(result.collection.id).toBe('col-1');
     expect(result.texts.map((t) => t.id)).toEqual(['text-1', 'text-2']);
     expect(result.items.map((i) => i.position)).toEqual([0, 1]);
@@ -443,6 +450,15 @@ describe('createChapterBookCollection', () => {
 });
 
 describe('updateCollection', () => {
+  it('refreshes the Latin spelling on rename and accepts an explicit correction', async () => {
+    const row = { ...baseCollection, language: 'ru', title: 'Книга', romanizedTitle: 'Kniga' };
+    queue.push([row], [row], [row], [row]);
+    await updateCollection({ collectionId: row.id, actor: OWNER, patch: { title: 'Зима' } });
+    expect(chain.set).toHaveBeenLastCalledWith(expect.objectContaining({ romanizedTitle: 'Zima' }));
+    await updateCollection({ collectionId: row.id, actor: OWNER, patch: { title: 'Лёд', romanizedTitle: 'Lëd' } });
+    expect(chain.set).toHaveBeenLastCalledWith(expect.objectContaining({ romanizedTitle: 'Lëd' }));
+  });
+
   it('rejects when the collection is missing', async () => {
     queue.push([]); // loadCollection: empty
     await expect(

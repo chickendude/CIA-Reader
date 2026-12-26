@@ -120,7 +120,7 @@ test('personal catalog filters independently of a single row of recent books', a
     const media = page.getByRole('navigation', { name: 'Media type' });
     await media.getByRole('link', { name: 'Podcasts' }).press('Enter');
     await expect(page).toHaveURL(/media=podcast/);
-    const search = page.getByRole('searchbox', { name: 'Search titles and series' });
+    const search = page.getByRole('searchbox', { name: 'Search titles, authors and series' });
     await search.fill(series + ' 2');
     await expect(page.getByText('1 title', { exact: true })).toBeVisible();
     await expect(search).toBeFocused();
@@ -209,5 +209,132 @@ test('personal catalog filters independently of a single row of recent books', a
     await expect(dialog).toBeInViewport({ ratio: 1 });
   } finally {
     for (const id of ids) await expect(await request.delete('/api/v1/texts/' + id)).toBeOK();
+  }
+});
+
+test('creates a bilingual author once and reuses it on another book', async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const suffix = randomUUID();
+  const ids: string[] = [];
+  try {
+    for (const [i, mediaType] of ['book', 'nonfiction'].entries()) {
+      const title = 'Book ' + i + ' ' + suffix;
+      const created = await request.post('/api/v1/collections', {
+        data: { title, language: 'hi', kind: 'chapter_book', mediaType },
+      });
+      await expect(created).toBeOK();
+      const { collection } = await created.json();
+      ids.push(collection.id);
+      await page.goto('/collections/' + collection.id, { waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: 'Actions for ' + title }).press('Enter');
+      await page.getByRole('button', { name: 'Edit', exact: true }).press('Enter');
+      const dialog = page.getByRole('dialog', { name: 'Edit' });
+      const english = dialog.getByRole('combobox', { name: 'Author in English' });
+      const hindi = dialog.getByRole('combobox', { name: 'Author in Hindi' });
+      await expect(english).toBeVisible();
+      await expect(hindi).toBeVisible();
+      if (!i) {
+        await english.fill('Premchand ' + suffix);
+        const create = dialog.getByRole('button', { name: 'Create author' });
+        await expect(create).toBeDisabled();
+        await english.press('Enter');
+        await expect(hindi).toBeFocused();
+        await hindi.fill('प्रेमचंद');
+        await expect(dialog.getByRole('option', { name: /Create author/ })).toHaveCount(0);
+        await expect(create).toHaveCount(1);
+        await create.press('Enter');
+      } else {
+        await english.fill(suffix);
+        await expect(dialog.getByRole('option', { name: /प्रेमचंद/ })).toHaveCount(1);
+        await english.press('Enter');
+        await expect(hindi).toHaveValue('प्रेमचंद');
+      }
+      await expect(hindi).not.toBeEditable();
+      await expect(english).not.toBeEditable();
+      await expect(dialog.getByRole('button', { name: 'Create author' })).toHaveCount(0);
+      await expect(dialog.getByRole('listbox', { name: 'Authors' })).toHaveCount(0);
+      await dialog.getByRole('button', { name: 'Save' }).press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText('प्रेमचंद', { exact: true })).toBeVisible();
+      await expect(page.getByText('(Premchand ' + suffix + ')')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    }
+    const search = '/library?tab=your&q=' + encodeURIComponent('Premchand ' + suffix);
+    await page.goto(search);
+    const books = page.locator('article.title-card').filter({ hasText: 'प्रेमचंद' });
+    await expect(books).toHaveCount(2);
+
+    await page.goto('/collections/' + ids[1], { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Actions for Book 1 ' + suffix }).press('Enter');
+    await page.getByRole('button', { name: 'Edit', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Edit' });
+    const edit = dialog.getByRole('button', { name: 'Edit author' });
+    const author = dialog.getByRole('group', { name: 'Author', exact: true });
+    const local = author.getByLabel('Author in Hindi');
+    const latin = author.getByLabel('Author in English');
+    await expect(local).not.toBeEditable();
+    await expect(latin).not.toBeEditable();
+    await edit.press('Enter');
+    await expect(local).toBeFocused();
+    await expect(latin).toBeEditable();
+    await local.fill('प्रेमचन्द');
+    await latin.fill('Changed');
+    await author.getByRole('button', { name: 'Cancel' }).press('Enter');
+    await expect(local).toHaveValue('प्रेमचंद');
+    await expect(latin).toHaveValue('Premchand ' + suffix);
+    await expect(local).not.toBeEditable();
+    await edit.press('Enter');
+    await local.fill('प्रेमचन्द');
+    await author.getByRole('button', { name: 'Apply changes' }).press('Enter');
+    await expect(local).toHaveValue('प्रेमचन्द');
+    await expect(local).not.toBeEditable();
+    await expect(latin).not.toBeEditable();
+    await edit.press('Enter');
+    await dialog.getByRole('button', { name: 'Clear author' }).press('Enter');
+    await dialog.getByRole('button', { name: 'Save' }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('प्रेमचंद', { exact: true })).toHaveCount(0);
+    await page.goto(search);
+    await expect(books).toHaveCount(1);
+    await expect(books).toContainText('Book 0');
+
+    await page.goto('/collections/new', { waitUntil: 'networkidle' });
+    await page.locator('#nc-title').fill('Книга ' + suffix);
+    await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ru');
+    await page.getByRole('combobox', { name: 'Book type' }).selectOption('nonfiction');
+    await expect(page.getByLabel('Romanized title')).toHaveValue('Kniga ' + suffix);
+    const picker = page.getByRole('combobox', { name: 'Author in English' });
+    const names = page.getByRole('group', { name: 'Author', exact: true }).getByRole('combobox');
+    await expect(names.nth(0)).toHaveAccessibleName('Author in Russian');
+    await expect(names.nth(1)).toHaveAccessibleName('Author in English');
+    await page.getByLabel('Author in Russian').fill('Премчанд');
+    await picker.fill(suffix);
+    await expect(page.getByRole('option', { name: 'Premchand ' + suffix })).toBeVisible();
+    await picker.press('Enter');
+    await expect(page.getByLabel('Author in English')).toHaveValue('Premchand ' + suffix);
+    await expect(page.getByLabel('Author in Russian')).toHaveValue('Премчанд');
+    await page.getByRole('button', { name: 'Create collection' }).press('Enter');
+    await expect(page).toHaveURL(/\/collections\/[a-f0-9-]+$/);
+    ids.push(new URL(page.url()).pathname.split('/').pop()!);
+    await expect(page.getByText('Премчанд', { exact: true })).toBeVisible();
+    await expect(page.getByText('(Premchand ' + suffix + ')')).toBeVisible();
+    const saved = await (await request.get('/api/v1/collections/' + ids[2])).json();
+    expect(saved.collection.romanizedTitle).toBe('Kniga ' + suffix);
+
+    await page.goto('/collections/new', { waitUntil: 'networkidle' });
+    await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ru');
+    const russian = page.getByRole('combobox', { name: 'Author in Russian' });
+    await russian.fill('Премчанд');
+    await expect(page.getByRole('option').filter({ hasText: suffix })).toBeVisible();
+    await expect(page.getByRole('option', { name: /Create author/ })).toHaveCount(0);
+    await page.getByRole('option').filter({ hasText: suffix }).click();
+    await expect(picker).toHaveValue('Premchand ' + suffix);
+    await expect(russian).toHaveValue('Премчанд');
+    await expect(russian).not.toBeEditable();
+    await expect(picker).not.toBeEditable();
+    await russian.click();
+    await expect(page.getByRole('listbox', { name: 'Authors' })).toHaveCount(0);
+  } finally {
+    for (const id of ids) await expect(await request.delete('/api/v1/collections/' + id)).toBeOK();
   }
 });

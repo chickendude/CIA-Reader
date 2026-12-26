@@ -2,6 +2,7 @@
  * PATCH + DELETE /api/v1/collections/:id.
  */
 import { error, json } from '@sveltejs/kit';
+import { maxRomanizedTitle } from '$lib/library/romanize-title.js';
 import { z } from 'zod';
 
 import { requireUser, resolveUser } from '$lib/server/auth/require-user.js';
@@ -22,7 +23,7 @@ const patchSchema = z
   .object({
     title: z.string().trim().min(1).max(200),
     englishTitle: z.string().trim().max(200).nullish(),
-    romanizedTitle: z.string().trim().max(200).nullish(),
+    romanizedTitle: z.string().trim().max(maxRomanizedTitle).nullish(),
     description: z.string().max(2000).nullable(),
     coverUrl: z.string().url().max(500).nullable(),
     kind: z.enum(['chapter_book', 'course', 'anthology']),

@@ -10,7 +10,7 @@
  * functions from browser event handlers only.
  */
 
-import type { MediaType } from '../library/media.js';
+import type { Author, MediaType } from '../library/media.js';
 
 /** One run from the PDF text layer, normalized to 0..1, top-left origin.
  *  Mirrors the server-side `BornDigitalItem`. */
@@ -350,6 +350,7 @@ export async function importLoadedPdf(
     title: string;
     language: string;
     mediaType?: MediaType;
+    author?: Author;
     useTextLayer: boolean;
     resume?: { id: string; done: number };
     onBegin?: (id: string) => void;
@@ -366,6 +367,7 @@ export async function importLoadedPdf(
       body: JSON.stringify({
         language: opts.language,
         mediaType: opts.mediaType,
+        author: opts.author,
         title: opts.title,
         pageCount: loaded.numPages,
       }),
@@ -399,14 +401,14 @@ export async function uploadPdfFile(
   entry: PdfUpload,
   language: string,
   mediaType: MediaType,
-  { preview, title = entry.title }: { preview?: LoadedPdf | null; title?: string } = {},
+  { preview, title = entry.title, author }: { preview?: LoadedPdf | null; title?: string; author?: Author } = {},
 ) {
   // Keep just one document open, even for a large batch of PDFs.
   if (!entry.pdf || entry.pdf.done < entry.pdf.total) {
     const pdf = preview ?? await loadPdf(entry.file);
     try {
       await importLoadedPdf(pdf, {
-        title: title.trim(), language, mediaType,
+        title: title.trim(), language, mediaType, author,
         useTextLayer: entry.useTextLayer ?? (pdf.hasTextLayer && !pdf.isScanned),
         resume: entry.pdf,
         onBegin: (id) => { entry.pdf = { id, done: 0, total: pdf.numPages }; },

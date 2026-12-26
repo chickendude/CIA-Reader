@@ -1,11 +1,12 @@
 <script lang="ts">
+  import AuthorName from '$lib/components/library/AuthorName.svelte';
   import { isLibraryStaff } from '$lib/roles';
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy, type ComponentProps, type Snippet } from 'svelte';
   import { LANGUAGES, isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
-  import { episodeLabel, seasonParam, seriesParams, seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
+  import { episodeLabel, isPrint, seasonParam, seriesParams, seriesDetailsHref, titleDetailsHref, seriesUnit, mediaGroups, mediaLabels, type MediaFilter, type MediaType } from '$lib/library/media';
   import type { User } from '$lib/server/db/schema';
   import type { CoverageSort, LibraryGridCard, SeriesCard, SortDirection } from '$lib/server/texts/library';
   import type { BookWordStats } from '$lib/server/texts/book-stats';
@@ -190,8 +191,8 @@
       type="search"
       name="q"
       value={query}
-      placeholder="Search titles and series"
-      aria-label="Search titles and series"
+      placeholder="Search titles, authors and series"
+      aria-label="Search titles, authors and series"
       oninput={(event) => search(event.currentTarget.value)}
       oncompositionstart={() => { composing = true; clearTimeout(timer); }}
       oncompositionend={(event) => { composing = false; search(event.currentTarget.value); }}
@@ -295,7 +296,7 @@
             <span>{mediaLabels[group.mediaType][0]}</span>
             {#if !language}<span>{LANGUAGES[group.language].displayName}</span>{/if}
             {#if reading}
-              {@const unit = group.mediaType === 'book' ? 'Book' : seriesUnit(group.mediaType, 1)}
+              {@const unit = isPrint(group.mediaType) ? 'Book' : seriesUnit(group.mediaType, 1)}
               {#if reading.season}
                 <span class="part">{episodeLabel(reading.season, reading.number)}</span>
               {:else}
@@ -355,6 +356,7 @@
       <article class="title-card" class:stacked={showLibraryShortcut}>
         <div class="info">
           <h2><a href={path} dir="auto">{card.title}</a></h2>
+          <AuthorName author={card.author} language={card.language} />
           <div class="meta">
             <span>{mediaLabels[media][0]}</span>
             {#if !language && isSupportedLanguage(card.language)}<span

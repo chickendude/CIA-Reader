@@ -1,4 +1,6 @@
 <script lang="ts">
+  import AuthorPicker from '$lib/components/library/AuthorPicker.svelte';
+  import { mediaLabels, printTypes, type Author } from '$lib/library/media';
   import CollectionTitles from '$lib/components/library/CollectionTitles.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import PageTitle from '$lib/components/shell/PageTitle.svelte';
@@ -8,6 +10,8 @@
   import { untrack } from 'svelte';
   let { data }: PageProps = $props();
 
+  let mediaType = $state<(typeof printTypes)[number]>('book');
+  let author = $state<Author | null>(null);
   let title = $state('');
   let englishTitle = $state('');
   let romanizedTitle = $state('');
@@ -36,6 +40,7 @@
           romanizedTitle,
           language,
           kind,
+          ...(kind === 'chapter_book' && { mediaType, author: author ?? undefined }),
           description: description.trim() || null,
           coverUrl: coverUrl.trim() || null,
         }),
@@ -69,11 +74,11 @@
       <!-- dir=auto so RTL (Yiddish) titles/descriptions lay out correctly. -->
       <input id="nc-title" type="text" dir="auto" bind:value={title} maxlength="200" required />
     </label>
-    <CollectionTitles bind:englishTitle bind:romanizedTitle />
+    <CollectionTitles {title} {language} bind:englishTitle bind:romanizedTitle />
     <div class="nc-grid">
       <label class="nc-row">
         <span class="nc-l">Language</span>
-        <select id="nc-lang" bind:value={language}>
+        <select id="nc-lang" onchange={() => author = null} bind:value={language}>
           {#each data.languages as lang}
             <option value={lang.code}>{lang.displayName}</option>
           {/each}
@@ -88,6 +93,17 @@
         </select>
       </label>
     </div>
+    {#if kind === 'chapter_book'}
+      <label class="nc-row">
+        <span class="nc-l">Book type</span>
+        <select bind:value={mediaType}>
+          {#each printTypes as type}
+            <option value={type}>{mediaLabels[type][0]}</option>
+          {/each}
+        </select>
+      </label>
+      {#key language}<AuthorPicker {language} bind:value={author} disabled={saving} />{/key}
+    {/if}
     <label class="nc-row">
       <span class="nc-l">Description (optional)</span>
       <textarea id="nc-desc" dir="auto" bind:value={description} maxlength="2000" rows="3"></textarea>

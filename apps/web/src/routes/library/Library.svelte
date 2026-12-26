@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AuthorName from '$lib/components/library/AuthorName.svelte';
   import { isLibraryStaff } from '$lib/roles';
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
@@ -126,7 +127,7 @@
       media={data.tab === 'your' && !saved && (!official || data.user?.role === 'admin') ? card : undefined}
       id={card.id}
       title={card.title}
-      englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
+      titleLanguage={card.language} englishTitle={card.englishTitle} romanizedTitle={card.romanizedTitle}
       collection={card.chapterCount != null}
       reparseSource={!saved && (data.user?.role === 'admin' || data.tab === 'your' || card.isOwner) && card.status !== 'processing'
         ? card.sourceType : undefined}
@@ -154,6 +155,7 @@
           : `/reader/${card.id}`, card.visibility, card.chapterCount != null, actions,
           card.chapterCount == null && card.status !== 'ready' ? card.status : undefined)}
         <div class="body">
+          <AuthorName author={card.author} language={card.language} />
           {@render bookMetrics(card.id)}
         </div>
       </div>
@@ -188,6 +190,7 @@
                   <a class="row-link" href={card.chapterCount != null ? `/collections/${card.id}` : `/reader/${card.id}`}>
                     {card.title}
                   </a>
+                  <AuthorName author={card.author} language={card.language} />
                   {@render readingProgress(card.id)}
                   <BookMetrics stats={data.stats[card.id]} signedIn={data.isAuthenticated} />
                 </td>
@@ -222,13 +225,14 @@
               {#snippet actions()}
                 <BookActions id={col.id} title={col.title} collection canEdit={col.canRename}
                   media={col.kind === 'chapter_book' ? col : undefined}
-                  englishTitle={col.englishTitle} romanizedTitle={col.romanizedTitle}
+                  titleLanguage={col.language} englishTitle={col.englishTitle} romanizedTitle={col.romanizedTitle}
                   reparseSource={col.kind === 'chapter_book' && col.canReprocess ? 'book' : undefined}
                   catalogAction={data.user?.role === 'admin' && col.visibility === 'official' ? 'remove' : undefined} />
               {/snippet}
               {@render cover(col.id, col.title, `/collections/${col.id}`, col.visibility, true, actions,
                 col.kind !== 'chapter_book' ? col.kind : undefined)}
               <div class="body">
+                <AuthorName author={col.author} language={col.language} />
                 <div class="kind-row">
                   <span class="kind-tag">collection</span>
                   <span class="kind-meta"

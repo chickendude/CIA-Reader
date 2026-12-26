@@ -12,9 +12,10 @@
   const toastStore = getToastStore();
   const { pushToast } = toastStore;
 
-  let { id, title, englishTitle, romanizedTitle, collection = false, canEdit = false, reparseSource, catalogAction, saved, deleteTarget, media }: {
+  let { id, title, titleLanguage, englishTitle, romanizedTitle, collection = false, canEdit = false, reparseSource, catalogAction, saved, deleteTarget, media }: {
     id: string;
     title: string;
+    titleLanguage?: string;
     englishTitle?: string | null;
     romanizedTitle?: string | null;
     collection?: boolean;
@@ -156,7 +157,10 @@
         mediaType: media?.mediaType ?? 'book',
         seriesTitle: media?.seriesTitle ?? undefined,
         season: media?.season,
-        edit: { id, title, englishTitle, romanizedTitle, collection, seriesPosition: media?.seriesPosition },
+        edit: {
+          id, title, author: media?.author, englishTitle, romanizedTitle, collection, seriesPosition: media?.seriesPosition,
+          titleLanguage: titleLanguage && isSupportedLanguage(titleLanguage) ? titleLanguage : undefined,
+        },
       }}
       onClose={() => editing = false}
     />

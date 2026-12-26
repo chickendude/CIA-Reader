@@ -1,4 +1,4 @@
-import type { MediaType } from '$lib/library/media';
+import type { Author, MediaType } from '$lib/library/media';
 import { deserialize } from '$app/forms';
 import { uploadPdfFile, type PdfUpload, type LoadedPdf } from '$lib/pdf/render-client';
 import type { PageData } from './$types';
@@ -45,7 +45,11 @@ export async function createDestination(
 
 // Each file gets its own request so the existing file limits apply separately.
 // Only follow the redirect after every file in the queue has succeeded.
-export async function submitUpload(action: 'paste' | 'epub' | 'zip', body: FormData) {
+export async function submitUpload(action: 'paste' | 'epub' | 'zip', body: FormData, author?: Author) {
+  if (author) {
+    body.set('authorName', author.name);
+    body.set('authorEnglishName', author.englishName);
+  }
   const response = await fetch(`?/${action}`, {
     method: 'POST',
     headers: { accept: 'application/json', 'x-sveltekit-action': 'true' },
@@ -66,10 +70,11 @@ export async function uploadFile(
   mediaType: MediaType,
   collectionId: string,
   preview: LoadedPdf | null,
+  author?: Author,
 ) {
   const title = entry.title.trim();
   if (entry.kind === 'pdf') {
-    const textId = await uploadPdfFile(entry, language, mediaType, { preview });
+    const textId = await uploadPdfFile(entry, language, mediaType, { preview, author });
     if (!collectionId) return `/reader/${textId}?sp=0`;
     await postJson(`/api/v1/collections/${collectionId}/items`, { textId });
     return `/collections/${collectionId}`;
@@ -83,8 +88,8 @@ export async function uploadFile(
   if (entry.kind === 'txt') {
     body.set('sourceType', 'txt');
     body.set('body', entry.body ?? await entry.file.text());
-    return submitUpload('paste', body);
+    return submitUpload('paste', body, author);
   }
   body.set('file', entry.file);
-  return submitUpload(entry.kind, body);
+  return submitUpload(entry.kind, body, author);
 }

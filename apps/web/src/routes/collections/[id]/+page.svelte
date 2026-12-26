@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AuthorName from '$lib/components/library/AuthorName.svelte';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import Button from '$lib/components/input/Button.svelte';
@@ -262,9 +263,10 @@
         <BookActions id={data.collection.id} title={data.collection.title} collection canEdit
           media={data.collection.kind === 'chapter_book' && (data.isOwner || data.collection.visibility === 'official')
             ? data.collection : undefined}
-          englishTitle={data.collection.englishTitle} romanizedTitle={data.collection.romanizedTitle} />
+          titleLanguage={data.collection.language} englishTitle={data.collection.englishTitle} romanizedTitle={data.collection.romanizedTitle} />
       {/if}
     </div>
+    <AuthorName author={data.collection.author} language={data.collection.language} />
     <p class="cd-meta">
       {#if data.collection.kind !== 'chapter_book'}
         <span class="cd-pill">{data.collection.kind}</span>

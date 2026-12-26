@@ -8,6 +8,7 @@
  */
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
+import { authorSchema } from '$lib/server/texts/authors.js';
 import { mediaTypes } from '$lib/library/media.js';
 
 import { requireVerifiedUser } from '$lib/server/auth/require-user.js';
@@ -33,12 +34,15 @@ export const POST: RequestHandler = async (event) => {
   } catch {
     throw error(400, 'invalid JSON body');
   }
-  const { language, title, pageCount, mediaType } = (payload ?? {}) as {
+  const { language, title, pageCount, mediaType, author } = (payload ?? {}) as {
     language?: unknown;
     title?: unknown;
     pageCount?: unknown;
     mediaType?: unknown;
+    author?: unknown;
   };
+  const names = authorSchema.optional().safeParse(author);
+  if (!names.success) error(400, 'Enter both author names.');
   const media = z.enum(mediaTypes).optional().safeParse(mediaType);
   if (!media.success) throw error(400, 'Invalid media type.');
   if (typeof language !== 'string') throw error(400, 'language required');
@@ -53,7 +57,7 @@ export const POST: RequestHandler = async (event) => {
     });
     const created = await createPdfText(
       { id: user.id },
-      { language, title, pageCount, mediaType: media.data },
+      { language, title, pageCount, mediaType: media.data, author: names.data },
     );
     return json(
       { id: created.text.id, pageCount: created.chapters.length },

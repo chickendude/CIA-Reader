@@ -1061,8 +1061,26 @@ export const textVisibility = pgEnum('text_visibility', [
 
 export const mediaType = pgEnum('media_type', mediaTypes);
 
+export const authors = pgTable('authors', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  englishName: text('english_name').notNull(),
+  englishKey: text('english_key').notNull().unique(),
+});
+
+// Editions can credit the same person with different spellings.
+export const authorNames = pgTable('author_names', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  authorId: uuid('author_id').notNull().references(() => authors.id),
+  language: language('language').notNull(),
+  name: text('name').notNull(),
+  nameKey: text('name_key').notNull(),
+}, (t) => ({
+  spelling: unique().on(t.authorId, t.language, t.nameKey),
+}));
+
 function mediaColumns() {
   return {
+    authorNameId: uuid('author_name_id').references(() => authorNames.id),
     mediaType: mediaType('media_type').notNull().default('book'),
     seriesTitle: text('series_title'),
     season: integer('season'),

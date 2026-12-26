@@ -1,3 +1,4 @@
+import { authorForBook } from './authors.js';
 import { error } from '@sveltejs/kit';
 import { isSupportedLanguage } from '@ciareader/shared-types';
 import { eq } from 'drizzle-orm';
@@ -43,6 +44,7 @@ export async function librarySelection(params: URLSearchParams, user: Viewer) {
     }));
     const query: Record<string, string> = { [collection ? 'collection' : 'text']: id };
     return {
+      author: await authorForBook(title.authorNameId),
       id, query, range: '', positions: [] as number[], title: title.title, language: title.language, mediaType: title.mediaType,
       kind: collection ? 'collection' as const : 'text' as const,
       openHref: collection ? '/collections/' + id : '/reader/' + id,

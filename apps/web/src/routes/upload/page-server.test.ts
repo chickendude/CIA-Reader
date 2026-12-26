@@ -82,13 +82,19 @@ beforeEach(() => {
 });
 
 async function callEpubAction(
-  fields: { language?: string; title?: string; file?: File | null },
+  fields: {
+    language?: string; title?: string; mediaType?: string; file?: File | null;
+    authorName?: string; authorEnglishName?: string;
+  },
   user: typeof USER | null = USER,
 ) {
   const { actions } = (await import('./+page.server.js')) as Mod;
   const fd = new FormData();
   if (fields.language !== undefined) fd.append('language', fields.language);
   if (fields.title !== undefined) fd.append('title', fields.title);
+  if (fields.mediaType !== undefined) fd.append('mediaType', fields.mediaType);
+  if (fields.authorName !== undefined) fd.append('authorName', fields.authorName);
+  if (fields.authorEnglishName !== undefined) fd.append('authorEnglishName', fields.authorEnglishName);
   if (fields.file) fd.append('file', fields.file);
   const event = {
     locals: { user },
@@ -221,6 +227,13 @@ describe('/upload paste action', () => {
     expect(createPastedText).not.toHaveBeenCalled();
   });
 
+  it('requires both names when adding an author', async () => {
+    expect(await callAction({
+      language: 'hi', body: 'Text', title: 'Part', authorName: 'प्रेमचंद',
+    })).toMatchObject({ status: 400, data: { message: 'Enter both author names.' } });
+    expect(createPastedText).not.toHaveBeenCalled();
+  });
+
   it('rejects a malformed destination before creating a text', async () => {
     expect(await callAction({
       collectionId: 'invalid', language: 'hi', body: 'Text', title: 'Part',
@@ -316,13 +329,19 @@ describe('/upload epub action', () => {
     const res = (await callEpubAction({
       language: 'hi',
       title: 'My EPUB',
+      authorName: 'प्रेमचंद',
+      authorEnglishName: 'Premchand',
+      mediaType: 'nonfiction',
       file: fakeFile(),
     })) as { status: number; location: string };
     expect(res.status).toBe(303);
     expect(res.location).toBe('/collections/col-1');
     expect(createChapterBookFromEpub).toHaveBeenCalledWith(
       { id: USER.id },
-      expect.objectContaining({ language: 'hi', title: 'My EPUB' }),
+      expect.objectContaining({
+        language: 'hi', title: 'My EPUB', mediaType: 'nonfiction',
+        author: { name: 'प्रेमचंद', englishName: 'Premchand' },
+      }),
     );
   });
 

@@ -6,7 +6,8 @@
   import SegmentedControl from '$lib/components/input/SegmentedControl.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
   import { getToastStore } from '$lib/components/toast/toast-store.js';
-  import { mediaGroups, mediaLabels, type MediaType } from '$lib/library/media';
+  import AuthorPicker from '$lib/components/library/AuthorPicker.svelte';
+  import { isPrint, type Author, mediaGroups, mediaLabels, type MediaType } from '$lib/library/media';
   import { loadPdf, type LoadedPdf } from '$lib/pdf/render-client';
   import { createDestination, prepareFile, submitUpload, uploadFile, type UploadFile } from './upload-client';
   import CollectionPicker from './CollectionPicker.svelte';
@@ -20,6 +21,9 @@
   // A collection suggests a type until the user makes an explicit choice.
   let chosenType = $state<MediaType>();
   const mediaType = $derived(chosenType ?? selection?.mediaType ?? 'book');
+  let author = $state<Author | null>(null);
+  const showAuthor = $derived(isPrint(mediaType) && !selection?.chapterBook);
+  const credit = $derived(showAuthor ? author ?? undefined : undefined);
   let title = $state(untrack(() => form?.values?.title ?? ''));
   let body = $state(untrack(() => form?.values?.body ?? ''));
   let error = $state(untrack(() => form?.message ?? ''));
@@ -143,7 +147,7 @@
         payload.set('mediaType', mediaType);
         payload.set('body', body);
         if (destination) payload.set('collectionId', destination);
-        location = await submitUpload('paste', payload);
+        location = await submitUpload('paste', payload, credit);
       } else {
         // Stop on failure so retrying or skipping keeps the displayed order.
         for (const entry of files) {
@@ -151,7 +155,7 @@
           if (entry.uploaded) continue;
           active = entry;
           entry.error = undefined;
-          location = await uploadFile(entry, language, mediaType, destination, preview);
+          location = await uploadFile(entry, language, mediaType, destination, preview, credit);
           entry.uploaded = true;
           active = undefined;
         }
@@ -185,7 +189,7 @@
     {/each}
 
     <div class="destination">
-      <CollectionPicker
+      <CollectionPicker language={data.selectedLanguage}
         collections={created ? [created, ...data.collections] : data.collections}
         bind:selection required={batch} disabled={busy || uploadStarted}
       />
@@ -206,6 +210,10 @@
         </select>
       </label>
     </div>
+
+    {#if showAuthor}
+      <AuthorPicker language={data.selectedLanguage} bind:value={author} disabled={uploadStarted} />
+    {/if}
 
     {#if !files.length}
       <label>

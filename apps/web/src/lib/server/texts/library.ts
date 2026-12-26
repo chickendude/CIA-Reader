@@ -1,10 +1,11 @@
+import { bookAuthor } from './authors.js';
 import { mediaFilter, supportsSeasons, type Media, type MediaFilter, type MediaType } from '../../library/media.js';
 import { seriesReadingPositions, type SeriesPosition } from './series-progress.js';
 import { reprocessProgress } from './bulk-reprocess.js';
 import { catalogTitles, catalogEntries, officialCatalog, NOT_A_LEGACY_COPY, NOT_A_CHAPTER_BOOK_MEMBER, type CatalogScope } from './official-catalog.js';
 import { cachedBookScores, ensureReaderCoverage } from './reader-coverage.js';
 import { groupWordStats, scoreBookEntries, unparsedWordCounts, type BookWordStats } from './book-stats.js';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 
 import { db, schema } from '../db/index.js';
 import type { Text, User } from '../db/schema.js';
@@ -18,6 +19,7 @@ export const MAX_PAGE_SIZE = 100;
  * full row would carry chapter bodies through the loader, which we
  * don't need on the index. */
 export type LibraryCard = {
+  author?: Media['author'];
   id: string;
   title: string;
   language: string;
@@ -43,13 +45,14 @@ export type ListPage = {
 };
 
 function projectCard(
-  row: Text,
+  row: Text & Pick<Media, 'author'>,
   estimatedComprehensionPct: number | null = null,
   progressPct = 0,
 ): LibraryCard {
   return {
     id: row.id,
     title: row.title,
+    author: row.author,
     language: row.language,
     sourceType: row.sourceType,
     status: row.status,
@@ -109,7 +112,9 @@ export type LibraryGridCard = Pick<LibraryCard,
 function titleMatches(query: string) {
   return sql`(strpos(lower(title), lower(${query})) > 0
     OR strpos(lower("englishTitle"), lower(${query})) > 0
-    OR strpos(lower("romanizedTitle"), lower(${query})) > 0)`;
+    OR strpos(lower("romanizedTitle"), lower(${query})) > 0
+    OR strpos(lower(author->>'name'), lower(${query})) > 0
+    OR strpos(lower(author->>'englishName'), lower(${query})) > 0)`;
 }
 
 function mediaConditions(opts: MediaFilter) {
@@ -301,7 +306,7 @@ export async function listOwnedTexts(
   const count = countRows[0]?.count ?? 0;
 
   const rows = (await db
-    .select()
+    .select({ ...getTableColumns(schema.texts), author: bookAuthor(sql`texts.author_name_id`) })
     .from(schema.texts)
     .where(where)
     .orderBy(desc(schema.texts.createdAt), schema.texts.id)
@@ -367,7 +372,7 @@ export async function listSharedTexts(
   const count = countRows[0]?.count ?? 0;
 
   const rows = (await db
-    .select()
+    .select({ ...getTableColumns(schema.texts), author: bookAuthor(sql`texts.author_name_id`) })
     .from(schema.texts)
     .where(where)
     .orderBy(desc(schema.texts.createdAt), schema.texts.id)
@@ -412,7 +417,7 @@ export async function listOfficialTexts(
   const count = countRows[0]?.count ?? 0;
 
   const rows = (await db
-    .select()
+    .select({ ...getTableColumns(schema.texts), author: bookAuthor(sql`texts.author_name_id`) })
     .from(schema.texts)
     .where(where)
     .orderBy(desc(schema.texts.createdAt), schema.texts.id)

@@ -23,7 +23,7 @@ test('uploads an ordered batch and retries from the failed file', async ({ page,
     await expect(page.getByRole('combobox', { name: 'Collection' })).toHaveValue(title);
     const media = page.getByLabel('Media type');
     await expect(media).toHaveValue('show');
-    await expect(media.locator('option')).toHaveText(['Book', 'Movie', 'TV show', 'Cartoon', 'YouTube', 'Podcast']);
+    await expect(media.locator('option')).toHaveText(['Novel', 'Non-fiction', 'Movie', 'TV show', 'Cartoon', 'YouTube', 'Podcast']);
     await media.selectOption('cartoon');
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Choose files' }).press('Enter');
@@ -197,4 +197,39 @@ test('finds a collection by all three titles after renaming it', async ({ page, 
   } finally {
     await expect(await request.delete(`/api/v1${path}`)).toBeOK();
   }
+});
+
+test('previews title romanization and keeps a manual spelling over a late response', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.goto('/collections/new', { waitUntil: 'networkidle' });
+  const language = page.getByRole('combobox', { name: 'Language', exact: true });
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const reading = page.getByLabel('Romanized title');
+  await language.selectOption('hi');
+  const endpoint = '**/api/v1/collections/romanize';
+  let release: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  await page.route(endpoint, async route => {
+    const body = route.request().postDataJSON();
+    if (body.title === 'घर') await paused;
+    await route.fulfill({ json: { romanizedTitle: body.title === 'घर' ? 'ghar' : 'bhārat' } });
+  });
+  await title.fill('भारत');
+  await expect(reading).toHaveValue('bhārat');
+  const request = page.waitForRequest(endpoint);
+  await title.fill('घर');
+  await request;
+  await reading.fill('Ghar');
+  release!();
+  await page.waitForLoadState('networkidle');
+  await expect(reading).toHaveValue('Ghar');
+  await language.selectOption('ru');
+  await title.fill('Море притч');
+  await expect(reading).toHaveValue('More pritch');
+  await title.fill('Жизнь');
+  await expect(reading).toHaveValue('Zhizn');
+  await language.selectOption('eu');
+  await title.fill('Euskal Herria');
+  await expect(reading).toHaveValue('Euskal Herria');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

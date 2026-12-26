@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { episodeLabel, mediaLabels, seriesDetailsHref } from '$lib/library/media';
+  import AuthorName from '$lib/components/library/AuthorName.svelte';
+  import { episodeLabel, isPrint, mediaLabels, seriesDetailsHref } from '$lib/library/media';
   import PageLayout from '$lib/components/shell/PageLayout.svelte';
   import { reviewHref, supportsContextReview } from '$lib/dictionary/context-review';
   import { page } from '$app/state';
@@ -32,6 +33,7 @@
   <div class="book-layout">
     <div class={`book-cover cover-${coverForId(book.id)}`}><span>{book.title}</span></div>
     <div class="book-info">
+      <AuthorName author={book.author} language={book.language} />
       <div class="media">
         <span>{mediaLabels[book.mediaType ?? 'book'][0]}</span>
         {#if seriesUrl}<a href={seriesUrl}>{book.seriesTitle} {book.season && book.seriesPosition ? episodeLabel(book.season, book.seriesPosition) : '#' + book.seriesPosition}</a>{/if}
@@ -46,7 +48,7 @@
       {#if data.isStaff || !book.staffOnly}
         <div class="reading">
           {#if data.canReview && supportsContextReview(book.language)}<a class="btn" href={reviewHref(book.language, page.url, book.id)}>Review dictionary matches</a>{/if}
-          <a class="btn" href={`/reader/${book.id}`}>{book.mediaType === 'book' ? 'Read book' : 'Read transcript'}</a>
+          <a class="btn" href={`/reader/${book.id}`}>{isPrint(book.mediaType) ? 'Read book' : 'Read transcript'}</a>
           {#if data.isStaff}
             {#if book.personalTextId}<a class="btn" href={`/reader/${book.personalTextId}`}>Open in my library</a>
             {:else}<form method="POST" action="?/import" use:enhance={() => {

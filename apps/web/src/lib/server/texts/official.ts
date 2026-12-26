@@ -1,5 +1,6 @@
 import type { LanguageCode } from '@ciareader/shared-types';
 import type { MediaType } from '../../library/media.js';
+import { bookAuthor } from './authors.js';
 import { officialCatalog, NOT_A_CHAPTER_BOOK_MEMBER } from './official-catalog.js';
 import { analysisStale } from './analysis-stale';
 import { and, eq, sql } from 'drizzle-orm';
@@ -19,7 +20,7 @@ export class OfficialBookError extends Error {
 export async function getOfficialBookMetadata(textId: string) {
   const [text] = await db.select({ id: schema.texts.id, title: schema.texts.title, ownerId: schema.texts.ownerId,
     mediaType: schema.texts.mediaType, seriesTitle: schema.texts.seriesTitle, seriesPosition: schema.texts.seriesPosition,
-    season: schema.texts.season,
+    season: schema.texts.season, author: bookAuthor(sql`texts.author_name_id`),
     language: schema.texts.language, staffOnly: schema.texts.staffOnly, status: schema.texts.status })
     .from(schema.texts).where(and(eq(schema.texts.id, textId), eq(schema.texts.visibility, 'official'))).limit(1);
   return text ?? null;

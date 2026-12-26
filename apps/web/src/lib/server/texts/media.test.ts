@@ -26,6 +26,7 @@ import { libraryDetails, librarySelection } from './library-details';
 import { reprocessSeries, seriesRequest } from './series-reprocess';
 import { libraryDeckRows, studyCards } from './study-deck';
 import { studyDeckPlan } from '../../library/study-deck';
+import { authorChoices, resolveAuthor } from './authors';
 import { catalogChoices, saveCatalogMedia, transcript } from './media';
 import { listOfficialBooks, listPersonalCatalog, listPersonalLibrary, listSeries } from './library';
 
@@ -182,6 +183,12 @@ it.skipIf(!url)(
           expect(entry).toMatchObject({ visibility: 'official', staffOnly: true, ownerId: null });
           const movies = await listOfficialBooks({ ...filter, mediaType: 'movie', query: title });
           expect(movies.cards).toMatchObject([{ title: 'Single ' + title, seriesTitle: null }]);
+          const print = { ...filter, query: title, mediaType: 'book' as const };
+          expect((await listOfficialBooks(print)).cards).toMatchObject([{ id: book!.id }]);
+          await save([catalog(book!.id, true)], 'nonfiction');
+          expect((await listOfficialBooks(print)).totalCount).toBe(0);
+          expect((await listOfficialBooks({ ...print, mediaType: 'nonfiction' })).cards)
+            .toMatchObject([{ id: book!.id, mediaType: 'nonfiction' }]);
           const edit = { ...catalog(entry!.id), title: 'New ' + title };
           await expect(save([edit], 'podcast', 1)).rejects.toMatchObject({ status: 409 });
           expect(await catalogChoices(actor, 'ru')).toContainEqual(expect.objectContaining({
@@ -518,6 +525,51 @@ it.skipIf(!url)('numbers episodes within each season and scopes vocabulary befor
       for (const season of ['3', '-1', 'bogus']) {
         params.set('season', season);
         await expect(librarySelection(params, reader)).rejects.toMatchObject({ status: 404 });
+      }
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
+
+it.skipIf(!url)('reuses a bilingual author across books and languages without exposing private credits', async () => {
+  if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)) {
+    throw new Error('Use a local test database');
+  }
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback authors');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const ownerId = randomUUID();
+      await tx.insert(schema.users).values({ id: ownerId, email: ownerId + '@example.invalid' });
+      const author = { name: 'Лев Толстой', englishName: 'Leo Tolstoy ' + ownerId };
+      const credit = await resolveAuthor(tx, 'ru', 'nonfiction', author);
+      const other = await resolveAuthor(tx, 'ru', 'book', {
+        name: ' лев   толстой ', englishName: author.englishName.toUpperCase(),
+      });
+      expect(other).toBe(credit);
+      const hindi = await resolveAuthor(tx, 'hi', 'book', { ...author, name: 'लेव तोलस्तोय' });
+      expect(hindi).not.toBe(credit);
+      const names = await tx.select().from(schema.authorNames).where(sql`id IN (${credit}, ${hindi})`);
+      expect(names).toHaveLength(2);
+      expect(names[0]!.authorId).toBe(names[1]!.authorId);
+      expect(await resolveAuthor(tx, 'ru', 'movie', author)).toBeNull();
+
+      const ru = { ownerId, language: 'ru' as const, authorNameId: credit };
+      await tx.insert(schema.collections).values({ ...ru, title: 'Роман' });
+      await tx.insert(schema.texts).values({ ...ru, title: 'Статья', sourceType: 'txt', mediaType: 'nonfiction' });
+      expect((await authorChoices(ownerId, 'ru')).filter(a => a.englishName === author.englishName)).toEqual([author]);
+      expect(await authorChoices(randomUUID(), 'ru')).not.toContainEqual(author);
+      expect(await authorChoices(ownerId, 'hi')).toContainEqual({ name: '', englishName: author.englishName });
+      await tx.insert(schema.collections).values({ ownerId, language: 'hi', title: 'कहानी', authorNameId: hindi });
+      expect((await authorChoices(ownerId, 'hi')).filter(a => a.englishName === author.englishName))
+        .toEqual([{ name: 'लेव तोलस्तोय', englishName: author.englishName }]);
+      const options = { language: ru.language, limit: 10, offset: 0, sort: 'recent' as const };
+      for (const query of [author.name, author.englishName.toLowerCase()]) {
+        const results = await listPersonalCatalog(ownerId, { ...options, query });
+        expect(results.cards).toMatchObject([{ author }, { author }]);
       }
       throw rollback;
     })).rejects.toBe(rollback);

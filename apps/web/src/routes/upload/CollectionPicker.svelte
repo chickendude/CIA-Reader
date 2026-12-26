@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { LanguageCode } from '@ciareader/shared-types';
   import { tick, untrack } from 'svelte';
   import Button from '$lib/components/input/Button.svelte';
   import TextField from '$lib/components/input/TextField.svelte';
@@ -8,7 +9,8 @@
 
   type Choice = PageData['collections'][number];
 
-  let { collections, selection = $bindable(), required, disabled }: {
+  let { language, collections, selection = $bindable(), required, disabled }: {
+    language: LanguageCode;
     collections: Choice[];
     selection: Choice | undefined;
     required: boolean;
@@ -121,7 +123,7 @@
   {#if selection?.id}
     {@render aliases(selection)}
   {:else if selection}
-    <CollectionTitles {disabled} bind:englishTitle={selection.englishTitle} bind:romanizedTitle={selection.romanizedTitle} />
+    <CollectionTitles {language} title={selection.title} {disabled} bind:englishTitle={selection.englishTitle} bind:romanizedTitle={selection.romanizedTitle} />
   {/if}
 </div>
 

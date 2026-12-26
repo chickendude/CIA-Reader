@@ -1,5 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
+import { authorSchema } from '$lib/server/texts/authors.js';
 import { mediaTypes } from '$lib/library/media.js';
 import { collectionSearchOptions } from '$lib/server/collection-titles.js';
 import { CollectionError, listOwnedCollectionSummaries } from '$lib/server/collections.js';
@@ -88,7 +89,11 @@ function readUploadOptions(fd: FormData) {
   if (!id.success) throw new CollectionError('Invalid collection id.');
   const media = z.enum(mediaTypes).optional().safeParse(fd.get('mediaType') ?? undefined);
   if (!media.success) throw new TextValidationError('Invalid media type.');
-  return { collectionId: id.data, mediaType: media.data };
+  const name = fd.get('authorName');
+  const englishName = fd.get('authorEnglishName');
+  const author = authorSchema.optional().safeParse(name || englishName ? { name, englishName } : undefined);
+  if (!author.success) throw new TextValidationError('Enter both author names.');
+  return { collectionId: id.data, mediaType: media.data, author: author.data };
 }
 
 export const actions: Actions = {
@@ -126,11 +131,11 @@ export const actions: Actions = {
       });
     }
     try {
-      const { collectionId, mediaType } = readUploadOptions(fd);
+      const options = readUploadOptions(fd);
       const { sourceType, ...input } = parsed.data;
       const create = sourceType === 'txt' ? createTxtText : createPastedText;
-      const created = await create({ id: locals.user.id }, { ...input, collectionId, mediaType });
-      redirect(303, collectionId ? `/collections/${collectionId}` : `/reader/${created.text.id}?sp=0`);
+      const created = await create({ id: locals.user.id }, { ...input, ...options });
+      redirect(303, options.collectionId ? `/collections/${options.collectionId}` : `/reader/${created.text.id}?sp=0`);
     } catch (err) {
       if (err instanceof TextValidationError || err instanceof CollectionError) {
         return fail(err.status, {

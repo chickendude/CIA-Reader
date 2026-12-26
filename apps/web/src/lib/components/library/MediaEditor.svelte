@@ -2,10 +2,13 @@
   import Tooltip from '$lib/components/overlay/Tooltip.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import { invalidateAll } from '$app/navigation';
+  import AuthorPicker from './AuthorPicker.svelte';
   import CollectionTitles from './CollectionTitles.svelte';
   import type { LanguageCode } from '@ciareader/shared-types';
   import {
     episodeLabel,
+    isPrint,
+    type Author,
     supportsSeasons,
     mediaGroups,
     mediaLabels,
@@ -36,6 +39,8 @@
       seriesTitle?: string;
       season?: number | null;
       edit?: Pick<CatalogChoice, 'id' | 'title' | 'collection'> & {
+        author?: Author | null;
+        titleLanguage?: LanguageCode;
         englishTitle?: string | null;
         romanizedTitle?: string | null;
         seriesPosition?: number | null;
@@ -76,6 +81,10 @@
   const numbering = $derived(grouped && mode === 'files' && numberedTitles);
   let reading = $state(false);
   let activePdf = $state<{ row: MediaFile; title: string }>();
+  let author = $state<Author | null>(seed.edit?.author ?? null);
+  const authorChanged = $derived(isPrint(mediaType) && (
+    author?.name !== seed.edit?.author?.name || author?.englishName !== seed.edit?.author?.englishName
+  ));
   let title = $state(seed.edit?.title ?? '');
   let englishTitle = $state(seed.edit?.englishTitle ?? '');
   let romanizedTitle = $state(seed.edit?.romanizedTitle ?? '');
@@ -109,7 +118,7 @@
     season === (seed.season ?? null));
   const start = $derived(manualStart ?? (sameSeries ? seed.edit?.seriesPosition : null) ?? next);
   const mediaChanged = $derived(
-    mediaType !== seed.mediaType || grouped !== !!seed.seriesTitle ||
+    authorChanged || mediaType !== seed.mediaType || grouped !== !!seed.seriesTitle ||
     (grouped && (!sameSeries || start !== seed.edit?.seriesPosition)),
   );
   const disabled = $derived(
@@ -216,10 +225,11 @@
 
   async function submit() {
     const edit = seed.edit;
+    const reading = romanizedTitle === title.trim() ? '' : romanizedTitle;
     const titles = {
       ...(title.trim() !== edit?.title && { title: title.trim() }),
       ...(edit?.collection && englishTitle !== (edit.englishTitle ?? '') && { englishTitle }),
-      ...(edit?.collection && romanizedTitle !== (edit.romanizedTitle ?? '') && { romanizedTitle }),
+      ...(edit?.collection && reading !== (edit.romanizedTitle ?? '') && { romanizedTitle: reading }),
     };
 
     // Title-only edits use the existing permissions and leave the current series untouched.
@@ -244,6 +254,7 @@
     data.set('batch', JSON.stringify({
       language,
       mediaType,
+      author: authorChanged ? author : undefined,
       seriesTitle: grouped ? series : null,
       season,
       start: grouped && !episodes ? start : 1,
@@ -316,8 +327,11 @@
           </label>
         {/if}
       </div>
+      {#if language && isPrint(mediaType)}
+        <AuthorPicker {language} bind:value={author} />
+      {/if}
       {#if seed.edit?.collection}
-        <CollectionTitles bind:englishTitle bind:romanizedTitle disabled={saving} />
+        <CollectionTitles {title} language={language ?? seed.edit.titleLanguage ?? null} bind:englishTitle bind:romanizedTitle disabled={saving} />
       {/if}
       {#if language}
         <SegmentedControl

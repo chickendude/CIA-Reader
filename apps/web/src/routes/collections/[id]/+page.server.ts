@@ -28,6 +28,7 @@ import {
   loadCollectionDetail,
   viewerHasCollectionShare,
 } from '$lib/server/collections.js';
+import { authorForBook } from '$lib/server/texts/authors.js';
 import { db, schema } from '$lib/server/db/index.js';
 import type { UserTextProgress } from '$lib/server/db/schema.js';
 import type { PageServerLoad } from './$types';
@@ -87,7 +88,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
   }
 
   return {
-    collection: detail.collection,
+    collection: { ...detail.collection, author: await authorForBook(detail.collection.authorNameId) },
     // Each item is one of two kinds:
     //  - 'chapter' — a leaf chapter the user reads. Carries its parent
     //    section name for grouped rendering.

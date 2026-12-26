@@ -20,7 +20,9 @@ import type {
   User,
 } from './db/schema.js';
 import type { LanguageCode } from '@ciareader/shared-types';
-import type { Media, MediaType } from '../library/media.js';
+import { romanizeTitle } from './collection-titles.js';
+import { bookAuthor, resolveAuthor } from './texts/authors.js';
+import type { Author, Media, MediaType } from '../library/media.js';
 import type { EpubImage } from './texts/epub.js';
 import { chapterBookTransaction, type Transaction, type WritePages } from './texts/epub-images.js';
 import { enqueueNlpJob } from './texts/jobs.js';
@@ -39,6 +41,7 @@ export class CollectionError extends Error {
 
 export type CreateCollectionInput = {
   mediaType?: MediaType;
+  author?: Author;
   ownerId: string;
   language: LanguageCode;
   kind?: Collection['kind'];
@@ -54,22 +57,26 @@ export async function createCollection(
 ): Promise<Collection> {
   const title = input.title.trim();
   if (!title) throw new CollectionError('title required');
-  const [row] = await db
-    .insert(schema.collections)
-    .values({
-      ownerId: input.ownerId,
-      language: input.language,
-      mediaType: input.mediaType,
-      kind: input.kind ?? 'chapter_book',
-      title,
-      englishTitle: input.englishTitle?.trim() || null,
-      romanizedTitle: input.romanizedTitle?.trim() || null,
-      description: input.description?.trim() || null,
-      coverUrl: input.coverUrl?.trim() || null,
-    })
-    .returning();
-  if (!row) throw new CollectionError('insert returned no row');
-  return row as Collection;
+  const romanizedTitle = input.romanizedTitle?.trim() || await romanizeTitle(input.language, title);
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(schema.collections)
+      .values({
+        ownerId: input.ownerId,
+        language: input.language,
+        mediaType: input.mediaType,
+        authorNameId: await resolveAuthor(tx, input.language, input.mediaType, input.author),
+        kind: input.kind ?? 'chapter_book',
+        title,
+        englishTitle: input.englishTitle?.trim() || null,
+        romanizedTitle: romanizedTitle === title ? null : romanizedTitle,
+        description: input.description?.trim() || null,
+        coverUrl: input.coverUrl?.trim() || null,
+      })
+      .returning();
+    if (!row) throw new CollectionError('insert returned no row');
+    return row as Collection;
+  });
 }
 
 // Updating the collection locks it until the upload commits. Concurrent
@@ -98,7 +105,9 @@ export async function prepareCollectionAppend(
 }
 
 export type CreateChapterBookInput = {
+  romanizedTitle?: string | null;
   mediaType?: MediaType;
+  author?: Author;
   collectionId?: string;
   ownerId: string;
   language: LanguageCode;
@@ -127,8 +136,9 @@ export async function createChapterBookCollection(
   input: CreateChapterBookInput,
 ): Promise<ChapterBookCreated> {
   const flushes: Array<() => Promise<void>> = [];
+  const romanizedTitle = input.collectionId ? null : await romanizeTitle(input.language, input.title.trim());
   const result = await chapterBookTransaction((tx, writePages) =>
-    insertChapterBook(tx, writePages, input, { flushes }),
+    insertChapterBook(tx, writePages, { ...input, romanizedTitle }, { flushes }),
   );
   // Workers use a separate connection and can only read committed chapters.
   for (const flush of flushes) await flush();
@@ -141,7 +151,7 @@ export async function insertChapterBook(
   writePages: WritePages,
   input: CreateChapterBookInput,
   options: { flushes: Array<() => Promise<void>>; catalog?: never }
-    | { catalog: Media & { official: boolean }; flushes?: never },
+    | { catalog: Media & { official: boolean; authorNameId?: string | null }; flushes?: never },
 ): Promise<ChapterBookCreated> {
   const { catalog } = options;
   const official = catalog?.official ?? false;
@@ -152,6 +162,7 @@ export async function insertChapterBook(
   }
   const now = input.now ?? new Date();
 
+  const authorNameId = catalog?.authorNameId ?? await resolveAuthor(tx, input.language, input.mediaType, input.author);
   let collection: Collection;
   let startPosition = 0;
   if (input.collectionId) {
@@ -165,9 +176,11 @@ export async function insertChapterBook(
         ownerId: official ? null : input.ownerId,
         language: input.language,
         mediaType: input.mediaType,
+        authorNameId,
         ...(catalog && { seriesTitle: catalog.seriesTitle, season: catalog.season, seriesPosition: catalog.seriesPosition }),
         kind: 'chapter_book',
         title,
+        romanizedTitle: input.romanizedTitle,
         visibility: official ? 'official' : 'private',
         createdAt: now,
         updatedAt: now,
@@ -192,6 +205,7 @@ export async function insertChapterBook(
         ownerId: official ? null : input.ownerId,
         language: input.language,
         mediaType: input.mediaType,
+        authorNameId: collection.kind === 'chapter_book' ? null : authorNameId,
         title: chapterTitle,
         sourceType: input.sourceType,
         staffOnly: official,
@@ -314,7 +328,11 @@ export async function updateCollection(
   const set: Record<string, unknown> = { updatedAt: new Date() };
   if (input.patch.title !== undefined) set.title = input.patch.title.trim();
   if (input.patch.englishTitle !== undefined) set.englishTitle = input.patch.englishTitle?.trim() || null;
-  if (input.patch.romanizedTitle !== undefined) set.romanizedTitle = input.patch.romanizedTitle?.trim() || null;
+  const title = input.patch.title?.trim() ?? c.title;
+  if (input.patch.romanizedTitle !== undefined || title !== c.title) {
+    const reading = input.patch.romanizedTitle?.trim() || await romanizeTitle(c.language, title);
+    set.romanizedTitle = reading === title ? null : reading;
+  }
   if (input.patch.description !== undefined)
     set.description = input.patch.description?.trim() || null;
   if (input.patch.coverUrl !== undefined)
@@ -533,6 +551,7 @@ export async function reorderCollection(
 }
 
 export type CollectionListItem = {
+  author?: Author | null;
   collection: Collection;
   textCount: number;
   /** The chapter-text to open when the book is tapped: the one read most
@@ -553,6 +572,7 @@ export async function listOwnedCollectionSummaries(
   return (await db
     .select({
       collection: schema.collections,
+      author: bookAuthor(sql`collections.author_name_id`),
       textCount: sql<number>`COUNT(${schema.collectionItems.textId})::int`,
     })
     .from(schema.collections)
@@ -564,6 +584,7 @@ export async function listOwnedCollectionSummaries(
     .groupBy(schema.collections.id)
     .orderBy(desc(schema.collections.updatedAt))) as Array<{
     collection: Collection;
+    author: Author | null;
     textCount: number;
   }>;
 }
@@ -652,6 +673,7 @@ export async function listOfficialCollections(
   const rows = (await db
     .select({
       collection: schema.collections,
+      author: bookAuthor(sql`collections.author_name_id`),
       textCount: sql<number>`COUNT(${schema.collectionItems.textId})::int`,
     })
     .from(schema.collections)
@@ -663,6 +685,7 @@ export async function listOfficialCollections(
     .groupBy(schema.collections.id)
     .orderBy(desc(schema.collections.updatedAt))) as Array<{
     collection: Collection;
+    author: Author | null;
     textCount: number;
   }>;
   return rows.map((r) => ({ ...r, progressPct: 0 }));

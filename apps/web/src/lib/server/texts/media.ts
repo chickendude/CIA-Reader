@@ -2,7 +2,10 @@ import { error } from '@sveltejs/kit';
 import { isSupportedLanguage, type LanguageCode } from '@ciareader/shared-types';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { maxBatch, maxBatchBytes, mediaTypes, supportsSeasons, type CatalogChoice } from '../../library/media.js';
+import { maxRomanizedTitle } from '../../library/romanize-title.js';
+import { romanizeTitles } from '../collection-titles.js';
+import { authorSchema, resolveAuthor } from './authors.js';
+import { isPrint, maxBatch, maxBatchBytes, mediaTypes, supportsSeasons, type CatalogChoice } from '../../library/media.js';
 import { db, schema } from '../db/index.js';
 import type { User } from '../db/schema.js';
 import { NOT_A_CHAPTER_BOOK_MEMBER, catalogTitles, type CatalogScope } from './official-catalog.js';
@@ -21,12 +24,12 @@ import {
   TextValidationError,
 } from './upload.js';
 
-const alternateTitle = z.string().trim().max(200).refine((s) => !s.includes('\0')).optional();
+const alternateTitle = (max: number) => z.string().trim().max(max).refine((s) => !s.includes('\0')).optional();
 const row = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('catalog'), id: z.string().uuid(), collection: z.boolean(),
     title: z.string().trim().min(1).max(200).optional(),
-    englishTitle: alternateTitle, romanizedTitle: alternateTitle,
+    englishTitle: alternateTitle(200), romanizedTitle: alternateTitle(maxRomanizedTitle),
   }),
   z.object({ kind: z.literal('pdf'), id: z.string().uuid(), title: z.string().trim().min(1).max(200) }),
   z.object({ kind: z.literal('file'), title: z.string().trim().min(1).max(200) }),
@@ -36,6 +39,7 @@ const row = z.discriminatedUnion('kind', [
 const batch = z.object({
   language: z.string().refine(isSupportedLanguage),
   mediaType: z.enum(mediaTypes),
+  author: authorSchema.nullish(),
   seriesTitle: z.string().trim().min(1).max(200).nullable(),
   season: z.number().int().positive().max(2147483647).nullable().default(null),
   positions: z.array(z.number().int().positive().max(2147483647)).max(maxBatch).optional(),
@@ -182,6 +186,11 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
     }
   }
 
+  const readings = await romanizeTitles(language, prepared.flatMap(item => {
+    if (item.kind === 'epub') return [item.title];
+    if (item.kind === 'catalog' && item.collection && item.title && !item.romanizedTitle) return [item.title];
+    return [];
+  }));
   const uploads: Parameters<typeof queueReprocessTexts>[0] = [];
   const now = new Date();
   await chapterBookTransaction(async (tx, writePages) => {
@@ -202,12 +211,15 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
             : `Position ${conflict.position} is already in use. Choose another starting number.`,
         );
     }
+    // Grouping existing books must preserve their individual authors.
+    const authorNameId = isPrint(mediaType) && parsed.data.author === undefined
+      ? undefined : await resolveAuthor(tx, language, mediaType, parsed.data.author);
     for (const [index, item] of prepared.entries()) {
-      const media = { mediaType, seriesTitle, season, seriesPosition: seriesTitle ? positions[index]! : null };
+      const media = { mediaType, authorNameId, seriesTitle, season, seriesPosition: seriesTitle ? positions[index]! : null };
       if (item.kind === 'epub') {
         const book = await insertChapterBook(tx, writePages, {
           ownerId: actor.id, language, mediaType, title: item.title,
-          sourceType: 'epub', chapters: item.chapters, now,
+          sourceType: 'epub', chapters: item.chapters, now, romanizedTitle: readings.get(item.title),
         }, { catalog: { ...media, official: target === 'official' } }).catch((e) => {
           // Illustrated pages are checked when their image data is written.
           if (e instanceof EpubParseError) error(400, `${item.title}: ${e.message}`);
@@ -236,7 +248,9 @@ export async function saveCatalogMedia(actor: Actor, form: FormData, target: Tar
             ...media,
             ...(item.title !== undefined && { title: item.title }),
             ...(item.collection && item.englishTitle !== undefined && { englishTitle: item.englishTitle || null }),
-            ...(item.collection && item.romanizedTitle !== undefined && { romanizedTitle: item.romanizedTitle || null }),
+            ...(item.collection && (item.title || item.romanizedTitle !== undefined) && {
+              romanizedTitle: item.romanizedTitle || (item.title && readings.get(item.title)) || null,
+            }),
             updatedAt: now,
           })
           .where(

@@ -47,6 +47,8 @@ export interface LanguageDescriptor {
   // the text is already Latin. When `supportedRomanizations` is empty this is
   // omitted, and the reader hides its romanization controls entirely.
   defaultRomanization?: RomanizationScheme;
+  // Book titles can use a Latin spelling even when the reader has no pronunciation layer.
+  titleRomanization: 'default' | 'russian' | 'identity';
   recommendedFonts: string[]; // Font-family names, shortlist for the reader settings.
   pipelineId: string;
   notes?: string;
@@ -55,6 +57,7 @@ export interface LanguageDescriptor {
 export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
   hi: {
     code: 'hi',
+    titleRomanization: 'default',
     displayName: 'Hindi',
     nativeName: 'हिन्दी',
     nativeDictionaryTitle: 'हिन्दी शब्दकोश',
@@ -72,6 +75,7 @@ export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
   },
   mr: {
     code: 'mr',
+    titleRomanization: 'default',
     displayName: 'Marathi',
     nativeName: 'मराठी',
     nativeDictionaryTitle: 'मराठी शब्दकोश',
@@ -89,6 +93,7 @@ export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
   },
   or: {
     code: 'or',
+    titleRomanization: 'default',
     displayName: 'Odia',
     nativeName: 'ଓଡ଼ିଆ',
     nativeDictionaryTitle: 'ଓଡ଼ିଆ ଅଭିଧାନ',
@@ -101,6 +106,7 @@ export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
   },
   yi: {
     code: 'yi',
+    titleRomanization: 'default',
     displayName: 'Yiddish',
     nativeName: 'ייִדיש',
     nativeDictionaryTitle: 'ייִדיש ווערטערבוך',
@@ -118,6 +124,7 @@ export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
   },
   ru: {
     code: 'ru',
+    titleRomanization: 'russian',
     displayName: 'Russian',
     nativeName: 'Русский',
     nativeDictionaryTitle: 'Русский словарь',
@@ -129,6 +136,7 @@ export const LANGUAGES: Readonly<Record<LanguageCode, LanguageDescriptor>> = {
   },
   eu: {
     code: 'eu',
+    titleRomanization: 'identity',
     displayName: 'Basque',
     nativeName: 'Euskara',
     nativeDictionaryTitle: 'Euskal hiztegia',
