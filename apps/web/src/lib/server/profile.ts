@@ -12,6 +12,7 @@ export type ProfileUserPatch = {
 };
 
 export type UserLanguagePatch = {
+  englishLoansAsKnown?: boolean;
   scriptPreference?: UserLanguage['scriptPreference'];
   romanizationScheme?: UserLanguage['romanizationScheme'];
   readerLayoutMode?: UserLanguage['readerLayoutMode'];
@@ -89,6 +90,9 @@ export async function upsertUserLanguage(
       scriptPreference: patch.scriptPreference ?? 'native',
       romanizationScheme: patch.romanizationScheme ?? 'iso15919',
     };
+    if (languageCode === 'hi' && patch.englishLoansAsKnown !== undefined) {
+      insertValues.englishLoansAsKnown = patch.englishLoansAsKnown;
+    }
     // Reader settings, only set when the patch explicitly
     // provided one; otherwise let the column default kick in.
     if (patch.readerLayoutMode !== undefined) insertValues.readerLayoutMode = patch.readerLayoutMode;
@@ -110,6 +114,9 @@ export async function upsertUserLanguage(
   const existingRow = existing[0]!;
 
   const setClause: Record<string, unknown> = { updatedAt: new Date() };
+  if (languageCode === 'hi' && patch.englishLoansAsKnown !== undefined) {
+    setClause.englishLoansAsKnown = patch.englishLoansAsKnown;
+  }
   if (patch.scriptPreference !== undefined) setClause.scriptPreference = patch.scriptPreference;
   if (patch.romanizationScheme !== undefined) {
     setClause.romanizationScheme = patch.romanizationScheme;
@@ -150,6 +157,7 @@ export function withDefaultsForAllLanguages(
   code: LanguageCode;
   scriptPreference: UserLanguage['scriptPreference'];
   romanizationScheme: UserLanguage['romanizationScheme'];
+  englishLoansAsKnown: boolean;
   isDefault: boolean;
 }> {
   const byCode = new Map(persisted.map((r) => [r.language as LanguageCode, r]));
@@ -160,6 +168,7 @@ export function withDefaultsForAllLanguages(
           code,
           scriptPreference: row.scriptPreference,
           romanizationScheme: row.romanizationScheme,
+          englishLoansAsKnown: row.englishLoansAsKnown,
           isDefault: false,
         }
       : {
@@ -173,6 +182,7 @@ export function withDefaultsForAllLanguages(
           // never surfaces it, so the iso15919 fallback is inert.
           romanizationScheme: (LANGUAGES[code].defaultRomanization ??
             'iso15919') as UserLanguage['romanizationScheme'],
+          englishLoansAsKnown: false,
           isDefault: true,
         };
   });

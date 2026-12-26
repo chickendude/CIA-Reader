@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { liveTokenMatches } from '../dictionary/live-matches';
+import { readingStatuses } from '../reading-status.js';
 import { readerFrequencies } from './reader-frequencies';
 import { db } from '../db/index.js';
 
@@ -77,7 +78,7 @@ export function scoreBookEntries(userId?: string) {
         coalesce(sum(e.n) FILTER (WHERE k.status IN ('known', 'learning')), 0) / sum(e.n) END AS learning_ratio,
       CASE WHEN ${userId ?? null}::uuid IS NOT NULL THEN
         count(*) FILTER (WHERE k.status = 'known')::numeric / nullif(count(e.lemma_id), 0) END AS unique_ratio
-    FROM entries e LEFT JOIN user_known_lemmas k ON k.lemma_id = e.lemma_id AND k.user_id = ${userId ?? null}::uuid
+    FROM entries e LEFT JOIN (${readingStatuses(userId)}) k ON k.lemma_id = e.lemma_id
     GROUP BY e.id
   `;
 }

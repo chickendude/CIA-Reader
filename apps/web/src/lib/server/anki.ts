@@ -9,6 +9,7 @@ import JSZip from 'jszip';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { db, schema } from './db/index.js';
+import { assumedKnownLoans } from './reading-status.js';
 import { deckAppearances } from './texts/deck-appearances.js';
 import { readerFrequencies } from './texts/reader-frequencies';
 import { resolveBookChapterScope } from './texts/book-frequency.js';
@@ -144,9 +145,12 @@ export async function getAnkiCards(
   const { lemmas, userKnownLemmas, chapterWordFrequencies } = schema;
   const statuses: VocabularyStatus[] = opts.status ? [opts.status]
     : opts.includeStudied ? ['unknown', 'learning', 'known'] : ['unknown'];
+  const defaultStatus = opts.textId && language === 'hi'
+    ? sql`CASE WHEN ${lemmas.id} IN (${assumedKnownLoans(userId)}) THEN 'known'::known_lemma_status ELSE 'unknown' END`
+    : sql`'unknown'`;
   const selection = and(
     eq(lemmas.language, language),
-    inArray(sql`coalesce(${userKnownLemmas.status}, 'unknown')`, statuses),
+    inArray(sql`coalesce(${userKnownLemmas.status}, ${defaultStatus})`, statuses),
   );
   const fields = {
     lemmaId: lemmas.id,

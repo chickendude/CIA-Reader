@@ -22,6 +22,7 @@ const patchSchema = z
     lineSpacing: z.number().min(1.2).max(2.2),
     highlightStyle: z.enum(['underline', 'background', 'colored_text', 'none']),
     highlightLearning: z.boolean(),
+    englishLoansAsKnown: z.boolean(),
     readingWidth: z.enum(['narrow', 'medium', 'wide']),
   })
   .partial()
@@ -39,6 +40,9 @@ export const PATCH: RequestHandler = async (event) => {
     );
   }
   const patch = await parseJson(event.request, patchSchema);
+  if (patch.englishLoansAsKnown !== undefined && code !== 'hi') {
+    throw error(400, 'The English loan preference is only available for Hindi.');
+  }
   if (patch.romanizationScheme) {
     const allowed = LANGUAGES[code].supportedRomanizations;
     if (!(allowed as readonly string[]).includes(patch.romanizationScheme)) {

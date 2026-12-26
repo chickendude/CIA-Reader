@@ -222,7 +222,18 @@ describe('profile +page.server.ts', () => {
       expect(upsertUserLanguage).toHaveBeenCalledWith('u1', 'hi', {
         scriptPreference: 'romanization_only',
         romanizationScheme: 'iast',
+        englishLoansAsKnown: false,
       });
+    });
+
+    it('only saves the English loan checkbox for Hindi', async () => {
+      const { updateLanguage } = await loadActions();
+      const fields = { scriptPreference: 'native', romanizationScheme: 'iso15919', englishLoansAsKnown: 'on' };
+      for (const code of ['hi', 'mr']) {
+        await updateLanguage(formEvent({ ...fields, code }, { user: { id: 'u1' } }));
+      }
+      expect(upsertUserLanguage.mock.calls[0]?.[2]).toMatchObject({ englishLoansAsKnown: true });
+      expect(upsertUserLanguage.mock.calls[1]?.[2]).not.toHaveProperty('englishLoansAsKnown');
     });
   });
 

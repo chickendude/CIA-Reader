@@ -170,7 +170,7 @@
           <legend class="field-label">Theme</legend>
           <div class="radio-row">
             {#each ['system', 'light', 'dark'] as theme (theme)}
-              <label class="radio">
+              <label class="choice">
                 <input
                   type="radio"
                   name="themePreference"
@@ -302,6 +302,17 @@
               <input type="hidden" name="scriptPreference" value="native" />
               <p class="muted small">Latin script</p>
             {/if}
+            {#if lang.code === 'hi'}
+              <label class="choice">
+                <input
+                  type="checkbox"
+                  name="englishLoansAsKnown"
+                  checked={lang.englishLoansAsKnown}
+                  disabled={save?.state === 'saving'}
+                />
+                Treat English loans as known words
+              </label>
+            {/if}
             {#if save?.state === 'error'}
               <div class="form-actions">
                 <span class="err" role="alert">{save.message}</span>
@@ -409,7 +420,7 @@
     gap: 0.85rem;
     flex-wrap: wrap;
   }
-  .radio {
+  .choice {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -418,7 +429,7 @@
     padding: 0.35rem 0;
     cursor: pointer;
   }
-  .radio input {
+  .choice input {
     accent-color: var(--accent, var(--color-accent));
   }
 

@@ -1,5 +1,7 @@
 import type { LanguageCode } from '@ciareader/shared-types';
 import { assumedKnownWords } from './book-comparison.js';
+import { englishLoan } from '../dictionary/english-loan.js';
+import { readingStatuses } from '../reading-status.js';
 import { studyFrequencies } from './study-frequencies.js';
 import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index.js';
@@ -38,11 +40,9 @@ async function deckRowsForBooks(
     SELECT l.id, l.headword AS word, l.pos, l.gloss_default AS definition, f.frequency, f.matches,
       CASE WHEN l.id IS NULL THEN 'unresolved' ELSE coalesce(k.status::text, 'unknown') END AS status,
       coalesce(l.pos = 'PROPN', false) AS proper,
-      coalesce((h.entry->>'english_loan')::boolean, EXISTS (
-        SELECT 1 FROM hindi_reference_cache WHERE key = 'loan:' || h.lemma_id
-      )) AS loan
+      ${englishLoan(sql`h.entry`, sql`'loan:' || h.lemma_id`)} AS loan
     FROM frequencies f LEFT JOIN lemmas l ON l.id = f.lemma_id
-    LEFT JOIN user_known_lemmas k ON k.lemma_id = l.id AND k.user_id = ${userId ?? null}::uuid
+    LEFT JOIN (${readingStatuses(userId)}) k ON k.lemma_id = l.id
     LEFT JOIN hindi_entries h ON h.lemma_id = l.id
     ${appearances ? sql`LEFT JOIN (${appearances}) appearance ON appearance.lemma_id=f.lemma_id` : sql``}
     ORDER BY f.frequency DESC, ${appearances ? sql`appearance.position,` : sql``} l.headword, l.pos, l.id

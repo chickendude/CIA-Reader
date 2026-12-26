@@ -31,6 +31,7 @@ const profileFormSchema = z.object({
 
 const languageFormSchema = z.object({
   code: z.string(),
+  englishLoansAsKnown: z.literal('on').optional(),
   scriptPreference: z.enum(['native', 'native_with_romanization', 'romanization_only']),
   // Optional: Latin-script languages (Basque) have no romanization, so the
   // form omits the field (an empty <select> posts ''). Coerce '' → undefined
@@ -162,6 +163,7 @@ export const actions: Actions = {
       }
     }
     await upsertUserLanguage(locals.user.id, parsed.data.code, {
+      ...(parsed.data.code === 'hi' && { englishLoansAsKnown: parsed.data.englishLoansAsKnown === 'on' }),
       scriptPreference: parsed.data.scriptPreference,
       romanizationScheme: parsed.data.romanizationScheme,
     });

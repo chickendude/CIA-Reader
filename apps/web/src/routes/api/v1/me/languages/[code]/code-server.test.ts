@@ -46,6 +46,13 @@ beforeEach(() => {
 afterEach(() => vi.resetModules());
 
 describe('PATCH /api/v1/me/languages/:code', () => {
+  it('limits the English loan preference to Hindi', async () => {
+    expect((await callPatch('hi', { englishLoansAsKnown: true })).status).toBe(200);
+    expect(upsertUserLanguage).toHaveBeenCalledWith('u1', 'hi', { englishLoansAsKnown: true });
+    expect((await callPatch('mr', { englishLoansAsKnown: true })).status).toBe(400);
+    expect(upsertUserLanguage).toHaveBeenCalledOnce();
+  });
+
   it('accepts a reader-settings patch with multiple fields', async () => {
     const res = (await callPatch('hi', {
       readerLayoutMode: 'continuous',

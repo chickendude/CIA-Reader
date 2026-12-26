@@ -1,4 +1,5 @@
 import { analysisStale } from './texts/analysis-stale';
+import { readingStatuses } from './reading-status.js';
 import { readerFrequencies } from './texts/reader-frequencies';
 /**
  * Calculate learning statistics separately for each language. Library cards use the per-text
@@ -167,8 +168,7 @@ export async function languageComprehensionPct(
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known
       FROM texts tx
       INNER JOIN ${readerFrequencies('book', userId)} tt ON tt.text_id = tx.id
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE tx.owner_id = ${userId}
         AND tx.language = ${language}
     `),
@@ -270,8 +270,7 @@ export async function listTextStats(
         ) AS listened_ms
       FROM texts tx
       LEFT JOIN ${readerFrequencies('book', userId)} tt ON tt.text_id = tx.id
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE tx.owner_id = ${userId}
         AND tx.language = ${language}
       GROUP BY tx.id, tx.title, tx.language
@@ -322,8 +321,7 @@ export async function estimatedComprehensionForTexts(
         COALESCE(SUM(tt.occurrences),0)::int AS total,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known
       FROM ${readerFrequencies('book', userId)} tt
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE tt.text_id IN (${sql.join(
         textIds.map((id) => sql`${id}`),
         sql`, `,
@@ -364,8 +362,7 @@ export async function bookComprehensionPct(
         COALESCE(SUM(tt.occurrences),0)::int AS total,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known
       FROM ${readerFrequencies('book', userId)} tt
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE tt.text_id IN (${sql.join(
         textIds.map((id) => sql`${id}`),
         sql`, `,
@@ -388,8 +385,7 @@ export async function estimatedComprehensionForText(
         COALESCE(SUM(tt.occurrences),0)::int AS total,
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known
       FROM ${readerFrequencies('book', userId)} tt
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE tt.text_id = ${textId}
     `),
   );
@@ -430,8 +426,7 @@ export async function estimatedComprehensionForCollections(
         COALESCE(SUM(tt.occurrences) FILTER (WHERE ukl.status='known'),0)::int AS known
       FROM collection_items ci
       INNER JOIN ${readerFrequencies('book', userId)} tt ON tt.text_id = ci.text_id
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE ci.collection_id IN (${sql.join(
         collectionIds.map((id) => sql`${id}`),
         sql`, `,
@@ -495,8 +490,7 @@ export async function listCollectionStats(
       FROM collections c
       INNER JOIN collection_items ci ON ci.collection_id = c.id
       LEFT JOIN ${readerFrequencies('book', userId)} tt ON tt.text_id = ci.text_id
-      LEFT JOIN user_known_lemmas ukl
-        ON ukl.lemma_id = tt.lemma_id AND ukl.user_id = ${userId}
+      LEFT JOIN (${readingStatuses(userId)}) ukl ON ukl.lemma_id = tt.lemma_id
       WHERE c.owner_id = ${userId}
         AND c.language = ${language}
       GROUP BY c.id, c.title

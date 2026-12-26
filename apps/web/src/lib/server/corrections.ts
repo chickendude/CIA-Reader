@@ -2,8 +2,9 @@
  * Corrections belong to the reader who made them. Saving a different choice for one occurrence
  * leaves the shared chapter text intact.
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
+import { assumedKnownLoans } from './reading-status.js';
 import { db, schema } from './db/index.js';
 import type { TokenCorrection } from './db/schema.js';
 
@@ -72,15 +73,20 @@ export async function writeTokenCorrection(
   }
 
   // Optional: when a lemma is required, verify it exists too.
+  let assumedKnown = false;
   if (input.chosenLemmaId) {
     const [lemma] = await db
-      .select({ id: schema.lemmas.id })
+      .select({
+        id: schema.lemmas.id,
+        assumedKnown: sql<boolean>`${schema.lemmas.id} IN (${assumedKnownLoans(input.userId)})`,
+      })
       .from(schema.lemmas)
       .where(eq(schema.lemmas.id, input.chosenLemmaId))
       .limit(1);
     if (!lemma) {
       throw new CorrectionValidationError('lemma not found', 404);
     }
+    assumedKnown = lemma.assumedKnown;
   }
 
   const now = new Date();
@@ -110,14 +116,9 @@ export async function writeTokenCorrection(
     .returning();
   if (!row) throw new Error('upsert returned no row');
 
-  // corrections are lemma-scoped. When the user picks a
-  // lemma we ensure they have a user_known_lemmas row so the next
-  // page renders the corrected token with a real status code (and
-  // so the user can mark it in the popup). We seed `learning` —
-  // they showed enough engagement to fix the parse, so they're at
-  // least studying it. Already-existing rows (e.g. they marked it
-  // known on a different text) are left untouched.
-  if (input.chosenLemmaId && requiresLemma) {
+  // Picking a meaning normally starts learning it. Leave assumed loans
+  // alone so a correction cannot override the reader's preference.
+  if (input.chosenLemmaId && requiresLemma && !assumedKnown) {
     await db
       .insert(schema.userKnownLemmas)
       .values({

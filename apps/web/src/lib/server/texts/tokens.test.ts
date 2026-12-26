@@ -519,8 +519,12 @@ describe('loadKnownStatusMap', () => {
     const map = await loadKnownStatusMap('user-1', ['l1', 'l3']);
     expect(map.get('l1')).toBe('known');
     expect(map.get('l3')).toBe('ignored');
-    const clause = selectFn.mock.results.at(-1)!.value.where as ReturnType<typeof vi.fn>;
-    const { params } = new PgDialect().sqlToQuery(clause.mock.calls[0]![0]);
+    const query = selectFn.mock.results.at(-1)!.value;
+    const dialect = new PgDialect();
+    const params = ['from', 'where'].flatMap(method => {
+      const clause = query[method] as ReturnType<typeof vi.fn>;
+      return dialect.sqlToQuery(clause.mock.calls[0]![0]).params;
+    });
     expect(params).toEqual(expect.arrayContaining(['user-1', 'l1', 'l3']));
   });
 });

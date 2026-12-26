@@ -58,6 +58,7 @@ describe('withDefaultsForAllLanguages', () => {
         language: 'hi',
         scriptPreference: 'romanization_only',
         romanizationScheme: 'iast',
+        englishLoansAsKnown: true,
       },
     ];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,6 +66,7 @@ describe('withDefaultsForAllLanguages', () => {
     expect(merged.map((m) => m.code).sort()).toEqual(['eu', 'hi', 'mr', 'or', 'ru', 'yi']);
     const hi = merged.find((m) => m.code === 'hi')!;
     expect(hi.isDefault).toBe(false);
+    expect(hi.englishLoansAsKnown).toBe(true);
     expect(hi.romanizationScheme).toBe('iast');
     const or = merged.find((m) => m.code === 'or')!;
     expect(or.isDefault).toBe(true);
@@ -86,6 +88,7 @@ describe('withDefaultsForAllLanguages', () => {
     const merged = withDefaultsForAllLanguages([]);
     expect(merged).toHaveLength(6);
     expect(merged.every((m) => m.isDefault)).toBe(true);
+    expect(merged.find(m => m.code === 'hi')?.englishLoansAsKnown).toBe(false);
   });
 });
 

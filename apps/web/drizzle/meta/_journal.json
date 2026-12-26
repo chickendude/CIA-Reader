@@ -694,6 +694,20 @@
       "when": 1797810000003,
       "tag": "0098_series_seasons",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797810000004,
+      "tag": "0099_hindi_english_loans",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1797810000005,
+      "tag": "0100_dictionary_english_loan_index",
+      "breakpoints": true
     }
   ]
 }

@@ -17,6 +17,7 @@ import { and, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import type { LanguageCode } from '@ciareader/shared-types';
 
+import { readingStatuses } from '../reading-status.js';
 import { englishLoanColumn } from '../dictionary/english-loan.js';
 import { liveDictionaryMatches } from '../dictionary/live-matches';
 import { db, schema } from '../db/index.js';
@@ -272,28 +273,7 @@ export async function loadChapterTokens(
     new Set([...primaryLemmaIds, ...candidateLemmaIds]),
   );
 
-  // Anonymous viewers have no `user_known_lemmas` rows; every word
-  // renders 'unknown'. We still return the tokens so they can be
-  // displayed.
-  const statusByLemma = new Map<string, UserKnownLemma['status']>();
-  if (!groupingConnection && viewerId && lemmaIds.length > 0) {
-    const rows = (await connection
-      .select()
-      .from(schema.userKnownLemmas)
-      .where(
-        // Composite filter: the user's row, intersected with the
-        // lemmas in this chapter. Drizzle's `and` collapses cleanly.
-        eq(schema.userKnownLemmas.userId, viewerId),
-      )) as UserKnownLemma[];
-    // We could've combined with inArray(lemmaId, lemmaIds) at the
-    // SQL level, but the index covers (user_id, status) and the
-    // viewer rarely has a huge number of known lemmas — filtering
-    // in memory is cheap and keeps the query simple.
-    const wanted = new Set(lemmaIds);
-    for (const r of rows) {
-      if (wanted.has(r.lemmaId)) statusByLemma.set(r.lemmaId, r.status);
-    }
-  }
+  const statusByLemma = await loadKnownStatusMap(groupingConnection ? null : viewerId, lemmaIds);
 
   // Pull each lemma's `glossDefault` so the hover tooltip can
   // surface a brief definition without a per-hover fetch. Cheap — a
@@ -611,27 +591,16 @@ export async function loadChapterTokens(
   return grouped;
 }
 
-/**
- * Bulk load known-status for a set of lemma ids — used by the
- * client-side tokenizer fallback path so even pre-worker chapters
- * can still highlight known / learning words once the user marks
- * any.
- *
- * Returns a map keyed by lemmaId. Lemmas not in the map are
- * 'unknown' by default.
- */
+/** The reader and dictionary popup both treat missing entries as unknown. */
 export async function loadKnownStatusMap(
   viewerId: string | null,
   lemmaIds: string[],
 ): Promise<Map<string, UserKnownLemma['status']>> {
   if (!viewerId || lemmaIds.length === 0) return new Map();
   const rows = await db.select({
-    lemmaId: schema.userKnownLemmas.lemmaId,
-    status: schema.userKnownLemmas.status,
-  }).from(schema.userKnownLemmas).where(and(
-    eq(schema.userKnownLemmas.userId, viewerId),
-    inArray(schema.userKnownLemmas.lemmaId, lemmaIds),
-  ));
+    lemmaId: sql<string>`lemma_id`,
+    status: sql<UserKnownLemma['status']>`status`,
+  }).from(sql`(${readingStatuses(viewerId)}) statuses`).where(inArray(sql`lemma_id`, lemmaIds));
   return new Map(rows.map((r) => [r.lemmaId, r.status]));
 }
 

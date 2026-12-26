@@ -1,11 +1,15 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
+import { assumesEnglishLoansKnown } from '../reading-status.js';
 import { scoreBookEntries } from './book-stats.js';
 import { catalogEntries, officialCatalog } from './official-catalog.js';
 
 function revisions(userId: string) {
   return sql`
-    SELECT g.revision AS catalog, coalesce(v.revision, 0) AS vocabulary
+    SELECT g.revision AS catalog, coalesce(v.revision, 0) AS vocabulary,
+      CASE WHEN ${assumesEnglishLoansKnown(userId)} THEN
+        coalesce((SELECT revision FROM hindi_dictionary_state WHERE language='hi'), 0)
+      END AS loans
     FROM official_coverage_generation g
     LEFT JOIN reader_vocabulary_revisions v ON v.user_id=${userId}
   `;
@@ -17,6 +21,7 @@ function cacheState(userId: string) {
       EXISTS (SELECT 1 FROM reader_ignored_tokens WHERE user_id=${userId}) AS has_ignores,
       c.catalog_revision=r.catalog AND c.vocabulary_revision=r.vocabulary AS fresh
     FROM (${revisions(userId)}) r LEFT JOIN reader_coverage_cache c ON c.user_id=${userId} AND c.learning_entries IS NOT NULL
+      AND c.loan_revision IS NOT DISTINCT FROM r.loans
   `;
 }
 
@@ -46,11 +51,11 @@ async function rebuild(userId: string) {
         SELECT v.catalog,p.ids,p.words,p.distinct_words,p.unresolved FROM versions v,packed p
         ON CONFLICT (revision) DO NOTHING
       )
-      INSERT INTO reader_coverage_cache(user_id,catalog_revision,vocabulary_revision,known_words,learning_words,known_entries,learning_entries)
-      SELECT u.id,v.catalog,v.vocabulary,p.known,p.learning,p.known_entries,p.learning_entries
+      INSERT INTO reader_coverage_cache(user_id,catalog_revision,vocabulary_revision,loan_revision,known_words,learning_words,known_entries,learning_entries)
+      SELECT u.id,v.catalog,v.vocabulary,v.loans,p.known,p.learning,p.known_entries,p.learning_entries
       FROM versions v,packed p,users u WHERE u.id=${userId}
       ON CONFLICT (user_id) DO UPDATE SET catalog_revision=excluded.catalog_revision,
-        vocabulary_revision=excluded.vocabulary_revision, known_words=excluded.known_words,
+        vocabulary_revision=excluded.vocabulary_revision, loan_revision=excluded.loan_revision, known_words=excluded.known_words,
         learning_words=excluded.learning_words, known_entries=excluded.known_entries, learning_entries=excluded.learning_entries
     `);
     await tx.execute(sql`

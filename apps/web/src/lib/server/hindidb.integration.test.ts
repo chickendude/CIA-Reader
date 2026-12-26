@@ -727,6 +727,97 @@ describe.skipIf(!url)('HindiDB PostgreSQL integration (always rolls back)', () =
       await client.end();
     }
   });
+  it('assumes Hindi loans are known only for opted-in readers without a saved status', async () => {
+    if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
+      throw new Error('Use a local test database');
+    }
+    const client = postgres(url, { max: 1 });
+    const rollback = new Error('rollback English loan fixture');
+    try {
+      await expect(drizzle(client, { schema }).transaction(async tx => {
+        state.db = tx as unknown as DB;
+        const { upsertUserLanguage } = await import('./profile.js');
+        const { loadChapterTokens, loadKnownStatusMap } = await import('./texts/tokens.js');
+        const { libraryBookStats } = await import('./texts/book-stats.js');
+        const { cachedBookScores, ensureReaderCoverage, refreshReaderCoverage } = await import('./texts/reader-coverage.js');
+        const { officialDeckRows } = await import('./texts/study-deck.js');
+        const { getAnkiCards } = await import('./anki.js');
+        const { estimatedComprehensionForText } = await import('./learning-stats.js');
+        const { writeTokenCorrection } = await import('./corrections.js');
+        await tx.insert(schema.hindiDictionaryState).values({ id: 1 }).onConflictDoNothing();
+        const [user] = await tx.insert(schema.users).values({ email: randomUUID() + '@example.invalid' }).returning();
+        const userId = user!.id;
+        const [book] = await tx.insert(schema.texts).values({
+          ownerId: userId, language: 'hi', title: 'Loans', sourceType: 'paste', visibility: 'official', status: 'ready',
+        }).returning();
+        const textId = book!.id;
+        const [chapter] = await tx.insert(schema.textChapters).values({ textId, idx: 0, body: 'कोट कोट' }).returning();
+        const [loan, native, imported, other] = await tx.insert(schema.lemmas).values(
+          (['hi', 'hi', 'hi', 'mr'] as const).map(language => ({
+            language, headword: 'कोट' + randomUUID(), script: 'Deva', pos: 'NOUN', source: 'curator' as const,
+          })),
+        ).returning();
+        // The Hindi dictionary creates an entry for each new curator lemma.
+        const markLoan = (id: string, value: boolean) => tx.update(schema.dictionaryEntries)
+          .set({ entry: { english_loan: value } }).where(eq(schema.dictionaryEntries.lemmaId, id));
+        await markLoan(loan!.id, true);
+        await markLoan(native!.id, false);
+        await tx.insert(schema.dictionaryEntries).values({
+          lemmaId: other!.id, externalId: randomUUID(), entry: { english_loan: true },
+        });
+        await tx.insert(schema.hindiReferenceCache).values([native!, imported!].map(word => ({
+          key: 'loan:' + word.id, result: true,
+        })));
+        const [first] = await tx.insert(schema.textTokens).values([loan!, native!].map((word, idx) => ({
+          chapterId: chapter!.id, idx, surface: 'कोट', lemmaId: word.id, isWord: true,
+          lemmaCandidates: [{ lemmaId: loan!.id, score: 1, features: {} }],
+        }))).returning();
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        const cachedKnown = async () => {
+          await ensureReaderCoverage(userId);
+          const [row] = await tx.execute(sql`SELECT "knownWords" FROM (${cachedBookScores(userId)}) s WHERE id=${textId}`);
+          return row?.knownWords;
+        };
+        const read = () => loadChapterTokens(chapter!.id, userId);
+        expect((await read())?.[0]?.status).toBe('unknown');
+        expect(await cachedKnown()).toBe(0);
+
+        await upsertUserLanguage(userId, 'hi', { englishLoansAsKnown: true });
+        expect(await read()).toMatchObject([
+          { status: 'known' }, { status: 'unknown', candidates: [{ status: 'known' }] },
+        ]);
+        expect((await loadChapterTokens(chapter!.id, null))?.[0]?.status).toBe('unknown');
+        expect(await loadKnownStatusMap(userId, [native!.id, imported!.id, other!.id]))
+          .toEqual(new Map([[imported!.id, 'known']]));
+        expect(await cachedKnown()).toBe(1);
+        expect(await estimatedComprehensionForText(userId, textId)).toBe(50);
+        expect((await libraryBookStats([textId], [], userId))[textId]).toMatchObject({ knownWords: 1, knownHeadwords: 1 });
+        expect((await officialDeckRows(book!, userId)).find(row => row.id === loan!.id)?.status).toBe('known');
+        expect((await getAnkiCards(userId, { textId })).cards.map(card => card.id)).toEqual([native!.id]);
+
+        await markLoan(loan!.id, false);
+        expect(await cachedKnown()).toBe(0);
+        await markLoan(loan!.id, true);
+        expect(await cachedKnown()).toBe(1);
+
+        await writeTokenCorrection({ userId, type: 'pick_candidate', tokenId: first!.id, chosenLemmaId: loan!.id });
+        expect(await tx.select().from(schema.userKnownLemmas).where(eq(schema.userKnownLemmas.userId, userId))).toHaveLength(0);
+        await tx.insert(schema.userKnownLemmas).values({ userId, lemmaId: loan!.id, status: 'unknown' });
+        expect((await read())?.[0]?.status).toBe('unknown');
+        await refreshReaderCoverage(userId);
+        expect(await cachedKnown()).toBe(0);
+        await tx.update(schema.userKnownLemmas).set({ status: 'learning' }).where(eq(schema.userKnownLemmas.userId, userId));
+        expect((await read())?.[0]?.status).toBe('learning');
+        await upsertUserLanguage(userId, 'hi', { englishLoansAsKnown: false });
+        expect((await read())?.[0]?.status).toBe('learning');
+        expect(await loadKnownStatusMap(userId, [imported!.id])).toEqual(new Map());
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('breaks Anki frequency ties by the first counted occurrence in reading order', async () => {
     if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
       throw new Error('Use a local test database');

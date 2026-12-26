@@ -287,6 +287,7 @@ export const userLanguages = pgTable(
     hiddenInSwitcher: boolean('hidden_in_switcher').notNull().default(false),
     scriptPreference: scriptPreference('script_preference').notNull().default('native'),
     romanizationScheme: romanizationScheme('romanization_scheme').notNull().default('iso15919'),
+    englishLoansAsKnown: boolean('english_loans_as_known').notNull().default(false),
     knownWordsCountCache: integer('known_words_count_cache').notNull().default(0),
     knownPhrasesCountCache: integer('known_phrases_count_cache').notNull().default(0),
     readerLayoutMode: readerLayoutMode('reader_layout_mode').notNull().default('page'),
@@ -2191,7 +2192,10 @@ export const dictionaryEntries = pgTable('dictionary_entries', {
   lemmaId: uuid('lemma_id').primaryKey().references(() => lemmas.id, { onDelete: 'cascade' }),
   externalId: text('external_id').notNull().unique(),
   entry: jsonb('entry').$type<Record<string, unknown>>().notNull(),
-});
+}, t => ({
+  englishLoanIdx: index('dictionary_english_loan_idx').on(t.lemmaId)
+    .where(sql`(${t.entry}->>'english_loan')::boolean`),
+}));
 
 export const dictionaryPatternForms = pgTable('dictionary_pattern_forms', {
   lemmaId: uuid('lemma_id').notNull().references(() => lemmas.id, { onDelete: 'cascade' }),
@@ -2364,6 +2368,7 @@ export const officialCoverageLayouts = pgTable('official_coverage_layouts', {
 export const readerCoverageCache = pgTable('reader_coverage_cache', {
   userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   catalogRevision: bigint('catalog_revision', { mode: 'number' }).notNull().references(() => officialCoverageLayouts.revision),
+  loanRevision: bigint('loan_revision', { mode: 'number' }),
   vocabularyRevision: bigint('vocabulary_revision', { mode: 'number' }).notNull(),
   knownWords: integer('known_words').array().notNull(),
   learningWords: integer('learning_words').array().notNull(),
