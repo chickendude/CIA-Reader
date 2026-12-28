@@ -166,6 +166,35 @@ it('offers a surname for m/f proper nouns and shows both genders and the family 
   expect(screen.getByRole('radio', { name: /Surname/, checked: true })).toBeTruthy();
 });
 
+it('shows adjective agreement and a single comparative row for an unstressed observation', async () => {
+  const draft = { ...emptyDraft('поня́тный', 'ADJ'), other: ['понятнее', 'попоня́тнее'] };
+  const inventory = dictionaryProfile('ru').inventory(draft.lemma, draft.pos, 'ru-adj-qualitative');
+  const forms = Object.fromEntries(inventory.slots.flatMap(s => s.forms).map(form => [form, [inventory.paradigm]]));
+  for (const form of draft.other) forms[form] = ['explicit-form'];
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: 'понятнее', working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole('radio', { name: /поня́тнее/ }));
+  const table = within(await screen.findByRole('table', { name: 'Declension' }));
+  const columns = ['Masculine', 'Feminine', 'Neuter', 'Plural'];
+  expect(table.getAllByRole('columnheader').map(th => th.textContent))
+    .toEqual(['Case', ...columns, 'Superlative', ...columns]);
+  const short = table.getByRole('row', { name: /Short/ });
+  expect(within(short).getAllByRole('cell').map(td => td.textContent?.trim()))
+    .toEqual(['поня́тен', 'поня́тна', 'поня́тно', 'поня́тны']);
+  const comparative = table.getByRole('row', { name: /Comparative/ });
+  expect(within(comparative).getByRole('cell').getAttribute('colspan')).toBe('4');
+  expect(within(comparative).getAllByRole('button').map(b => b.textContent?.trim()))
+    .toEqual(['поня́тнее', 'поня́тней']);
+  expect(screen.queryByTitle('Exclude понятнее')).toBeNull();
+  expect(screen.getAllByTitle('Exclude поня́тнее')).toHaveLength(1);
+  expect(screen.getByTitle('Exclude попоня́тнее')).toBeTruthy();
+  expect(table.getByRole('row', { name: /Dative.*поня́тнейшему/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Include form' })).toBeNull();
+});
+
 it('shows labeled Russian verb forms and keeps excluded forms restorable', async () => {
   const draft = {
     ...emptyDraft('читать', 'VERB'), paradigm: 'ru-verb-first', aspect: 'imperfective' as const,

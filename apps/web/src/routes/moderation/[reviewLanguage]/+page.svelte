@@ -33,16 +33,17 @@
   const books = $derived(new Map(data.books.map(b => [b.id, b])));
   const anchor = $derived(data.result?.book.id ?? '');
   const book = $derived(data.grouped ? undefined : books.get(anchor));
-  const series = $derived(data.series.find(s => s.id === anchor));
+  const selectedTitle = $derived(data.grouped ? undefined : data.titles.find(t => t.id === (book?.collectionId ?? anchor)));
+  const series = $derived(data.series.find(s => s.id === (selectedTitle?.chapters[0]?.id ?? anchor)));
   const selection = $derived(data.selection);
   const episodeId = $derived(selection?.episodeId ?? null);
   const unit = $derived(series ? seriesUnit(series.mediaType, 1) : 'episode');
   const partLabel = $derived(unit[0]!.toUpperCase() + unit.slice(1));
   const partByText = $derived(new Map(selection?.parts.flatMap(part => part.textIds.map(id => [id, part.id] as const))));
   const scope = $derived(data.grouped ? 'Series' : 'Title');
-  const sources = $derived(data.grouped ? data.series : data.books);
+  const sources = $derived(data.grouped ? data.series : data.titles);
   const media = $derived(mediaTypes.find(type => type === page.url.searchParams.get('media')
-    && type === (data.grouped ? series : book)?.mediaType));
+    && type === (data.grouped ? series : selectedTitle)?.mediaType));
   const choices = $derived(sources.filter(item => !media || item.mediaType === media).map(item => ({
     ...item, label: 'count' in item
       ? item.title + ' (' + item.count + ' ' + seriesUnit(item.mediaType, item.count) + ')' : item.label,
@@ -125,13 +126,13 @@
 
   function changeView(grouped: boolean) {
     const first = data.series.find(item => !media || item.mediaType === media) ?? data.series[0];
-    const textId = grouped && !series ? first?.id
-      : episodeId && !selection?.textIds.includes(anchor) ? selection?.textIds[0] : anchor;
+    const textId = grouped ? (series ?? first)?.id
+      : episodeId ?? anchor;
     return changeFilter(link({ textId, grouped, type: grouped && !series && first?.mediaType !== media ? null : media }));
   }
 
   function changeMedia(type?: MediaType) {
-    const keep = !type || (data.grouped ? series : book)?.mediaType === type;
+    const keep = !type || (data.grouped ? series : selectedTitle)?.mediaType === type;
     const textId = keep ? anchor : sources.find(item => item.mediaType === type)?.id;
     return changeFilter(link({ type: type ?? null, textId, episode: keep ? episodeId : null }));
   }
@@ -226,10 +227,16 @@
         />
       {/if}
       <div class="field book-field"><span>{scope}</span>
-        <ReviewPicker label={scope} value={anchor} {choices}
+        <ReviewPicker label={scope} value={selectedTitle?.id ?? anchor} {choices}
           onChange={textId => changeFilter(link({ textId, episode: null }))} />
       </div>
-      {#if selection && series}
+      {#if selectedTitle?.chapters.length}
+        <div class="field book-field"><span>Chapter</span>
+          <ReviewPicker label="Chapter" value={book?.id ?? ''} placeholder="All chapters"
+            clearLabel="Clear chapter" choices={selectedTitle.chapters}
+            onChange={id => changeFilter(link({ textId: id || selectedTitle?.id }))} />
+        </div>
+      {:else if selection && series}
         <div class="field book-field"><span>{partLabel}</span>
           <ReviewPicker label={partLabel} value={episodeId ?? ''} placeholder={'All ' + seriesUnit(series.mediaType, 2)}
             clearLabel={'Clear ' + unit}
@@ -256,7 +263,7 @@
     <div class="summary">
       {#if book?.canReprocess}
         <Button disabled={reprocessing || busy} onclick={reprocess}>
-          {reprocessing ? 'Reprocessing…' : 'Reprocess book'}
+          {reprocessing ? 'Reprocessing…' : book.collectionId ? 'Reprocess chapter' : 'Reprocess book'}
         </Button>
       {:else if series && selection?.reprocess?.total}
         <ReprocessSeries title={selection.title} media={series.mediaType} count={episodeId ? 1 : series.count}
@@ -292,7 +299,9 @@
             : status === 'unconfirmed' ? 'Uncertain (unconfirmed)' : reviewStatusLabels[status]}</span>
           <a href={readerChapterHref(textId, chapterIdx, { token: String(token.idx), sp: '0' })}>Read context</a>
         </header>
-        {#if data.grouped}
+        {#if selectedTitle?.chapters.length && !book}
+          <a class="source" dir="auto" href={link({ textId })}>{books.get(textId)?.title}</a>
+        {:else if data.grouped}
           <a class="source" dir="auto" href={episodeId ? link({ textId, grouped: false })
             : link({ episode: partByText.get(textId) })}>{books.get(textId)?.title}</a>
         {/if}

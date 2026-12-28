@@ -17,7 +17,7 @@ import { mergeStatus, processMergeJobs, queueMerge } from './merge-jobs';
 import { reviewQueue } from './relations';
 import { workshopQueue } from '$lib/server/dictionary/workshop-queue';
 import { reviewSelection, reviewSeries } from '$lib/server/texts/review-series';
-import { reviewSources } from '$lib/server/texts/book-review';
+import { reviewChapterBooks, reviewSources } from '$lib/server/texts/book-review';
 import { mediaTypes } from '$lib/library/media';
 import { generateForms, listParadigmsForLemma, loadParadigm } from './paradigms';
 import { deleteLemma } from '$lib/server/dictionary/curator';
@@ -62,6 +62,7 @@ const workshopInput = (language: LanguageCode) =>
       action: z.literal('queue'),
       offset: z.number().int().nonnegative().default(0),
       book: id.nullable(),
+      collection: id.optional(),
       series: id.optional(),
       episode: id.optional(),
       media: z.enum(mediaTypes).optional(),
@@ -184,9 +185,14 @@ export async function workshopAction(language: LanguageCode, { request, locals }
       case 'preview':
         return json(await previewDraft(language, p.draft, p.inventory));
       case 'queue': {
-        if ((p.series && p.book) || (p.episode && !p.series)) error(400, 'Invalid review filters');
+        if ([p.series, p.book, p.collection].filter(Boolean).length > 1 || (p.episode && !p.series))
+          error(400, 'Invalid review filters');
         let books: string[] | string | null = p.book;
-        if (p.series) {
+        if (p.collection) {
+          const [title] = await reviewChapterBooks(actor, language, p.collection);
+          if (!title) error(404, 'Book not found');
+          books = title.textIds;
+        } else if (p.series) {
           const groups = await reviewSeries(actor, language);
           const selection = reviewSelection(groups, p.series, p.episode ?? null);
           if (!selection) error(404, 'Series or episode not found');

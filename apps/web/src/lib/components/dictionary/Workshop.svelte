@@ -83,12 +83,18 @@
     return rememberedBook.includes('=')
       ? new URLSearchParams(rememberedBook) : new URLSearchParams({ textId: rememberedBook });
   });
-  const media = $derived(mediaTypes.find(type => type === scope.get('media') && data.books.some(b => b.mediaType === type)));
+  const media = $derived(mediaTypes.find(type => type === scope.get('media') && data.titles.some(b => b.mediaType === type)));
   const groups = $derived(media ? data.series.filter(group => group.mediaType === media) : data.series);
-  const books = $derived(media ? data.books.filter(b => b.mediaType === media) : data.books);
+  const titles = $derived(media ? data.titles.filter(b => b.mediaType === media) : data.titles);
   const series = $derived(groups.find(group => group.id === scope.get('series')));
   const episode = $derived(series?.parts.find(part => part.id === scope.get('episode')));
-  const book = $derived(series ? '' : books.find(item => item.id === scope.get('textId'))?.id ?? '');
+  // Old links and saved filters identify a chapter by its text ID.
+  const selectedId = $derived(scope.get('textId'));
+  const title = $derived(series
+    ? titles.find(item => item.id === episode?.id)
+    : titles.find(item => item.id === selectedId || item.chapters.some(c => c.id === selectedId)));
+  const chapter = $derived(title?.chapters.find(c => c.id === selectedId));
+  const book = $derived(chapter?.id ?? (series ? '' : title?.id ?? ''));
 
   const kind = $derived.by(() => {
     const requested = listUrl.searchParams.get('kind') ?? rememberedKind;
@@ -99,7 +105,7 @@
     const params = new URLSearchParams();
     if (media) params.set('media', media);
     if (series) params.set('series', series.id);
-    else params.set('textId', book);
+    if (!series || chapter) params.set('textId', book);
     if (episode) params.set('episode', episode.id);
     return params;
   }
@@ -145,9 +151,9 @@
       filters.delete('series');
       filters.set('textId', '');
     }
-    if (param === 'series' && selected) filters.delete('textId');
+    if ((param === 'series' && selected) || param === 'episode') filters.delete('textId');
     if (param !== 'kind') {
-      if (selected || param === 'textId') filters.set(param, selected);
+      if (selected || (param === 'textId' && !series)) filters.set(param, selected);
       else filters.delete(param);
     }
     offset = 0;
@@ -247,7 +253,8 @@
     }
   }
   export function selectedReviewScope() {
-    const textId = series?.id ?? (book || (media && books[0]?.id) || '');
+    if (chapter) return { textId: chapter.id, grouped: false, media };
+    const textId = series?.id ?? (book || (media && titles[0]?.id) || '');
     return { textId, grouped: !!series, episode: episode?.id, media };
   }
 
@@ -359,6 +366,7 @@
     working = true;
     try {
       const row = active;
+      const inChapter = !!reviewBook?.collectionId;
       await workshop('ignore', {
         book: sample.book,
         word: row.word,
@@ -366,7 +374,8 @@
       });
       await openFollowing(row, row.samples.length === 1);
       refresh++;
-      toastStore.pushToast({ kind: 'success', message: row.kind === 'ignored' ? 'Restored to review' : 'Ignored in this book' });
+      toastStore.pushToast({ kind: 'success', message: row.kind === 'ignored' ? 'Restored to review'
+        : inChapter ? 'Ignored in this chapter' : 'Ignored in this book' });
     } catch (e) {
       toastStore.pushToast({ kind: 'error', message: (e as Error).message });
     } finally {
@@ -380,8 +389,9 @@
       q = query,
       b = book,
       mediaType = media,
-      seriesId = series?.id,
-      episodeId = episode?.id,
+      collection = !series && !chapter && title?.chapters.length ? title.id : undefined,
+      seriesId = chapter ? undefined : series?.id,
+      episodeId = chapter ? undefined : episode?.id,
       k = kind,
       start = offset;
     // Track explicit refreshes alongside the search filters.
@@ -399,7 +409,7 @@
         } else {
           const result = await workshop<{ rows: ReviewItem[]; total: number }>(
             'queue',
-            { query: q, book: b || null, media: mediaType, series: seriesId, episode: episodeId,
+            { query: q, book: collection ? null : b || null, collection, media: mediaType, series: seriesId, episode: episodeId,
               kind: k, limit: limit + 1, offset: start },
             ctrl.signal,
           );
@@ -447,7 +457,7 @@
           >{/each}
       </nav>
       {#if tab === 'review'}
-        <ReviewMediaFilter items={data.books} value={media} onChange={type => selectFilter('media', type ?? '')} />
+        <ReviewMediaFilter items={data.titles} value={media} onChange={type => selectFilter('media', type ?? '')} />
         {#if groups.length}
           <ReviewPicker label="Review series" choices={groups} value={series?.id ?? ''} placeholder="All series"
             clearLabel="Clear series" onChange={value => selectFilter('series', value)} />
@@ -458,8 +468,12 @@
             clearLabel={'Clear ' + seriesUnit(series.mediaType, 1)}
             onChange={value => selectFilter('episode', value)} />
         {:else}
-          <ReviewPicker label="Review book" choices={books} value={book} placeholder="All titles"
+          <ReviewPicker label="Review book" choices={titles} value={title?.id ?? ''} placeholder="All titles"
             clearLabel="Clear title" onChange={value => selectFilter('textId', value)} />
+        {/if}
+        {#if title?.chapters.length}
+          <ReviewPicker label="Review chapter" choices={title.chapters} value={chapter?.id ?? ''} placeholder="All chapters"
+            clearLabel="Clear chapter" onChange={value => selectFilter('textId', value || (series ? '' : title?.id ?? ''))} />
         {/if}
         <select
           aria-label="Review type"
@@ -498,7 +512,7 @@
         <Button disabled={pending} onclick={() => refresh++}>{pending ? 'Refreshing…' : 'Refresh'}</Button>
         {#if tab === 'review' && reviewBook?.canReprocess}
           <Button disabled={!mounted || reprocessing} title={reviewBook.title} onclick={reprocessBook}>
-            {reprocessing ? 'Reprocessing…' : 'Reprocess book'}
+            {reprocessing ? 'Reprocessing…' : reviewBook.collectionId ? 'Reprocess chapter' : 'Reprocess book'}
           </Button>
         {/if}
       </div>
@@ -567,7 +581,7 @@
       {#snippet reviewActions()}
         {#if active && active.kind !== 'missing-definition'}
           <Button onclick={ignore}>
-            {active.kind === 'ignored' ? 'Restore in this book' : 'Ignore in this book'}
+            {active.kind === 'ignored' ? 'Restore' : 'Ignore'} in this {reviewBook?.collectionId ? 'chapter' : 'book'}
           </Button>
         {/if}
       {/snippet}

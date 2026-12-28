@@ -1,8 +1,17 @@
 import { expect, it } from 'vitest';
 import { dictionaryProfile } from './profiles';
+import { preferredRussianSpelling } from './russian-stress';
 import type { LemmaGrammar } from './grammar';
 
 const profile = dictionaryProfile('ru');
+
+it('hides unstressed duplicates without combining different stresses or е and ё', () => {
+  const forms = ['понятнее', 'поня́тнее', 'за́мок', 'замо́к', 'все', 'всё'];
+  const display = preferredRussianSpelling(forms);
+  expect(forms.filter(f => display(f) === f)).toEqual(forms.slice(1));
+  expect(display('Понятнее')).toBe('поня́тнее');
+});
+
 const cases = [
   ['m-inanimate-y', 'кана́л кана́лы кана́ла кана́лов кана́лу кана́лам кана́л кана́лы кана́лом кана́лами кана́ле кана́лах'],
   ['m-animate-y', 'студент студенты студента студентов студенту студентам студента студентов студентом студентами студенте студентах'],
@@ -149,4 +158,56 @@ it('labels perfective forms as future and keeps verb patterns specific to compat
   for (const lemma of ['жить', 'идти', 'буду читать', 'книга'])
     expect(profile.patterns(lemma, 'VERB', '').map(p => p.id)).toEqual(['invariant']);
   expect(profile.patterns('читать', 'NOUN', '').some(p => p.id.startsWith('ru-verb-'))).toBe(false);
+});
+
+it('declines поня́тный and its superlative with one invariable comparative slot', () => {
+  const lemma = 'поня́тный';
+  const id = 'ru-adj-qualitative';
+  const slots = profile.inventory(lemma, 'ADJ', id).slots;
+  expect(slots.slice(0, 28).map(slot => slot.forms.join('/'))).toEqual([
+    'поня́тный', 'поня́тная', 'поня́тное', 'поня́тные',
+    'поня́тного', 'поня́тной', 'поня́тного', 'поня́тных',
+    'поня́тному', 'поня́тной', 'поня́тному', 'поня́тным',
+    'поня́тный/поня́тного', 'поня́тную', 'поня́тное', 'поня́тные/поня́тных',
+    'поня́тным', 'поня́тной/поня́тною', 'поня́тным', 'поня́тными',
+    'поня́тном', 'поня́тной', 'поня́тном', 'поня́тных',
+    'поня́тен', 'поня́тна', 'поня́тно', 'поня́тны',
+  ]);
+  expect(slots[28]).toMatchObject({ id: 'comparative', forms: ['поня́тнее', 'поня́тней'] });
+  expect(slots.slice(29)).toHaveLength(24);
+  expect(slots.slice(29, 33).flatMap(s => s.forms)).toEqual([
+    'поня́тнейший', 'поня́тнейшая', 'поня́тнейшее', 'поня́тнейшие',
+  ]);
+  expect(new Set(slots.map(slot => slot.id)).size).toBe(slots.length);
+  const forms = profile.generate(lemma, 'ADJ', id);
+  expect(forms).toEqual([...new Set(slots.flatMap(slot => slot.forms))].slice(1));
+  expect(forms).toContain('поня́тнейшими');
+  expect(profile.generate('понятный', 'ADJ', id)).toEqual(forms.map(form => profile.spellingKey(form)));
+});
+
+it.each([
+  ['но́вый', 'но́вая но́вое но́вые но́вого но́вой но́вым но́вую'],
+  ['си́ний', 'си́няя си́нее си́ние си́него си́ней си́ним си́нюю'],
+  ['ру́сский', 'ру́сская ру́сское ру́сские ру́сского ру́сской ру́сским ру́сскую'],
+  ['хоро́ший', 'хоро́шая хоро́шее хоро́шие хоро́шего хоро́шей хоро́шим хоро́шую'],
+  ['большо́й', 'больша́я большо́е больши́е большо́го большо́й больши́м большу́ю'],
+])('offers agreement alone for %s without assuming it has regular degrees', (lemma, expected) => {
+  const slots = profile.inventory(lemma, 'ADJ', 'ru-adj-full').slots;
+  expect(slots).toHaveLength(24);
+  expect([1, 2, 3, 4, 5, 11, 13].map(i => slots[i]!.forms[0])).toEqual(expected.split(' '));
+});
+
+it('limits Russian adjective patterns to compatible dictionary forms', () => {
+  const choices = (lemma: string, pos = 'ADJ') => profile.patterns(lemma, pos, '').map(p => p.id);
+  expect(choices('поня́тный')).toEqual(['invariant', 'ru-adj-full', 'ru-adj-qualitative']);
+  expect(choices('хоро́ший')).toEqual(['invariant', 'ru-adj-full']);
+  expect(choices('но́вый')).toEqual(['invariant', 'ru-adj-full']);
+  expect(choices('поня́тный', 'ADV')).toEqual(['invariant']);
+  for (const word of ['поня́тно', 'понятнее', 'понятная', 'самый понятный'])
+    expect(choices(word)).toEqual(['invariant']);
+});
+
+it('keeps a regular short masculine stem intact outside the -ен pattern', () => {
+  const forms = profile.generate('краси́вый', 'ADJ', 'ru-adj-qualitative');
+  expect(forms).toEqual(expect.arrayContaining(['краси́в', 'краси́ва', 'краси́во', 'краси́вы', 'краси́вее']));
 });

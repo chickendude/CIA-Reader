@@ -30,7 +30,7 @@ export async function loadWorkshop(
   const id = url.searchParams.get('id');
   if (id && !z.string().uuid().safeParse(id).success) error(404, 'Entry not found');
   const adapter = workshopAdapter(language);
-  const [reports, { books, groups }] = await Promise.all([
+  const [reports, { books, groups, titles }] = await Promise.all([
     adapter.listReports?.() ?? [], reviewSources(user, language),
   ]);
   return {
@@ -41,6 +41,7 @@ export async function loadWorkshop(
     stutterReview: Boolean(adapter.reviewStutter),
     reports,
     books,
+    titles,
     series: groups.map(({ title, mediaType, parts, textIds }) => ({
       id: textIds[0]!, label: title, mediaType,
       parts: parts.map(({ id, label }) => ({ id, label, mediaType })),

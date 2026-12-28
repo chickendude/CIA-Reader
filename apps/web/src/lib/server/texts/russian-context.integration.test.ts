@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
+import type { RequestEvent } from '@sveltejs/kit';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import * as schema from '../db/schema';
 import { suggestContext } from '../context-ai';
 import { mergeWorkshopWords } from '../dictionary/workshop';
 import { workshopQueue } from '../dictionary/workshop-queue';
+import { workshopAction } from '../dictionary/workshop-actions';
 import { lemmaBookFrequency } from './book-frequency';
 import { libraryBookStats } from './book-stats';
 import { canVerifyContextChoice, saveContextChoice } from './context-choices';
@@ -33,6 +35,64 @@ vi.mock('../db/index.js', async () => ({
 }));
 
 const url = process.env.DICTIONARY_TEST_DATABASE_URL;
+
+it.skipIf(!url)('reviews a chapter book as one title or a single chapter in reading order', async () => {
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
+    throw new Error('Use a local test database');
+  const client = postgres(url, { max: 1 });
+  const rollback = new Error('rollback chapter book fixture');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const actor = { id: randomUUID(), role: 'staff' as const };
+      await tx.insert(schema.users).values({ ...actor, email: actor.id + '@example.invalid' });
+      const book = randomUUID(), first = randomUUID(), last = randomUUID(), hidden = randomUUID(), single = randomUUID();
+      const published = { language: 'ru' as const, visibility: 'official' as const };
+      await tx.insert(schema.collections).values({
+        ...published, id: book, title: 'The book', kind: 'chapter_book', mediaType: 'nonfiction',
+      });
+      const text = { ...published, sourceType: 'paste' as const };
+      await tx.insert(schema.texts).values([
+        { ...text, id: first, title: 'Z first' }, { ...text, id: last, title: 'A last' },
+        { ...text, id: single, title: 'Separate' }, { ...text, id: hidden, title: 'Private', visibility: 'private' },
+      ]);
+      await tx.insert(schema.collectionItems).values([first, hidden, last].map((textId, position) => ({
+        collectionId: book, textId, position,
+      })));
+      const chapters = await tx.insert(schema.textChapters).values([first, last, hidden, single].map(textId => ({
+        textId, idx: 0, body: 'пример',
+      }))).returning();
+      await tx.insert(schema.textTokens).values(chapters.map(c => ({
+        chapterId: c.id, idx: 0, surface: c.body, isWord: true, isOov: true,
+      })));
+      const review = (id: string) => reviewCatalog(actor, 'ru', id, false, 0, '', 'unparsed');
+      const catalog = await review(book);
+      expect(catalog.titles.find(t => t.id === book)).toMatchObject({
+        label: 'The book', mediaType: 'nonfiction', chapters: [{ id: first, label: 'Z first' }, { id: last, label: 'A last' }],
+      });
+      const titleIds = catalog.titles.map(t => t.id);
+      for (const id of [first, last, hidden]) expect(titleIds).not.toContain(id);
+      expect(catalog.titles.find(t => t.id === single)).toMatchObject({ label: 'Separate', chapters: [] });
+      expect(catalog.result?.occurrences.map(o => o.textId)).toEqual([first, last]);
+      expect((await review(last)).result?.occurrences.map(o => o.textId)).toEqual([last]);
+      const queue = async (filters: object) => (await workshopAction('ru', {
+        locals: { user: actor },
+        request: new Request('http://localhost', { method: 'POST', body: JSON.stringify({
+          action: 'queue', book: null, kind: 'unresolved', query: 'пример', limit: 10, ...filters,
+        }) }),
+      } as RequestEvent)).json();
+      expect(await queue({ collection: book })).toMatchObject({ rows: [{ count: 2 }] });
+      expect(await queue({ media: 'nonfiction' })).toMatchObject({ rows: [{ count: 2 }] });
+      expect(await queue({ book: first })).toMatchObject({ rows: [{ count: 1, samples: [{ book: first }] }] });
+      expect(await queue({ book: single })).toMatchObject({ rows: [{ count: 1, samples: [{ book: single }] }] });
+      await expect(queue({ collection: book, book: single })).rejects.toMatchObject({ status: 400 });
+      await expect(queue({ collection: randomUUID() })).rejects.toMatchObject({ status: 404 });
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});
 
 it.skipIf(!url).each(['admin', 'staff'] as const)('%s can merge Russian fragments and restore reviews on undo', async (role) => {
   if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))

@@ -136,6 +136,26 @@ it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader an
       expect(await find('читаешь')).toContain(read);
       expect(await find('читай')).not.toContain(read);
 
+      const adjective = await save({
+        ...emptyDraft('поня́тный', 'ADJ'), paradigm: 'ru-adj-qualitative', other: ['понятнее'],
+      });
+      const published = await publicDictionaryEntry('ru', adjective);
+      expect(published.forms).toContain('поня́тнее');
+      expect(published.forms).not.toContain('понятнее');
+      const adverb = await save({ ...emptyDraft('поня́тно', 'ADV'), other: ['поня́тнее'] });
+      const comparativeMatches = async () => (await tx.execute(sql`
+        SELECT id FROM (${liveDictionaryMatches(sql`SELECT 'ru'::language AS language, 'понятнее' AS surface`)}) m
+      `)).map(row => row.id);
+      expect(await comparativeMatches()).toEqual(expect.arrayContaining([adjective, adverb]));
+      const clear = (await getWorkshopWord(adjective, 'ru')).draft;
+      expect(clear.paradigm).toBe('ru-adj-qualitative');
+      expect(clear.other).toEqual(['понятнее']);
+      await save({ ...clear, excluded: ['понятнее'] });
+      expect(await comparativeMatches()).not.toContain(adjective);
+      expect(await comparativeMatches()).toContain(adverb);
+      for (const form of ['понятней', 'понятен', 'понятную', 'понятнейшими'])
+        expect(await find(form)).toContain(adjective);
+
       const channelId = await save(draftInputFor('ru').parse(channel));
       expect((await getWorkshopWord(channelId, 'ru')).draft.paradigm).toBe(channel.paradigm);
       for (const form of ['ютуб-каналами', 'YouTube-каналов', 'канале на ютубе'])

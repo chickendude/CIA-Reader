@@ -10,6 +10,7 @@ import { addMergeOptions, reviewHeading } from './word-merges.js';
 import { reviewSelection, reviewSeries } from './review-series.js';
 import { bookAttention } from './review-index.js';
 import type { LanguageCode } from '@ciareader/shared-types';
+import type { MediaType } from '$lib/library/media';
 import { and, eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import type { User } from '../db/schema.js';
@@ -38,20 +39,53 @@ export async function reviewBooks(actor: Actor, language: LanguageCode = 'hi') {
     .orderBy(schema.texts.title);
 }
 
+// Review stores occurrences against individual texts. Only expand chapters visible
+// to this reviewer, in the same order as the book's table of contents.
+export async function reviewChapterBooks(actor: Actor, language: LanguageCode, collectionId?: string) {
+  if (!isLibraryStaff(actor.role)) throw new ContextChoiceError('Staff access required', 403);
+  return db.execute<{ id: string; title: string; mediaType: MediaType; textIds: string[] }>(sql`
+    SELECT c.id, c.title, c.media_type AS "mediaType",
+      jsonb_agg(t.id ORDER BY i.position, t.id) AS "textIds"
+    FROM collections c
+    JOIN collection_items i ON i.collection_id=c.id
+    JOIN texts t ON t.id=i.text_id AND t.language=c.language
+    WHERE c.kind='chapter_book' AND c.language=${language}
+      AND (c.visibility='official' OR c.owner_id=${actor.id})
+      AND (t.visibility='official' OR (c.visibility <> 'official' AND t.owner_id=${actor.id}))
+      ${collectionId ? sql`AND c.id=${collectionId}` : sql``}
+    GROUP BY c.id ORDER BY c.id
+  `);
+}
+
 export async function reviewSources(actor: Actor, language: LanguageCode) {
-  const [titles, groups] = await Promise.all([reviewBooks(actor, language), reviewSeries(actor, language)]);
+  const [texts, groups, collections] = await Promise.all([
+    reviewBooks(actor, language), reviewSeries(actor, language), reviewChapterBooks(actor, language),
+  ]);
+  const chapters = new Map(collections.flatMap(c => c.textIds.map(id => [id, c] as const)));
   const byText = new Map(groups.flatMap(group =>
     group.parts.flatMap(part => part.textIds.map(id => [id, { part, mediaType: group.mediaType }] as const))));
-  const books = titles.map(book => {
+  const books = texts.map(book => {
     const member = byText.get(book.id);
     const part = member?.part;
-    // A chapter can have its own title under a numbered volume.
-    const label = !part ? book.title : part.id === book.id ? part.label : part.label + ' / ' + book.title;
-    return { ...book, label, mediaType: member?.mediaType ?? book.mediaType };
+    const parent = chapters.get(book.id);
+    const label = parent ? (part?.label ?? parent.title) + ' / ' + book.title : part?.label ?? book.title;
+    return { ...book, label, collectionId: parent?.id, mediaType: parent?.mediaType ?? member?.mediaType ?? book.mediaType };
   });
+  const byId = new Map(books.map(book => [book.id, book]));
+  const partLabels = new Map(groups.flatMap(group => group.parts.map(part => [part.id, part.label] as const)));
+  const titles = [
+    ...books.filter(book => !book.collectionId).map(({ id, label, mediaType }) => ({ id, label, mediaType, chapters: [] })),
+    ...collections.map(({ id, title, mediaType, textIds }) => ({
+      id, label: partLabels.get(id) ?? title, mediaType,
+      chapters: textIds.flatMap(textId => {
+        const chapter = byId.get(textId);
+        return chapter ? [{ id: textId, label: chapter.title, mediaType }] : [];
+      }),
+    })),
+  ];
   const order = new Intl.Collator(language, { numeric: true });
-  books.sort((a, b) => order.compare(a.label, b.label));
-  return { books, groups };
+  titles.sort((a, b) => order.compare(a.label, b.label));
+  return { books, groups, titles };
 }
 
 async function reviewBook(textId: string, actor: Actor, language?: ReviewLanguage) {
@@ -119,23 +153,28 @@ export async function reviewCatalog(
   actor: Actor, language: ReviewLanguage, anchor: string | null, grouped: boolean,
   offset: number, query: string, filter: ReviewFilter, episodeId: string | null = null,
 ) {
-  const { books, groups } = await reviewSources(actor, language);
+  const { books, groups, titles } = await reviewSources(actor, language);
   // Use the originating title as the URL anchor so switching back restores it.
   // Membership always comes from the current staff member's visible catalog.
-  const textId = anchor ?? (grouped ? groups[0]?.textIds[0] : books[0]?.id);
+  const textId = anchor ?? (grouped ? groups[0]?.textIds[0] : titles[0]?.id);
+  const title = titles.find(item => item.id === textId && item.chapters.length);
+  const seriesAnchor = title?.chapters[0]?.id ?? textId;
   const series = groups.map(group => ({
-    id: textId && group.textIds.includes(textId) ? textId : group.textIds[0]!,
+    id: seriesAnchor && group.textIds.includes(seriesAnchor) ? seriesAnchor : group.textIds[0]!,
     title: group.title, mediaType: group.mediaType, official: group.official, count: group.parts.length,
   }));
-  if (!textId) return { books, series, grouped, selection: null, result: null };
-  if (!grouped) {
+  const catalog = { books, titles, series, grouped };
+  if (!textId) return { ...catalog, selection: null, result: null };
+  if (!grouped && !title) {
     const result = await reviewPage(textId, actor, offset, query, filter, language);
-    return { books, series, grouped, selection: null, result };
+    return { ...catalog, selection: null, result };
   }
-  const selection = reviewSelection(groups, textId, episodeId);
+  const selection = title && !grouped
+    ? { title: title.label, textIds: title.chapters.map(c => c.id), episodeId: null, parts: [], reprocess: null }
+    : reviewSelection(groups, textId, episodeId);
   if (!selection) throw new ContextChoiceError('Series or episode not found', 404);
   const result = await renderReview({ id: textId, title: selection.title }, selection.textIds, actor, offset, query, filter, language);
-  return { books, series, grouped, selection, result };
+  return { ...catalog, selection, result };
 }
 
 export async function reviewPage(

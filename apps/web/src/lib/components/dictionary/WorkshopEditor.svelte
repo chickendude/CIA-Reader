@@ -22,7 +22,8 @@
     singularOnly,
     supportsNounNumber,
   } from '$lib/dictionary/workshop';
-  import { dictionaryProfile } from '$lib/dictionary/profiles';
+  import { dictionaryProfile, matchesRussian } from '$lib/dictionary/profiles';
+  import { preferredRussianSpelling } from '$lib/dictionary/russian-stress';
   import { getLanguage, type LanguageCode } from '@ciareader/shared-types';
   const { pushToast } = getToastStore();
   let {
@@ -88,30 +89,48 @@
   const singular = $derived(nounNumber && singularOnly(draft));
   let inventory = $state<Inventory | undefined>();
   const verb = $derived(language === 'ru' && ['VERB', 'AUX'].includes(draft.pos.toUpperCase()));
+  const adjective = $derived(language === 'ru' && draft.pos.toUpperCase() === 'ADJ');
   const columns = $derived.by(() => {
     if (verb) return ['Form', 'Spelling'];
+    if (adjective) return ['Case', 'Masculine', 'Feminine', 'Neuter', 'Plural'];
     const slots = inventory?.slots ?? [];
     const singulars = slots.some(s => s.id.endsWith('-m-sg')) ? ['Masculine', 'Feminine'] : ['Singular'];
     return ['Case', ...singulars, ...(slots.some(s => s.id.endsWith('-pl')) ? ['Plural'] : [])];
   });
+  const displayForm = $derived(language === 'ru'
+    ? preferredRussianSpelling(Object.keys(preview))
+    : (form: string) => form);
   const rows = $derived.by(() => {
     if (!inventory || inventory.paradigm !== draft.paradigm || inventory.lemma !== draft.lemma) return [];
-    const slots = inventory.slots;
-    if (verb) return slots.map(slot => ({ name: slot.label, cells: [slot.forms] }));
+    const slots = inventory.slots.map(slot => ({
+      ...slot, forms: [...new Set(slot.forms.map(displayForm))],
+    }));
+    if (verb) return slots.map(slot => ({ name: slot.label, cells: [slot.forms], startsSuperlative: false }));
     // Declension slots are in case order, with one spelling group per visible column.
     const width = columns.length - 1;
     const rows = [];
-    for (let i = 0; i < slots.length; i += width) {
+    for (let i = 0; i < slots.length;) {
+      const slot = slots[i]!;
+      // The simple comparative has one spelling group across all genders and numbers.
+      const count = slot.id === 'comparative' ? 1 : width;
       rows.push({
-        name: slots[i]!.label.split(' ')[0]!,
-        cells: slots.slice(i, i + width).map(slot => slot.forms),
+        name: slot.label.replace(/^Superlative /, '').split(' ')[0]!,
+        cells: slots.slice(i, i + count).map(slot => slot.forms),
+        startsSuperlative: slot.id === 'superlative-nominative-m-sg',
       });
+      i += count;
     }
     return rows;
   });
+  const observedIncluded = $derived.by(() => {
+    if (!observed || Object.hasOwn(preview, observed)) return true;
+    if (language !== 'ru') return false;
+    const key = profile.spellingKey(observed);
+    return Object.keys(preview).some(form => matchesRussian(key, profile.spellingKey(form)));
+  });
   const extraForms = $derived.by(() => {
     const shown = new Set(rows.flatMap(row => row.cells.flat()));
-    return Object.keys(preview).filter(form => !shown.has(form));
+    return Object.keys(preview).filter(form => displayForm(form) === form && !shown.has(form));
   });
   const split = (s: string, delim: RegExp) => [
     ...new Set(
@@ -469,7 +488,7 @@
         </label>
       {/if}
     </legend>
-    <nav>
+    <nav class:adjective>
       {#each patterns as p}<label class="check"
           ><input type="radio" checked={draft.paradigm === p.id} name="inflection-pattern" value={p.id}
           onchange={() => { draft = { ...draft, paradigm: p.id }; preserveReviewedForms(); }} />{singular ? p.singularLabel ?? p.label : p.label}</label
@@ -494,20 +513,31 @@
       >
   {/snippet}
   {#if rows.length}
-    <div class="inflection-preview">
+    <div class="inflection-preview" class:scrollable={adjective}>
       <table aria-label={verb ? 'Conjugation' : 'Declension'} class:singular-only={!verb && columns.length === 2}
-        class:family={columns.length === 4}>
-        <thead><tr>{#each columns as column}<th scope="col">{column}</th>{/each}</tr></thead>
+        class:family={columns.length === 4} class:adjective>
+        {#snippet headings(first: string)}
+          <tr class="headings">
+            <th scope="col">{first}</th>
+            {#each columns.slice(1) as column}<th scope="col">{column}</th>{/each}
+          </tr>
+        {/snippet}
+        <thead>{@render headings(columns[0]!)}</thead>
         <tbody>
           {#each rows as row}
+            {#if row.startsSuperlative}
+              {@render headings('Superlative')}
+            {/if}
             <tr>
               <th scope="row">{row.name}</th>
               {#each row.cells as forms}
-                <td lang="ru"><div class="chips">
-                  {#each forms as form}
-                    {#if Object.hasOwn(preview, form)}{@render spelling(form)}{/if}
-                  {/each}
-                </div></td>
+                <td colspan={adjective && row.cells.length === 1 ? 4 : undefined}>
+                  <div class="chips" lang="ru">
+                    {#each forms as form}
+                      {#if Object.hasOwn(preview, form)}{@render spelling(form)}{/if}
+                    {/each}
+                  </div>
+                </td>
               {/each}
             </tr>
           {/each}
@@ -523,12 +553,12 @@
         ><s>{f}</s> ↶</Button
       >{/each}
   </div>
-  {#if observed && !Object.hasOwn(preview, observed)}<p>
+  {#if !observedIncluded}<p>
       Observed form <strong lang={language} dir="auto">{observed}</strong>
       <Button
         onclick={() => {
           draft.other = [...new Set([...draft.other, observed])];
-          draft.excluded = draft.excluded.filter((s) => s !== observed);
+          draft.excluded = draft.excluded.filter((s) => profile.spellingKey(s) !== profile.spellingKey(observed));
         }}>Include form</Button
       >
     </p>{/if}
@@ -687,6 +717,63 @@
   td .chips {
     margin: 0;
     gap: 0.25rem;
+  }
+  nav.adjective {
+    display: grid;
+    justify-items: start;
+    gap: 0.3rem;
+  }
+  nav.adjective .check {
+    align-items: flex-start;
+  }
+  nav.adjective input {
+    flex-shrink: 0;
+  }
+  /* Let the spellings determine when the table needs to scroll. Keep the case
+     visible when a narrow editor can only show a few agreement columns. */
+  .inflection-preview.scrollable {
+    overflow-x: auto;
+    scroll-padding-inline-start: 7rem;
+  }
+  table.adjective {
+    table-layout: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .adjective th,
+  .adjective td {
+    padding: 0.25rem 0.35rem;
+    white-space: nowrap;
+  }
+  .adjective th:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--card);
+    border-right: 1px solid var(--rule);
+    font-weight: 600;
+    z-index: 1;
+  }
+  .adjective .headings th {
+    padding-block: 0.55rem;
+    background: var(--paper-2);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .adjective tbody .headings th {
+    border-top: 2px solid var(--rule);
+  }
+  .adjective td:not([colspan]) .chips {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .adjective td :global(button) {
+    min-height: 1.95rem;
+    padding: 0.2rem 0.35rem;
+  }
+  @media (hover: hover) {
+    .adjective tbody tr:not(.headings):hover :is(th, td) {
+      background: color-mix(in oklch, var(--ink) 4%, var(--card));
+    }
   }
   @container (max-width: 34rem) {
     .family tr {

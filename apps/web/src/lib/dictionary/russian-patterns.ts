@@ -1,6 +1,7 @@
 import type { LemmaGrammar } from './grammar';
 import type { DictionaryPattern, PatternOptions } from './profiles';
 import { key, plain, stress, suffix } from './russian-stress';
+import { russianAdjectivePatterns } from './russian-adjective-patterns';
 import { russianVerbPatterns } from './russian-verb-patterns';
 
 type Declension = {
@@ -273,7 +274,9 @@ const surname: RussianPattern = {
   },
 };
 
-export const russianPatterns: DictionaryPattern[] = [surname, ...nounPatterns, ...russianVerbPatterns].map(pattern => ({
+export const russianPatterns: DictionaryPattern[] = [
+  surname, ...nounPatterns, ...russianAdjectivePatterns, ...russianVerbPatterns,
+].map(pattern => ({
   ...pattern,
   forms(lemma, options) {
     const forms = new Set(pattern.slots(lemma, options).flatMap(slot => slot.forms));

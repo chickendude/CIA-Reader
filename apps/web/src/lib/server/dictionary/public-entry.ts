@@ -3,6 +3,7 @@ import { error } from '@sveltejs/kit';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { sql } from 'drizzle-orm';
 import { splitMeanings } from '$lib/dictionary/meanings';
+import { preferredRussianSpelling } from '$lib/dictionary/russian-stress';
 import { db } from '../db/index.js';
 import { getLemmaTranslations, LemmaNotFoundError } from './lookups.js';
 
@@ -31,9 +32,14 @@ export async function publicDictionaryEntry(language: LanguageCode, id: string) 
     result.translations.official.filter((d) => d.targetLanguage === 'en').map((d) => d.body).join('; ') !== gloss) {
     definitions.unshift({ body: gloss, targetLanguage: 'en' });
   }
+  let forms = details?.forms ?? [];
+  if (language === 'ru') {
+    const displayForm = preferredRussianSpelling(forms);
+    forms = forms.filter(form => displayForm(form) === form);
+  }
   return {
     relations: await relatedWords(db, id),
-    ...result.lemma, forms: details?.forms ?? [], paradigm: details?.paradigm ?? null,
+    ...result.lemma, forms, paradigm: details?.paradigm ?? null,
     meanings: definitions.flatMap(({ body, targetLanguage }) =>
       splitMeanings(body).map((text) => ({ text, targetLanguage })),
     ),
