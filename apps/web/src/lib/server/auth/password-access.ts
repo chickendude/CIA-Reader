@@ -16,6 +16,15 @@ function requestNetwork(getClientAddress: () => string) {
   return network;
 }
 
+// Count hits by minute so a burst costs one row and stores no submitted values or IPs.
+export async function recordSignupHoneypotHit() {
+  const { signupHoneypotHits } = schema;
+  await db.insert(signupHoneypotHits).values({}).onConflictDoUpdate({
+    target: signupHoneypotHits.minute,
+    set: { hits: sql`${signupHoneypotHits.hits} + 1` },
+  });
+}
+
 export async function registerAccount(
   input: { email: string; password: string; displayName?: string },
   getClientAddress: () => string,

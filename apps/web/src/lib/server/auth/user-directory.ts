@@ -4,7 +4,7 @@ import { accountColumns, groupColumns, resolveSort } from '$lib/moderation/direc
 import { error } from '@sveltejs/kit';
 import { db, schema } from '../db/index.js';
 import { EMAIL_DAILY_LIMIT, EMAIL_UNVERIFIED_DAILY_LIMIT } from '../env.js';
-import { deletedSignupExpiry, retainedNetwork, signupRetryCutoff } from './user-networks.js';
+import { deletedSignupExpiry, honeypotCutoff, retainedNetwork, signupRetryCutoff } from './user-networks.js';
 
 const PAGE_SIZE = 50;
 const { users, userNetworks, signupRetries, deletedSignupNetworks } = schema;
@@ -181,18 +181,20 @@ export async function deleteReviewedUsers(adminId: string, ids: string[]) {
 
 export async function recentSiteActivity() {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const { users, accountEmailAttempts } = schema;
+  const { users, accountEmailAttempts, signupHoneypotHits } = schema;
   const joined = gte(users.createdAt, since);
-  const [signups, unverifiedSignups, [usage]] = await Promise.all([
+  const [signups, unverifiedSignups, [honeypot], [usage]] = await Promise.all([
     db.$count(users, joined),
     db.$count(users, and(joined, isNull(users.emailVerifiedAt))),
+    db.select({ hits: sql<number>`sum(${signupHoneypotHits.hits})`.mapWith(Number) })
+      .from(signupHoneypotHits).where(gt(signupHoneypotHits.minute, honeypotCutoff)),
     db.select({
       total: count(),
       unverified: sql<number>`count(*) filter (where not ${accountEmailAttempts.verifiedSignin})`.mapWith(Number),
     }).from(accountEmailAttempts).where(gte(accountEmailAttempts.createdAt, since)),
   ]);
   return {
-    signups, unverifiedSignups,
+    signups, unverifiedSignups, honeypotHits: honeypot?.hits ?? 0,
     emailAttempts: usage?.total ?? 0, emailLimit: EMAIL_DAILY_LIMIT,
     unverifiedAttempts: usage?.unverified ?? 0, unverifiedLimit: EMAIL_UNVERIFIED_DAILY_LIMIT,
   };

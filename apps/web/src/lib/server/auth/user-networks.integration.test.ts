@@ -22,7 +22,7 @@ it.skipIf(!local)('keeps signup and latest IPs while expiring older logins consi
   try {
     await expect(drizzle(client, { schema }).transaction(async tx => {
       // Shadow the local tables so cleanup and group pagination only see these fixtures.
-      for (const name of ['users', 'user_networks', 'blocked_networks', 'signup_retries', 'signup_windows', 'deleted_signup_networks', 'password_failures']) {
+      for (const name of ['users', 'user_networks', 'blocked_networks', 'signup_retries', 'signup_honeypot_hits', 'signup_windows', 'deleted_signup_networks', 'password_failures']) {
         const table = sql.identifier(name);
         await tx.execute(sql`create temporary table ${table} (like public.${table} including all) on commit drop`);
       }

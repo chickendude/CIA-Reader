@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 import { desc, eq, lt, not, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { blockedNetworks, deletedSignupNetworks, passwordFailures, signupRetries, signupWindows, userNetworks } from '../db/schema.js';
+import { blockedNetworks, deletedSignupNetworks, passwordFailures, signupHoneypotHits, signupRetries, signupWindows, userNetworks } from '../db/schema.js';
 import { AUTH_SECRET } from '../env.js';
 
 // An old address only expires once the same account has logged in elsewhere.
@@ -18,6 +18,8 @@ export const retainedNetwork = sql<boolean>`(
 )`;
 
 export const deletedSignupExpiry = sql`statement_timestamp() + interval '30 days'`;
+
+export const honeypotCutoff = sql`date_trunc('minute', statement_timestamp()) - interval '24 hours'`;
 
 // Keep today and the preceding six UTC dates, matching the moderation counts.
 export const signupRetryCutoff = sql`(now() at time zone 'UTC')::date - 6`;
@@ -58,6 +60,7 @@ export async function recordLoginNetwork(userId: string, getClientAddress: () =>
 
 export async function purgeExpiredAuthActivity() {
   await db.delete(userNetworks).where(not(retainedNetwork));
+  await db.delete(signupHoneypotHits).where(lt(signupHoneypotHits.minute, honeypotCutoff));
   await db.delete(signupRetries).where(lt(signupRetries.day, signupRetryCutoff));
   await db.delete(signupWindows).where(lt(signupWindows.expiresAt, sql`now()`));
   await db.delete(deletedSignupNetworks).where(lt(deletedSignupNetworks.expiresAt, sql`now()`));

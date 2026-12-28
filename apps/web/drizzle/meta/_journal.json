@@ -729,6 +729,13 @@
       "when": 1797810000008,
       "tag": "0103_deleted_signup_networks",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797810000009,
+      "tag": "0104_signup_honeypot_hits",
+      "breakpoints": true
     }
   ]
 }

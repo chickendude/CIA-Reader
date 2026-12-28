@@ -80,6 +80,21 @@
               <p id="display-name-error" role="alert">{form.errors.displayName}</p>
             {/if}
           </div>
+          <div hidden inert>
+            <label>
+              Reading interests
+              <input
+                type="text"
+                name="interests"
+                tabindex="-1"
+                autocomplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
+                data-form-type="other"
+              />
+            </label>
+          </div>
           <Button type="submit" variant="primary">Create account</Button>
         </form>
 

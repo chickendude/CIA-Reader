@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 
-import { registerAccount } from '$lib/server/auth/password-access.js';
+import { recordSignupHoneypotHit, registerAccount } from '$lib/server/auth/password-access.js';
 import { sendAccountLink } from '$lib/server/email/account-link.js';
 import { createSession, setSessionCookie } from '$lib/server/auth/sessions.js';
 import {
@@ -26,6 +26,11 @@ function readNext(url: URL): string {
   return destination.pathname + destination.search + destination.hash;
 }
 
+function showReceipt(url: URL): never {
+  const query = new URLSearchParams({ received: '1', next: readNext(url) });
+  throw redirect(303, `/register?${query}`);
+}
+
 export const load: PageServerLoad = ({ locals, url }) => {
   const received = url.searchParams.has('received');
   if (locals.user && !received) {
@@ -37,6 +42,16 @@ export const load: PageServerLoad = ({ locals, url }) => {
 export const actions: Actions = {
   default: async ({ request, cookies, url, getClientAddress }) => {
     const fd = await request.formData();
+    if (fd.getAll('interests').some(value => typeof value !== 'string' || value.trim() !== '')) {
+      try {
+        await recordSignupHoneypotHit();
+      } catch {
+        // A failed counter update must not reveal the trap or let a signup through.
+        console.error('Could not count a signup honeypot hit');
+      }
+      showReceipt(url);
+    }
+
     const raw = {
       email: fd.get('email')?.toString() ?? '',
       password: fd.get('password')?.toString() ?? '',
@@ -77,7 +92,6 @@ export const actions: Actions = {
         console.error('Failed to send registration email:', err);
       }
     }
-    const query = new URLSearchParams({ received: '1', next: readNext(url) });
-    throw redirect(303, `/register?${query}`);
+    showReceipt(url);
   },
 };

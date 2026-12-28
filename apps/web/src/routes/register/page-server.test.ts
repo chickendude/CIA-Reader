@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const registerAccount = vi.fn();
+const recordSignupHoneypotHit = vi.fn();
 vi.mock('$lib/server/auth/password-access.js', () => ({
+  recordSignupHoneypotHit: () => recordSignupHoneypotHit(),
   registerAccount: (...args: unknown[]) => registerAccount(...args),
 }));
 const sendAccountLink = vi.fn();
@@ -51,6 +53,7 @@ async function callDefault(fields: Record<string, string>, urlStr = 'http://x/re
 beforeEach(() => {
   sendAccountLink.mockReset();
   registerAccount.mockReset();
+  recordSignupHoneypotHit.mockReset();
   createSession.mockReset();
   setSessionCookie.mockReset();
 });
@@ -87,11 +90,39 @@ describe('/register default action', () => {
       email: 'new@example.com',
       password: 'a-good-long-password',
       displayName: 'New User',
+      interests: '',
     })) as { status: number; location: string };
     expect(res.status).toBe(303);
     expect(res.location).toBe('/register?received=1&next=%2Fonboarding');
     expect(sendAccountLink).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }), 'verification');
     expect(setSessionCookie).toHaveBeenCalled();
+    expect(recordSignupHoneypotHit).not.toHaveBeenCalled();
+  });
+
+  it('counts a filled honeypot and returns the receipt without touching account or IP limits', async () => {
+    const res = await callDefault({
+      email: 'new@example.com', password: 'a-good-long-password', interests: 'books',
+    }, 'http://x/register?next=/library');
+    expect(res).toMatchObject({ status: 303, location: '/register?received=1&next=%2Flibrary' });
+    expect(recordSignupHoneypotHit).toHaveBeenCalledTimes(1);
+    expect(registerAccount).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+    expect(setSessionCookie).not.toHaveBeenCalled();
+    expect(sendAccountLink).not.toHaveBeenCalled();
+  });
+
+  it('still shows the receipt when a hit has invalid fields and the counter fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      recordSignupHoneypotHit.mockRejectedValueOnce(new Error('Counter unavailable'));
+      const res = await callDefault({ interests: 'books' });
+      expect(res).toMatchObject({ status: 303, location: '/register?received=1&next=%2Fonboarding' });
+      expect(log).toHaveBeenCalledOnce();
+      expect(registerAccount).not.toHaveBeenCalled();
+      expect(sendAccountLink).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('shows the same receipt without a session or email for a suppressed signup', async () => {

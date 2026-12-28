@@ -127,6 +127,11 @@ export const deletedSignupNetworks = pgTable('deleted_signup_networks', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
+export const signupHoneypotHits = pgTable('signup_honeypot_hits', {
+  minute: timestamp('minute', { withTimezone: true }).primaryKey().default(sql`date_trunc('minute', statement_timestamp())`),
+  hits: integer('hits').notNull().default(1),
+});
+
 export const signupRetries = pgTable('signup_retries', {
   network: text('network').notNull(),
   day: date('day').notNull().default(sql`(statement_timestamp() at time zone 'UTC')::date`),

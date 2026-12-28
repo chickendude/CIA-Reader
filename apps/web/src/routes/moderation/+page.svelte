@@ -38,6 +38,7 @@
       <dl>
         <div><dt>New signups</dt><dd>{data.activity.signups}</dd></div>
         <div><dt>New signups still unverified</dt><dd>{data.activity.unverifiedSignups}</dd></div>
+        <div><dt>Signup honeypot hits</dt><dd>{data.activity.honeypotHits}</dd></div>
         <div><dt>Email attempts / limit</dt><dd>{data.activity.emailAttempts} / {data.activity.emailLimit}</dd></div>
         <div><dt>Unverified email attempts / limit</dt><dd>{data.activity.unverifiedAttempts} / {data.activity.unverifiedLimit}</dd></div>
       </dl>

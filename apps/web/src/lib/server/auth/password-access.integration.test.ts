@@ -27,12 +27,20 @@ it.skipIf(!local)('enforces signup and password limits across concurrent callers
     const { networkKey, purgeExpiredAuthActivity } = await import('./user-networks.js');
     const previous = () => '192.0.2.1';
     await pool`insert into user_networks(user_id, network, signup_at) values (gen_random_uuid(), ${networkKey(previous)}, now() - interval '5 hours')`;
-    for (const file of ['0078_auth_attempt_limits', '0079_signup_retries', '0103_deleted_signup_networks']) {
+    for (const file of ['0078_auth_attempt_limits', '0079_signup_retries', '0103_deleted_signup_networks', '0104_signup_honeypot_hits']) {
       const migration = await readFile(new URL(`../../../../drizzle/${file}.sql`, import.meta.url), 'utf8');
       for (const statement of migration.split('--> statement-breakpoint')) await pool.unsafe(statement);
     }
     state.db = drizzle(pool, { schema });
-    const { registerAccount, checkPasswordLogin } = await import('./password-access.js');
+    const { registerAccount, checkPasswordLogin, recordSignupHoneypotHit } = await import('./password-access.js');
+    await pool`create table account_email_attempts (like public.account_email_attempts including all)`;
+    const { recentSiteActivity } = await import('./user-directory.js');
+    await pool`insert into signup_honeypot_hits(minute, hits) values (now() - interval '25 hours', 20)`;
+    expect((await recentSiteActivity()).honeypotHits).toBe(0);
+    await Promise.all(Array.from({ length: 6 }, () => recordSignupHoneypotHit()));
+    expect((await recentSiteActivity()).honeypotHits).toBe(6);
+    await purgeExpiredAuthActivity();
+    expect(await pool`select sum(hits)::int as total from signup_honeypot_hits`).toEqual([{ total: 6 }]);
 
     const origin = () => '192.0.2.2';
     const other = () => '192.0.2.3';
