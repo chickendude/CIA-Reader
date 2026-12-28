@@ -27,7 +27,7 @@ it.skipIf(!local)('enforces signup and password limits across concurrent callers
     const { networkKey, purgeExpiredAuthActivity } = await import('./user-networks.js');
     const previous = () => '192.0.2.1';
     await pool`insert into user_networks(user_id, network, signup_at) values (gen_random_uuid(), ${networkKey(previous)}, now() - interval '5 hours')`;
-    for (const file of ['0078_auth_attempt_limits', '0079_signup_retries']) {
+    for (const file of ['0078_auth_attempt_limits', '0079_signup_retries', '0103_deleted_signup_networks']) {
       const migration = await readFile(new URL(`../../../../drizzle/${file}.sql`, import.meta.url), 'utf8');
       for (const statement of migration.split('--> statement-breakpoint')) await pool.unsafe(statement);
     }
@@ -58,6 +58,18 @@ it.skipIf(!local)('enforces signup and password limits across concurrent callers
     await pool`update signup_retries set day = day - 7 where network = ${networkKey(previous)}`;
     await purgeExpiredAuthActivity();
     expect(await pool`select attempts from signup_retries`).toEqual([{ attempts: 6 }]);
+
+    // The 24-hour window can expire while the first account is still unverified.
+    await pool`update signup_windows set expires_at=now() - interval '1 day'`;
+    await purgeExpiredAuthActivity();
+    const next = { ...input, email: 'next@example.com' };
+    expect((await registerAccount(next, origin)).status).toBe('suppressed');
+    expect((await registerAccount(input, origin)).status).toBe('suppressed');
+    expect(await pool`select id from users where email=${next.email}`).toHaveLength(0);
+    expect(await pool`select attempts from signup_retries where network=${networkKey(origin)}`)
+      .toEqual([{ attempts: 8 }]);
+    await pool`update users set email_verified_at=now() where email=${input.email}`;
+    expect((await registerAccount(next, origin)).status).toBe('created');
 
     // The same email shares one limit across addresses, including simultaneous requests.
     const attempts = await Promise.all(Array.from({ length: 8 }, (_, i) =>

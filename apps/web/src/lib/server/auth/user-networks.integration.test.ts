@@ -22,12 +22,12 @@ it.skipIf(!local)('keeps signup and latest IPs while expiring older logins consi
   try {
     await expect(drizzle(client, { schema }).transaction(async tx => {
       // Shadow the local tables so cleanup and group pagination only see these fixtures.
-      for (const name of ['users', 'user_networks', 'blocked_networks', 'signup_retries', 'signup_windows', 'password_failures']) {
+      for (const name of ['users', 'user_networks', 'blocked_networks', 'signup_retries', 'signup_windows', 'deleted_signup_networks', 'password_failures']) {
         const table = sql.identifier(name);
         await tx.execute(sql`create temporary table ${table} (like public.${table} including all) on commit drop`);
       }
       state.db = tx as unknown as DB;
-      const { blockNetwork, isNetworkBlocked, networkKey, purgeExpiredAuthActivity, recordNetwork, unblockNetwork } =
+      const { blockNetwork, isNetworkBlocked, networkKey, purgeExpiredAuthActivity, recordLoginNetwork, unblockNetwork } =
         await import('./user-networks.js');
       const { directoryFilters, listIpGroups, listUsers, reviewDeletion } = await import('./user-directory.js');
       const reader = randomUUID(), other = randomUUID();
@@ -37,15 +37,17 @@ it.skipIf(!local)('keeps signup and latest IPs while expiring older logins consi
       const key = () => randomUUID().replaceAll('-', '').repeat(2);
       const latest = key(), expired = key(), boundary = key(), recent = key();
       const daysAgo = (days: number) => sql`now() - ${days} * interval '1 day'`;
-      await recordNetwork(reader, origin, true);
-      await tx.update(schema.userNetworks).set({ signupAt: daysAgo(90), lastSeenAt: daysAgo(90) })
-        .where(eq(schema.userNetworks.userId, reader));
       await tx.insert(schema.userNetworks).values([
+        { userId: reader, network: signup, signupAt: daysAgo(90), lastSeenAt: daysAgo(90) },
         { userId: reader, network: expired, lastSeenAt: daysAgo(50) },
         { userId: reader, network: latest, lastSeenAt: daysAgo(40) },
         { userId: other, network: signup, lastSeenAt: daysAgo(31) },
         { userId: other, network: boundary, lastSeenAt: daysAgo(30) },
         { userId: other, network: recent, lastSeenAt: daysAgo(3) },
+      ]);
+      await tx.insert(schema.deletedSignupNetworks).values([
+        { network: expired, lastSeenAt: daysAgo(31), expiresAt: daysAgo(1) },
+        { network: recent, lastSeenAt: daysAgo(3), expiresAt: sql`now() + interval '27 days'` },
       ]);
       await blockNetwork(expired);
       await tx.update(schema.blockedNetworks).set({ blockedAt: daysAgo(60) })
@@ -66,18 +68,19 @@ it.skipIf(!local)('keeps signup and latest IPs while expiring older logins consi
       const history = async (id: string) => (await tx.select().from(schema.userNetworks)
         .where(eq(schema.userNetworks.userId, id))).map(row => row.network).sort();
       await purgeExpiredAuthActivity();
+      expect(await tx.select().from(schema.deletedSignupNetworks)).toMatchObject([{ network: recent }]);
       expect(await history(reader)).toEqual([signup, latest].sort());
       expect(await history(other)).toEqual([boundary, recent].sort());
 
       // Reusing the signup address replaces the latest login without losing the signup marker.
-      await recordNetwork(reader, origin, false);
+      await recordLoginNetwork(reader, origin);
       await purgeExpiredAuthActivity();
       expect(await history(reader)).toEqual([signup]);
       expect((await tx.select().from(schema.userNetworks).where(eq(schema.userNetworks.userId, reader)))[0]?.signupAt)
         .toEqual(expect.any(Date));
       // A different login also keeps the signup hash, even if it was last used months ago.
       await tx.update(schema.userNetworks).set({ lastSeenAt: daysAgo(40) }).where(eq(schema.userNetworks.userId, reader));
-      await recordNetwork(reader, () => '192.0.2.55', false);
+      await recordLoginNetwork(reader, () => '192.0.2.55');
       await purgeExpiredAuthActivity();
       expect(await history(reader)).toEqual([signup, networkKey(() => '192.0.2.55')!].sort());
       expect(await isNetworkBlocked(expired)).toBe(true);

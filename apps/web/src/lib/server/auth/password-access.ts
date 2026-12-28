@@ -1,10 +1,10 @@
 import { createHmac } from 'node:crypto';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, gt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { AUTH_SECRET } from '../env.js';
 import { hashPassword, verifyPassword } from './password.js';
-import { networkKey } from './user-networks.js';
+import { deletedSignupExpiry, networkKey } from './user-networks.js';
 
 const now = sql`statement_timestamp()`;
 const EMAIL_FAILURE_LIMIT = 5;
@@ -21,12 +21,24 @@ export async function registerAccount(
   getClientAddress: () => string,
 ) {
   const network = requestNetwork(getClientAddress);
-  const { signupWindows, signupRetries, users } = schema;
+  const { deletedSignupNetworks, signupWindows, signupRetries, userNetworks, users } = schema;
   return db.transaction(async tx => {
     // Serialize signups from the same address across both registration endpoints.
     await tx.execute(sql`select pg_advisory_xact_lock(7801, hashtext(${network}))`);
-    const active = await tx.$count(signupWindows, and(eq(signupWindows.network, network), gt(signupWindows.expiresAt, now)));
-    if (active) {
+    // Only the original signup address counts. Later logins can come from shared networks.
+    const [active] = await tx.select({ network: signupWindows.network }).from(signupWindows)
+      .where(and(eq(signupWindows.network, network), gt(signupWindows.expiresAt, now)))
+      .unionAll(tx.select({ network: userNetworks.network }).from(userNetworks)
+        .innerJoin(users, eq(users.id, userNetworks.userId))
+        .where(and(eq(userNetworks.network, network), isNotNull(userNetworks.signupAt), isNull(users.emailVerifiedAt))))
+      .limit(1);
+    // Check this after the live accounts so a concurrent deletion cannot leave a gap.
+    // A retry renews the deletion limit even if another limit also applies.
+    const [renewed] = await tx.update(deletedSignupNetworks)
+      .set({ lastSeenAt: now, expiresAt: deletedSignupExpiry })
+      .where(and(eq(deletedSignupNetworks.network, network), gt(deletedSignupNetworks.expiresAt, now)))
+      .returning({ network: deletedSignupNetworks.network });
+    if (active || renewed) {
       await tx.insert(signupRetries).values({ network }).onConflictDoUpdate({
         target: [signupRetries.day, signupRetries.network],
         set: { attempts: sql`${signupRetries.attempts} + 1`, lastAttemptAt: now },
@@ -40,6 +52,9 @@ export async function registerAccount(
       email: input.email, displayName: input.displayName ?? null, passwordHash,
     }).onConflictDoNothing({ target: users.email }).returning();
     if (!user) return { status: 'existing' } as const;
+
+    // Save the signup address even if session creation fails after this transaction.
+    await tx.insert(userNetworks).values({ userId: user.id, network, signupAt: now, lastSeenAt: now });
 
     // Keep the window even if moderation deletes the account.
     const expiresAt = sql`statement_timestamp() + interval '24 hours'`;

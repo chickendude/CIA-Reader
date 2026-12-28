@@ -22,7 +22,7 @@ export const POST: RequestHandler = async ({ request, cookies, url, getClientAdd
   if (result.status === 'existing') error(409, 'An account with that email already exists');
   const created = result.user;
 
-  const session = await createSession(created.id, getClientAddress, true);
+  const session = await createSession(created.id, 'signup');
   setSessionCookie(cookies, session.token, session.expiresAt, isSecureRequest(url));
 
   // Send a verification magic-link. Same handler as

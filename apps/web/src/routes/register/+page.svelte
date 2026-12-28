@@ -26,7 +26,6 @@
 
     <div class="auth-panel">
       {#if data.received}
-        <p>If you can’t sign in, try registering again tomorrow.</p>
         <Button href={data.next} variant="primary">Continue</Button>
       {:else}
         <form method="post" use:enhance>

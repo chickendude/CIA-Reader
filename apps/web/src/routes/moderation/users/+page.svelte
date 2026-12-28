@@ -201,7 +201,12 @@
                   {#each data.groups as group (group.network)}
                     <tr>
                       <td>{#if group.members}<input type="checkbox" form="review-deletion" data-selectable onchange={syncSelectPage} name="network" value={group.network} aria-label={'Select ' + networkLabel(group.network)} />{/if}</td>
-                      <td><a href={groupHref(group.network)}>{networkLabel(group.network)}</a></td>
+                      <td>
+                        <a href={groupHref(group.network)}>{networkLabel(group.network)}</a>
+                        {#if group.pausedUntil}
+                          <div>Signups paused until <time datetime={group.pausedUntil.toISOString()}>{joinedFormat.format(group.pausedUntil)}</time></div>
+                        {/if}
+                      </td>
                       <td>{group.members}</td>
                       <td>{group.signups}</td>
                       <td>{group.retries}</td>

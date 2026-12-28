@@ -215,6 +215,7 @@ test('personal catalog filters independently of a single row of recent books', a
 test('creates a bilingual author once and reuses it on another book', async ({ page, request }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   const suffix = randomUUID();
+  const hindiName = 'प्रेमचंद ' + suffix;
   const ids: string[] = [];
   try {
     for (const [i, mediaType] of ['book', 'nonfiction'].entries()) {
@@ -235,19 +236,20 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
       await expect(hindi).toBeVisible();
       if (!i) {
         await english.fill('Premchand ' + suffix);
-        const create = dialog.getByRole('button', { name: 'Create author' });
-        await expect(create).toBeDisabled();
+        const create = dialog.getByRole('option', { name: /Create author/ });
+        await expect(create).toHaveCount(0);
         await english.press('Enter');
         await expect(hindi).toBeFocused();
-        await hindi.fill('प्रेमचंद');
-        await expect(dialog.getByRole('option', { name: /Create author/ })).toHaveCount(0);
+        await hindi.fill(hindiName);
         await expect(create).toHaveCount(1);
-        await create.press('Enter');
+        await expect(create).toContainText(hindiName);
+        await expect(create).toContainText('Premchand ' + suffix);
+        await hindi.press('Enter');
       } else {
         await english.fill(suffix);
         await expect(dialog.getByRole('option', { name: /प्रेमचंद/ })).toHaveCount(1);
         await english.press('Enter');
-        await expect(hindi).toHaveValue('प्रेमचंद');
+        await expect(hindi).toHaveValue(hindiName);
       }
       await expect(hindi).not.toBeEditable();
       await expect(english).not.toBeEditable();
@@ -255,13 +257,13 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
       await expect(dialog.getByRole('listbox', { name: 'Authors' })).toHaveCount(0);
       await dialog.getByRole('button', { name: 'Save' }).press('Enter');
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByText('प्रेमचंद', { exact: true })).toBeVisible();
+      await expect(page.getByText(hindiName, { exact: true })).toBeVisible();
       await expect(page.getByText('(Premchand ' + suffix + ')')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     }
     const search = '/library?tab=your&q=' + encodeURIComponent('Premchand ' + suffix);
     await page.goto(search);
-    const books = page.locator('article.title-card').filter({ hasText: 'प्रेमचंद' });
+    const books = page.locator('article.title-card').filter({ hasText: hindiName });
     await expect(books).toHaveCount(2);
 
     await page.goto('/collections/' + ids[1], { waitUntil: 'networkidle' });
@@ -280,7 +282,7 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
     await local.fill('प्रेमचन्द');
     await latin.fill('Changed');
     await author.getByRole('button', { name: 'Cancel' }).press('Enter');
-    await expect(local).toHaveValue('प्रेमचंद');
+    await expect(local).toHaveValue(hindiName);
     await expect(latin).toHaveValue('Premchand ' + suffix);
     await expect(local).not.toBeEditable();
     await edit.press('Enter');
@@ -293,7 +295,7 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
     await dialog.getByRole('button', { name: 'Clear author' }).press('Enter');
     await dialog.getByRole('button', { name: 'Save' }).press('Enter');
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText('प्रेमचंद', { exact: true })).toHaveCount(0);
+    await expect(page.getByText(hindiName, { exact: true })).toHaveCount(0);
     await page.goto(search);
     await expect(books).toHaveCount(1);
     await expect(books).toContainText('Book 0');
@@ -308,6 +310,7 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
     await expect(names.nth(0)).toHaveAccessibleName('Author in Russian');
     await expect(names.nth(1)).toHaveAccessibleName('Author in English');
     await page.getByLabel('Author in Russian').fill('Премчанд');
+    await expect(picker).toHaveValue('Premchand');
     await picker.fill(suffix);
     await expect(page.getByRole('option', { name: 'Premchand ' + suffix })).toBeVisible();
     await picker.press('Enter');
@@ -326,6 +329,7 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
     const russian = page.getByRole('combobox', { name: 'Author in Russian' });
     await russian.fill('Премчанд');
     await expect(page.getByRole('option').filter({ hasText: suffix })).toBeVisible();
+    await expect(picker).toHaveValue('Premchand ' + suffix);
     await expect(page.getByRole('option', { name: /Create author/ })).toHaveCount(0);
     await page.getByRole('option').filter({ hasText: suffix }).click();
     await expect(picker).toHaveValue('Premchand ' + suffix);
@@ -337,4 +341,42 @@ test('creates a bilingual author once and reuses it on another book', async ({ p
   } finally {
     for (const id of ids) await expect(await request.delete('/api/v1/collections/' + id)).toBeOK();
   }
+});
+
+test('romanizes a Russian author and offers one creation option for both names', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/collections/new', { waitUntil: 'networkidle' });
+  await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ru');
+  const author = page.getByRole('group', { name: 'Author', exact: true });
+  const russian = author.getByLabel('Author in Russian');
+  const english = author.getByLabel('Author in English');
+  const create = author.getByRole('listbox').getByRole('option', { name: /Create author/ });
+  await russian.fill('Д. Н. Муз');
+  await expect(english).toHaveValue('D. N. Muz');
+  await russian.pressSequentially('раева');
+  await expect(english).toHaveValue('D. N. Muzraeva');
+  await expect(create).toHaveCount(1);
+  await expect(create).toContainText('Д. Н. Музраева');
+  await expect(create).toContainText('D. N. Muzraeva');
+  await expect(author.getByRole('button', { name: 'Create author' })).toHaveCount(0);
+  await russian.press('Escape');
+  await expect(create).toHaveCount(0);
+  await russian.press('ArrowDown');
+  await create.click();
+  await expect(russian).not.toBeEditable();
+  await expect(english).not.toBeEditable();
+  await author.getByRole('button', { name: 'Edit author' }).click();
+  await russian.fill('Фёдор Достоевский');
+  await expect(english).toHaveValue('Fyodor Dostoevskiy');
+  await english.fill('Fyodor Dostoevsky');
+  await russian.fill('Фёдор Михайлович Достоевский');
+  await expect(english).toHaveValue('Fyodor Dostoevsky');
+  await author.getByRole('button', { name: 'Apply changes' }).click();
+  await expect(english).not.toBeEditable();
+  await author.getByRole('button', { name: 'Edit author' }).click();
+  await author.getByRole('button', { name: 'Clear author' }).click();
+  await russian.fill('Анна Ахматова');
+  await expect(english).toHaveValue('Anna Akhmatova');
+  await russian.press('Enter');
+  await expect(english).not.toBeEditable();
 });

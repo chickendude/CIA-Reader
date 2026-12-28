@@ -1,13 +1,13 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { LanguageCode } from '@ciareader/shared-types';
 import { accountColumns, groupColumns, resolveSort } from '$lib/moderation/directory-sort';
 import { error } from '@sveltejs/kit';
 import { db, schema } from '../db/index.js';
 import { EMAIL_DAILY_LIMIT, EMAIL_UNVERIFIED_DAILY_LIMIT } from '../env.js';
-import { retainedNetwork, signupRetryCutoff } from './user-networks.js';
+import { deletedSignupExpiry, retainedNetwork, signupRetryCutoff } from './user-networks.js';
 
 const PAGE_SIZE = 50;
-const { users, userNetworks, signupRetries } = schema;
+const { users, userNetworks, signupRetries, deletedSignupNetworks } = schema;
 
 export function directoryFilters(url: URL) {
   const status = url.searchParams.get('verification');
@@ -112,15 +112,20 @@ export async function listIpGroups(filters: Filters) {
   }).from(userNetworks).innerJoin(users, eq(users.id, userNetworks.userId))
     .where(where).groupBy(userNetworks.network).as('account_groups');
   const retries = retryTotals().as('retry_groups');
-  // An address can keep retrying after its only account has been deleted.
+  // Keep the group visible even after the deleted account and its retry counts are gone.
+  const retained = db.select().from(deletedSignupNetworks)
+    .where(gt(deletedSignupNetworks.expiresAt, sql`statement_timestamp()`)).as('deleted_signups');
+  const network = sql<string>`coalesce(${accounts.network}, ${retries.network})`;
   const groups = db.select({
-    network: sql<string>`coalesce(${accounts.network}, ${retries.network})`.as('network'),
+    network: sql<string>`coalesce(${network}, ${retained.network})`.as('network'),
+    pausedUntil: sql<Date | null>`${retained.expiresAt}`.mapWith(deletedSignupNetworks.expiresAt).as('paused_until'),
     members: sql<number>`coalesce(${accounts.members}, 0)`.mapWith(Number).as('member_count'),
     signups: sql<number>`coalesce(${accounts.signups}, 0)`.mapWith(Number).as('signup_count'),
     retries: sql<number>`coalesce(${retries.retries}, 0)`.mapWith(Number).as('retry_count'),
     lastRetry: sql<Date | null>`${retries.lastRetry}`.mapWith(signupRetries.lastAttemptAt).as('last_attempt'),
-    latest: sql<Date>`greatest(${accounts.latest}, ${retries.lastRetry})`.mapWith(userNetworks.lastSeenAt).as('last_activity'),
+    latest: sql<Date>`greatest(${accounts.latest}, ${retries.lastRetry}, ${retained.lastSeenAt})`.mapWith(userNetworks.lastSeenAt).as('last_activity'),
   }).from(accounts).fullJoin(retries, eq(accounts.network, retries.network))
+    .fullJoin(retained, eq(retained.network, network))
     .where(filters.recent || filters.verification !== 'all' ? isNotNull(accounts.network) : undefined).as('ip_groups');
   const paging = pagination(filters.page, await db.$count(groups));
   const order = filters.groupOrder.direction === 'ascending' ? asc : desc;
@@ -158,6 +163,17 @@ export async function deleteReviewedUsers(adminId: string, ids: string[]) {
       .where(and(inArray(collections.ownerId, selected), eq(collections.visibility, 'official')));
     // Public contributions can keep their attribution-free rows. Private notes belong to their author.
     await tx.delete(translations).where(and(inArray(translations.submittedBy, selected), eq(translations.isPrivate, true)));
+    // The account links cascade on deletion. Keep one hash per unverified signup IP.
+    await tx.execute(sql`
+      insert into ${deletedSignupNetworks} (network, last_seen_at, expires_at)
+      select ${userNetworks.network}, max(${userNetworks.lastSeenAt}), ${deletedSignupExpiry}
+      from ${userNetworks} join ${users} on ${users.id} = ${userNetworks.userId}
+      where ${inArray(users.id, selected)} and ${users.emailVerifiedAt} is null and ${userNetworks.signupAt} is not null
+      group by ${userNetworks.network} order by ${userNetworks.network}
+      on conflict (network) do update set
+        last_seen_at = greatest(${deletedSignupNetworks.lastSeenAt}, excluded.last_seen_at),
+        expires_at = greatest(${deletedSignupNetworks.expiresAt}, excluded.expires_at)
+    `);
     const deleted = await tx.delete(users).where(inArray(users.id, selected)).returning({ id: users.id });
     return deleted.length;
   });

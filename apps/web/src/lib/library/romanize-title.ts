@@ -10,8 +10,8 @@ const russian: Record<string, string> = {
   ь: '', э: 'e', ю: 'yu', я: 'ya',
 };
 
-function russianTitle(title: string) {
-  return title.normalize().replace(/[а-яё]+/giu, word => {
+export function romanizeRussian(text: string) {
+  return text.normalize().replace(/[а-яё]+/giu, word => {
     const capitals = word.length > 1 && word === word.toUpperCase();
     return Array.from(word, letter => {
       const lower = letter.toLowerCase();
@@ -26,7 +26,7 @@ function russianTitle(title: string) {
 export function localTitle(language: LanguageCode, title: string): string | undefined {
   switch (LANGUAGES[language].titleRomanization) {
     case 'identity': return title;
-    case 'russian': return russianTitle(title);
+    case 'russian': return romanizeRussian(title);
     case 'default':
       return /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(title) ? undefined : title;
   }

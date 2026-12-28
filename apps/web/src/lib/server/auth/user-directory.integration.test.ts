@@ -68,3 +68,62 @@ it.skipIf(!local)('reviews shared IPs and removes private account data while pre
     await client.end();
   }
 });
+
+it.skipIf(!local)('retains only unverified signup IPs until 30 days after deletion or the latest retry', async () => {
+  const client = postgres(url!, { max: 1 });
+  const rollback = new Error('Roll back signup fixtures');
+  try {
+    await expect(drizzle(client, { schema }).transaction(async tx => {
+      state.db = tx as unknown as DB;
+      const { deleteReviewedUsers, directoryFilters, listIpGroups } = await import('./user-directory.js');
+      const { networkKey } = await import('./user-networks.js');
+      const { registerAccount } = await import('./password-access.js');
+      const origin = () => '192.0.2.123';
+      const login = () => '192.0.2.124';
+      const verified = () => '192.0.2.125';
+      const network = networkKey(origin)!;
+      const admin = randomUUID(), first = randomUUID(), second = randomUUID(), reader = randomUUID();
+      const signupAt = new Date();
+      await tx.insert(schema.users).values([admin, first, second, reader].map(id => ({
+        id, email: id + '@example.invalid', role: id === admin ? 'admin' as const : 'user' as const,
+        emailVerifiedAt: id === reader ? signupAt : null,
+      })));
+      await tx.insert(schema.userNetworks).values([
+        { userId: first, network, signupAt },
+        { userId: second, network, signupAt },
+        { userId: first, network: networkKey(login)! },
+        { userId: reader, network: networkKey(verified)!, signupAt },
+      ]);
+      const input = { email: randomUUID() + '@example.invalid', password: 'reader-password' };
+      expect((await registerAccount(input, login)).status).toBe('created');
+      expect(await deleteReviewedUsers(admin, [first, second, reader])).toBe(3);
+      const retained = schema.deletedSignupNetworks;
+      const match = eq(retained.network, network);
+      expect(await tx.$count(retained, inArray(retained.network, [networkKey(login)!, networkKey(verified)!]))).toBe(0);
+      const filters = directoryFilters(new URL('http://localhost/?view=ips&groupOrder=recent'));
+      const group = async () => (await listIpGroups(filters)).groups.find(g => g.network === network);
+      const fullPeriod = async () => {
+        const [row] = await tx.select({
+          days: sql<number>`round(extract(epoch from (${retained.expiresAt} - statement_timestamp())) / 86400)::int`,
+        }).from(retained).where(match);
+        expect(row?.days).toBe(30);
+      };
+      await fullPeriod();
+      expect(await group()).toMatchObject({ members: 0, retries: 0, pausedUntil: expect.any(Date) });
+
+      await tx.update(retained).set({ expiresAt: sql`now() + interval '1 day'` }).where(match);
+      const next = { ...input, email: randomUUID() + '@example.invalid' };
+      expect((await registerAccount(next, origin)).status).toBe('suppressed');
+      await fullPeriod();
+      expect(await group()).toMatchObject({ members: 0, retries: 1, pausedUntil: expect.any(Date) });
+
+      // Expiry works before the hourly cleanup runs.
+      await tx.update(retained).set({ expiresAt: sql`now()` }).where(match);
+      expect((await group())?.pausedUntil).toBeNull();
+      expect((await registerAccount(next, origin)).status).toBe('created');
+      throw rollback;
+    })).rejects.toBe(rollback);
+  } finally {
+    await client.end();
+  }
+});

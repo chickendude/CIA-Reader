@@ -121,6 +121,12 @@ export const signupWindows = pgTable('signup_windows', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
+export const deletedSignupNetworks = pgTable('deleted_signup_networks', {
+  network: text('network').primaryKey(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
 export const signupRetries = pgTable('signup_retries', {
   network: text('network').notNull(),
   day: date('day').notNull().default(sql`(statement_timestamp() at time zone 'UTC')::date`),

@@ -69,7 +69,7 @@ export const actions: Actions = {
       });
     }
     if (result.status === 'created') {
-      const session = await createSession(result.user.id, getClientAddress, true);
+      const session = await createSession(result.user.id, 'signup');
       setSessionCookie(cookies, session.token, session.expiresAt, isSecureRequest(url));
       try {
         await sendAccountLink(result.user, 'verification');

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 import { desc, eq, lt, not, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { blockedNetworks, passwordFailures, signupRetries, signupWindows, userNetworks } from '../db/schema.js';
+import { blockedNetworks, deletedSignupNetworks, passwordFailures, signupRetries, signupWindows, userNetworks } from '../db/schema.js';
 import { AUTH_SECRET } from '../env.js';
 
 // An old address only expires once the same account has logged in elsewhere.
@@ -16,6 +16,8 @@ export const retainedNetwork = sql<boolean>`(
       and (newer.last_seen_at, newer.network) > (${userNetworks.lastSeenAt}, ${userNetworks.network})
   )
 )`;
+
+export const deletedSignupExpiry = sql`statement_timestamp() + interval '30 days'`;
 
 // Keep today and the preceding six UTC dates, matching the moderation counts.
 export const signupRetryCutoff = sql`(now() at time zone 'UTC')::date - 6`;
@@ -41,16 +43,15 @@ export function networkKey(getClientAddress: () => string): string | null {
   return createHmac('sha256', AUTH_SECRET).update('user-network\0' + address).digest('hex');
 }
 
-export async function recordNetwork(userId: string, getClientAddress: () => string, signup: boolean) {
+export async function recordLoginNetwork(userId: string, getClientAddress: () => string) {
   const network = networkKey(getClientAddress);
   if (!network) return;
   const now = sql`statement_timestamp()`;
-  await db.insert(userNetworks).values({ userId, network, lastSeenAt: now, signupAt: signup ? now : null })
+  await db.insert(userNetworks).values({ userId, network, lastSeenAt: now })
     .onConflictDoUpdate({
       target: [userNetworks.userId, userNetworks.network],
       set: {
         lastSeenAt: sql`greatest(${userNetworks.lastSeenAt}, ${now})`,
-        signupAt: sql`coalesce(${userNetworks.signupAt}, excluded.signup_at)`,
       },
     });
 }
@@ -59,6 +60,7 @@ export async function purgeExpiredAuthActivity() {
   await db.delete(userNetworks).where(not(retainedNetwork));
   await db.delete(signupRetries).where(lt(signupRetries.day, signupRetryCutoff));
   await db.delete(signupWindows).where(lt(signupWindows.expiresAt, sql`now()`));
+  await db.delete(deletedSignupNetworks).where(lt(deletedSignupNetworks.expiresAt, sql`now()`));
   await db.delete(passwordFailures).where(lt(passwordFailures.expiresAt, sql`now()`));
 }
 
