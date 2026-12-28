@@ -52,6 +52,20 @@ it('defaults new Russian proper nouns to singular and keeps explicit forms separ
   expect(both.inventory?.slots).toHaveLength(12);
 });
 
+it('includes family plurals for new surnames unless singular only is selected', async () => {
+  const draft = draftInputFor('ru').parse({
+    ...emptyDraft('Курпа́тов', 'PROPN'), gender: 'common', animacy: 'animate', paradigm: 'ru-surname-ov',
+  });
+  const both = await previewDraft('ru', draft, true);
+  expect(both.inventory?.slots).toHaveLength(18);
+  expect(both.forms['Курпа́товыми']).toEqual(['ru-surname-ov']);
+  const singular = await previewDraft('ru', { ...draft, singularOnly: true }, true);
+  expect(singular.inventory?.slots).toHaveLength(12);
+  expect(singular.forms).not.toHaveProperty('Курпа́товыми');
+  expect(singular.forms).toHaveProperty('Курпа́товым');
+  expect(singular.forms).toHaveProperty('Курпа́товой');
+});
+
 const channel = {
   ...emptyDraft('юту́б-кана́л'),
   gender: 'masculine', animacy: 'inanimate', paradigm: 'ru-noun-m-inanimate-y',
@@ -103,6 +117,17 @@ it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader an
       expect((await getWorkshopWord(museum, 'ru')).draft.singularOnly).toBe(true);
       expect(await find('Луврами')).not.toContain(museum);
       expect(await find('Лувре')).toContain(museum);
+
+      const surname = await save({
+        ...emptyDraft('Курпа́тов', 'PROPN'), gender: 'common', animacy: 'animate', paradigm: 'ru-surname-ov',
+      });
+      const saved = (await getWorkshopWord(surname, 'ru')).draft;
+      expect(saved).toMatchObject({ paradigm: 'ru-surname-ov', singularOnly: false });
+      for (const form of ['Курпатове', 'Курпатовой', 'Курпатовыми'])
+        expect(await find(form)).toContain(surname);
+      await save({ ...saved, singularOnly: true });
+      expect(await find('Курпатовыми')).not.toContain(surname);
+      expect(await find('Курпатовым')).toContain(surname);
 
       const read = await save({
         ...emptyDraft('чита́ть', 'VERB'), paradigm: 'ru-verb-first', excluded: ['читай'],

@@ -88,19 +88,26 @@
   const singular = $derived(nounNumber && singularOnly(draft));
   let inventory = $state<Inventory | undefined>();
   const verb = $derived(language === 'ru' && ['VERB', 'AUX'].includes(draft.pos.toUpperCase()));
-  const columns = $derived(verb ? ['Form', 'Spelling']
-    : inventory?.slots.some(s => s.id.endsWith('-pl')) ? ['Case', 'Singular', 'Plural'] : ['Case', 'Singular']);
+  const columns = $derived.by(() => {
+    if (verb) return ['Form', 'Spelling'];
+    const slots = inventory?.slots ?? [];
+    const singulars = slots.some(s => s.id.endsWith('-m-sg')) ? ['Masculine', 'Feminine'] : ['Singular'];
+    return ['Case', ...singulars, ...(slots.some(s => s.id.endsWith('-pl')) ? ['Plural'] : [])];
+  });
   const rows = $derived.by(() => {
     if (!inventory || inventory.paradigm !== draft.paradigm || inventory.lemma !== draft.lemma) return [];
     const slots = inventory.slots;
     if (verb) return slots.map(slot => ({ name: slot.label, cells: [slot.forms] }));
-    return slots.filter(s => s.id.endsWith('-sg')).map(singular => {
-      const plural = slots.find(s => s.id === singular.id.replace(/-sg$/, '-pl'));
-      return {
-        name: singular.label.replace(/ singular$/, ''),
-        cells: plural ? [singular.forms, plural.forms] : [singular.forms],
-      };
-    });
+    // Declension slots are in case order, with one spelling group per visible column.
+    const width = columns.length - 1;
+    const rows = [];
+    for (let i = 0; i < slots.length; i += width) {
+      rows.push({
+        name: slots[i]!.label.split(' ')[0]!,
+        cells: slots.slice(i, i + width).map(slot => slot.forms),
+      });
+    }
+    return rows;
   });
   const extraForms = $derived.by(() => {
     const shown = new Set(rows.flatMap(row => row.cells.flat()));
@@ -487,23 +494,26 @@
       >
   {/snippet}
   {#if rows.length}
-    <table aria-label={verb ? 'Conjugation' : 'Declension'} class:singular-only={!verb && columns.length === 2}>
-      <thead><tr>{#each columns as column}<th scope="col">{column}</th>{/each}</tr></thead>
-      <tbody>
-        {#each rows as row}
-          <tr>
-            <th scope="row">{row.name}</th>
-            {#each row.cells as forms}
-              <td lang="ru"><div class="chips">
-                {#each forms as form}
-                  {#if Object.hasOwn(preview, form)}{@render spelling(form)}{/if}
-                {/each}
-              </div></td>
-            {/each}
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+    <div class="inflection-preview">
+      <table aria-label={verb ? 'Conjugation' : 'Declension'} class:singular-only={!verb && columns.length === 2}
+        class:family={columns.length === 4}>
+        <thead><tr>{#each columns as column}<th scope="col">{column}</th>{/each}</tr></thead>
+        <tbody>
+          {#each rows as row}
+            <tr>
+              <th scope="row">{row.name}</th>
+              {#each row.cells as forms}
+                <td lang="ru"><div class="chips">
+                  {#each forms as form}
+                    {#if Object.hasOwn(preview, form)}{@render spelling(form)}{/if}
+                  {/each}
+                </div></td>
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {/if}
   <div class="chips" lang={language} dir="auto">
     {#each extraForms as f}{@render spelling(f)}{/each}
@@ -655,6 +665,9 @@
     max-width: 100%;
     overflow-wrap: anywhere;
   }
+  .inflection-preview {
+    container-type: inline-size;
+  }
   table {
     width: 100%;
     table-layout: fixed;
@@ -674,6 +687,23 @@
   td .chips {
     margin: 0;
     gap: 0.25rem;
+  }
+  @container (max-width: 34rem) {
+    .family tr {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .family thead th:first-child {
+      display: none;
+    }
+    .family tbody th {
+      grid-column: 1 / -1;
+      padding-bottom: 0;
+      border: 0;
+    }
+    .family td :global(button) {
+      padding-inline: 0.25rem;
+    }
   }
   .matches {
     display: grid;

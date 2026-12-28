@@ -146,6 +146,26 @@ it('lets a new proper noun use singular examples and opt back into plurals', asy
   }, undefined, 'ru');
 });
 
+it('offers a surname for m/f proper nouns and shows both genders and the family plural', async () => {
+  const draft = { ...emptyDraft('Курпа́тов', 'PROPN'), gender: 'common', animacy: 'animate' } as const;
+  const inventory = dictionaryProfile('ru').inventory(draft.lemma, draft.pos, 'ru-surname-ov', draft);
+  const forms = Object.fromEntries(inventory.slots.flatMap(s => s.forms).map(form => [form, ['ru-surname-ov']]));
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: 'Курпатов', working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole('radio', { name: /Surname/ }));
+  expect(screen.getByRole('checkbox', { name: 'Singular only', checked: false })).toBeTruthy();
+  const table = within(await screen.findByRole('table', { name: 'Declension' }));
+  expect(table.getAllByRole('columnheader').map(th => th.textContent)).toEqual(['Case', 'Masculine', 'Feminine', 'Plural']);
+  const row = table.getByRole('row', { name: /Instrumental/ });
+  expect(within(row).getAllByRole('cell').map(td => td.textContent?.trim()))
+    .toEqual(['Курпа́товым', 'Курпа́товой', 'Курпа́товыми']);
+  await fireEvent.click(screen.getByRole('button', { name: 'masculine' }));
+  expect(screen.getByRole('radio', { name: /Surname/, checked: true })).toBeTruthy();
+});
+
 it('shows labeled Russian verb forms and keeps excluded forms restorable', async () => {
   const draft = {
     ...emptyDraft('читать', 'VERB'), paradigm: 'ru-verb-first', aspect: 'imperfective' as const,

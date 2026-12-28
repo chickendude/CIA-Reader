@@ -37,6 +37,34 @@ it.each(cases)('previews every case and indexes distinct forms for %s', (pattern
   expect(new Set([lemma, ...profile.generate(lemma, 'NOUN', id, grammar)])).toEqual(new Set(forms));
 });
 
+it('declines a surname in all six cases and indexes each spelling once', () => {
+  const id = 'ru-surname-ov';
+  const grammar = { gender: 'masculine', animacy: 'animate' } as const;
+  const forms = [
+    ['Курпа́тов', 'Курпа́това', 'Курпа́товы'],
+    ['Курпа́това', 'Курпа́товой', 'Курпа́товых'],
+    ['Курпа́тову', 'Курпа́товой', 'Курпа́товым'],
+    ['Курпа́това', 'Курпа́тову', 'Курпа́товых'],
+    ['Курпа́товым', 'Курпа́товой', 'Курпа́товыми'],
+    ['Курпа́тове', 'Курпа́товой', 'Курпа́товых'],
+  ];
+  const slots = profile.inventory('Курпа́тов', 'PROPN', id, grammar).slots;
+  expect(slots.map(s => s.forms)).toEqual(forms.flat().map(form => [form]));
+  expect(profile.generate('Курпа́тов', 'PROPN', id, grammar)).toEqual([...new Set(forms.flat())].slice(1));
+});
+
+it('offers the surname pattern only for compatible proper nouns', () => {
+  const offered = (lemma: string, grammar: LemmaGrammar = {}, pos = 'PROPN') =>
+    profile.patterns(lemma, pos, '', grammar).some(p => p.id === 'ru-surname-ov');
+  for (const name of ['Курпатов', 'Серге́ев', 'Королёв', 'Пу́шкин', 'Сини́цын'])
+    expect(offered(name, { gender: 'common', animacy: 'animate' })).toBe(true);
+  expect(offered('Ростов', { animacy: 'inanimate' })).toBe(false);
+  expect(offered('Курпа́тов', { gender: 'neuter' })).toBe(false);
+  expect(offered('Андрей Курпатов')).toBe(false);
+  expect(offered('Андрей')).toBe(false);
+  expect(offered('улов', {}, 'NOUN')).toBe(false);
+});
+
 it('filters incompatible patterns without assigning a declension', () => {
   const choices = (lemma: string, pos: string, grammar?: LemmaGrammar) =>
     profile.patterns(lemma, pos, '', grammar).map(p => p.id);

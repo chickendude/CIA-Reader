@@ -239,7 +239,41 @@ const nounPatterns: RussianPattern[] = rules.map(rule => ({
   slots: (lemma, options) => nounSlots(rule, lemma, options),
 }));
 
-export const russianPatterns: DictionaryPattern[] = [...nounPatterns, ...russianVerbPatterns].map(pattern => ({
+// Each case has a masculine singular, feminine singular and family plural.
+const surnameEndings = [
+  ['', 'а', 'ы'],
+  ['а', 'ой', 'ых'],
+  ['у', 'ой', 'ым'],
+  ['а', 'у', 'ых'],
+  ['ым', 'ой', 'ыми'],
+  ['е', 'ой', 'ых'],
+] as const;
+
+const surname: RussianPattern = {
+  id: 'ru-surname-ov',
+  label: 'Surname (Ивано́в, Ивано́ва, Ивано́вы)',
+  singularLabel: 'Surname (Ивано́в, Ивано́ва)',
+  applies(lemma, pos, grammar) {
+    return pos.toUpperCase() === 'PROPN' && grammar?.animacy !== 'inanimate' &&
+      (!grammar?.gender || grammar.gender === 'masculine' || grammar.gender === 'common') &&
+      /^[а-яё]+(?:[оеё]в|[иы]н)$/u.test(key(lemma.trim()));
+  },
+  slots(lemma, options) {
+    const columns = [
+      { id: 'm-sg', label: 'masculine' },
+      { id: 'f-sg', label: 'feminine' },
+      { id: 'pl', label: 'plural' },
+    ];
+    if (options?.singularOnly) columns.pop();
+    return cases.flatMap((name, row) => columns.map(({ id, label }, column) => ({
+      id: name.toLowerCase() + '-' + id,
+      label: name + ' ' + label,
+      forms: [lemma + surnameEndings[row]![column]],
+    })));
+  },
+};
+
+export const russianPatterns: DictionaryPattern[] = [surname, ...nounPatterns, ...russianVerbPatterns].map(pattern => ({
   ...pattern,
   forms(lemma, options) {
     const forms = new Set(pattern.slots(lemma, options).flatMap(slot => slot.forms));

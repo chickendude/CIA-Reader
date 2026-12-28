@@ -82,9 +82,9 @@ export function supportsNounNumber(language: string, pos: string) {
   return language === 'ru' && ['NOUN', 'PROPN'].includes(pos.toUpperCase());
 }
 
-// Keep both numbers for entries saved before the editor offered a choice.
+// A surname includes the family plural by default. Keep both numbers for older entries.
 export function singularOnly(draft: Draft) {
-  return draft.singularOnly ?? (!draft.id && draft.pos.toUpperCase() === 'PROPN');
+  return draft.singularOnly ?? (!draft.id && draft.pos.toUpperCase() === 'PROPN' && draft.paradigm !== 'ru-surname-ov');
 }
 
 export function emptyDraft(lemma = '', pos = 'NOUN'): Draft {
