@@ -18,30 +18,45 @@ function row(name: string, ...cells: [Cell, Cell, Cell, Cell]) {
   });
 }
 
+// The ending alone cannot distinguish во́лчий (во́лчья) from горя́чий (горя́чая).
+// These adjectives keep stem stress and use ь before the agreement endings.
+const possessives = new Set([
+  'бараний', 'беличий', 'божий', 'бычий', 'волчий', 'вороний', 'девичий', 'заячий',
+  'кошачий', 'кроличий', 'лисий', 'медвежий', 'овечий', 'охотничий', 'птичий',
+  'рыбачий', 'рыбий', 'собачий', 'телячий', 'черепаший', 'щучий',
+]);
+
 function decline(lemma: string) {
-  const stem = lemma.replace(/[ыио]\u0301?й$/iu, '');
   const word = key(lemma);
+  const possessive = possessives.has(word);
+  const stem = lemma.replace(/[ыио]\u0301?й$/iu, possessive ? 'ь' : '');
   const endingStress = word.endsWith('ой');
   const form = suffix(lemma, stem, endingStress);
-  const soft = word.endsWith('ний');
+  const soft = possessive || word.endsWith('ний');
   // After ж, ч, ш, щ the unstressed endings use е, but the feminine still takes -ая.
   const useE = soft || (!endingStress && /[жчшщ]$/iu.test(stem));
   const useI = soft || /[гкхжчшщ]$/iu.test(stem);
-  const neuter = form(useE ? 'ее' : 'ое');
+  const direct = possessive
+    ? { feminine: 'я', neuter: 'е', plural: 'и', accusative: 'ю' }
+    : {
+      feminine: soft ? 'яя' : 'ая', neuter: useE ? 'ее' : 'ое',
+      plural: useI ? 'ие' : 'ые', accusative: soft ? 'юю' : 'ую',
+    };
+  const neuter = form(direct.neuter);
   const feminine = form(useE ? 'ей' : 'ой');
   const genitive = form(useE ? 'его' : 'ого');
   const dative = form(useE ? 'ему' : 'ому');
   const instrumental = form(useI ? 'им' : 'ым');
   const prepositional = form(useE ? 'ем' : 'ом');
-  const plural = form(useI ? 'ие' : 'ые');
+  const plural = form(direct.plural);
   const oblique = form(useI ? 'их' : 'ых');
 
   return [
-    ...row('Nominative', lemma, form(soft ? 'яя' : 'ая'), neuter, plural),
+    ...row('Nominative', lemma, form(direct.feminine), neuter, plural),
     ...row('Genitive', genitive, feminine, genitive, oblique),
     ...row('Dative', dative, feminine, dative, instrumental),
     // The modified noun determines animacy, so both accusatives belong in the preview.
-    ...row('Accusative', [lemma, genitive], form(soft ? 'юю' : 'ую'), neuter, [plural, oblique]),
+    ...row('Accusative', [lemma, genitive], form(direct.accusative), neuter, [plural, oblique]),
     ...row('Instrumental', instrumental, [feminine, form(useE ? 'ею' : 'ою')], instrumental, form(useI ? 'ими' : 'ыми')),
     ...row('Prepositional', prepositional, feminine, prepositional, oblique),
   ];
@@ -65,8 +80,11 @@ export const russianAdjectivePatterns: RussianPattern[] = [
   {
     id: 'ru-adj-full',
     label: 'Full forms only (но́вый, си́ний, большо́й)',
-    applies: (lemma, pos) => pos.toUpperCase() === 'ADJ' &&
-      /^[а-яё]+(?:ый|ой|[гкхжчшщн]ий)$/u.test(key(lemma.trim())),
+    applies(lemma, pos) {
+      const word = key(lemma.trim());
+      return pos.toUpperCase() === 'ADJ' &&
+        (possessives.has(word) || /^[а-яё]+(?:ый|ой|[гкхжчшщн]ий)$/u.test(word));
+    },
     slots: decline,
   },
   {
