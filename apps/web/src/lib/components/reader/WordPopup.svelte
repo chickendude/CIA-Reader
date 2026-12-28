@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import { russianNumberReading } from '$lib/text/russian-numbers';
   import { supportsContextReview } from '$lib/dictionary/context-review';
   import RelatedWords from '$lib/components/dictionary/RelatedWords.svelte';
@@ -792,7 +793,7 @@
   });
 
   function handleKeydown(e: KeyboardEvent) {
-    if ((!isOwner && !isAdmin) || isNumberToken || !token?.lemmaId) return;
+    if (!canMarkWord) return;
     if (document.querySelector('.sheet-back.dimmed')) return;
     // Skip the k/l/i shortcuts whenever the user is typing
     // into a form field — otherwise typing 'l' in the add-translation
@@ -960,6 +961,9 @@
       (token.numberForms != null || looksLikeNumberToken(token.surface)),
   );
 
+  // Study status belongs to the signed-in reader, even on shared and official texts.
+  const canStudy = $derived(page.data.user != null);
+  const canMarkWord = $derived(canStudy && !!token?.lemmaId && !isNumberToken);
   const canChooseDefinition = $derived(!!token?.lemmaId && token.candidates.length > 0 &&
     (supportsContextReview(language)
       ? (isAdmin || language === 'ru') && !!token.canVerifyContext && !!token.contextVersion
@@ -1728,9 +1732,8 @@
 <Sheet open={sheetOpen} onClose={onClose} header={token && !isDesktop ? wordHeader : undefined}
   dimmed={false} sideShadow="0 0 2px rgba(0, 0, 0, 0.18)">
   {#snippet footer()}
-    {@const phraseStatus = phrase && isOwner && !token?.lemmaId}
-    {@const wordStatus = token?.lemmaId && !isNumberToken && (isOwner || isAdmin)}
-    {#if token && (phraseStatus || wordStatus || canChooseDefinition)}
+    {@const phraseStatus = phrase && canStudy && !token?.lemmaId}
+    {#if token && (phraseStatus || canMarkWord || canChooseDefinition)}
       <footer class="word-actions">
         {#if canChooseDefinition}
           {#key token.id}
@@ -1739,7 +1742,7 @@
         {/if}
         {#if phraseStatus}
           {@render phraseStudyStatus()}
-        {:else if wordStatus}
+        {:else if canMarkWord}
           <div class="sp-status" role="group" aria-label="Mark status">
             <button
               type="button"
@@ -1767,7 +1770,7 @@
             </button>
           </div>
         {/if}
-        {#if wordStatus && writeError}
+        {#if canMarkWord && writeError}
           <p class="err small">Could not save: {writeError}</p>
         {/if}
       </footer>
@@ -1786,7 +1789,7 @@
           <p class="sp-phrase-gloss muted">No phrase gloss yet.</p>
         {/if}
       </header>
-      {#if isOwner && token?.lemmaId}
+      {#if canStudy && token?.lemmaId}
         {@render phraseStudyStatus()}
       {/if}
       <!-- translations list. The phrase detail endpoint
@@ -2363,7 +2366,7 @@
         {#if showAlternates}
           <div class="hindi-candidates" data-testid="hindi-candidates">
             {#each token.candidates as candidate (candidate.lemmaId)}
-              <HindiCandidateCard {candidate} {token} {textId} {isOwner} {onStatusChange} />
+              <HindiCandidateCard {candidate} {token} {textId} {canStudy} {onStatusChange} />
             {/each}
           </div>
         {/if}

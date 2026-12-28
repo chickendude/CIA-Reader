@@ -12,13 +12,13 @@
     candidate,
     token,
     textId,
-    isOwner,
+    canStudy,
     onStatusChange,
   }: {
     candidate: ServerCandidate;
     token: ServerToken;
     textId?: string;
-    isOwner: boolean;
+    canStudy: boolean;
     onStatusChange?: (id: string, status: ServerToken['status']) => void;
   } = $props();
   let status = $state<ServerToken['status']>(untrack(() => candidate.status ?? 'unknown'));
@@ -118,7 +118,7 @@
   {:else if candidate.personalGloss || canonical?.body || candidate.glossDefault}
     <DefinitionMeanings text={candidate.personalGloss || canonical?.body || candidate.glossDefault || ''} />
   {:else}<p class="empty">No translations</p>{/if}
-  {#if isOwner}
+  {#if canStudy}
     <div
       class="statuses"
       role="group"

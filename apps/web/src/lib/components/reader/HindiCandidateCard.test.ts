@@ -24,7 +24,7 @@ it('marks the alternate entry independently and numbers its meanings', async () 
       status: 'unknown',
     },
     token,
-    isOwner: true,
+    canStudy: true,
     onStatusChange,
   });
   expect(getAllByRole('listitem').map((item) => item.textContent)).toEqual(['an Indian', 'a person of India']);

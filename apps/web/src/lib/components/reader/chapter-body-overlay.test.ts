@@ -8,6 +8,7 @@ import ReaderImage from './ReaderImage.svelte';
 import type { ChapterView, ServerToken } from './types.js';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/state', () => ({ page: { data: { user: { id: 'reader' } } } }));
 vi.mock('$lib/components/toast/toast-store.js', () => ({
   getToastStore: () => ({ pushToast: vi.fn() }),
 }));

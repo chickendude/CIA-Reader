@@ -1,8 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
 import WordPopup from './WordPopup.svelte';
 import type { ServerToken, ServerNumberForms } from './types.js';
+
+const page = vi.hoisted(() => ({ data: { user: { id: 'reader' } as { id: string } | null } }));
+vi.mock('$app/state', () => ({ page }));
 
 const { pushToast } = vi.hoisted(() => ({ pushToast: vi.fn() }));
 vi.mock('$lib/components/toast/toast-store.js', () => ({
@@ -73,6 +76,65 @@ function makeToken(overrides: Partial<ServerToken> = {}): ServerToken {
     ...overrides,
   };
 }
+
+describe('Study status on a text owned by someone else', () => {
+  afterEach(() => {
+    page.data.user = { id: 'reader' };
+    vi.unstubAllGlobals();
+  });
+
+  function openWord(lemmaId: string | null = 'word') {
+    const request = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return Response.json({});
+      if (url.includes('/phrases/')) return Response.json({ translations: [] });
+      return Response.json({
+        lemma: { id: 'word', headword: 'формирование', pos: 'NOUN' },
+        translations: { personal: [], official: [], community: [] },
+      });
+    });
+    vi.stubGlobal('fetch', request);
+    const onStatusChange = vi.fn();
+    render(WordPopup, {
+      token: makeToken({ surface: 'формирования', lemmaId }),
+      phrase: { phraseId: 'phrase', startTokenIdx: 0, endTokenIdx: 2, glossDefault: null, status: 'unknown' },
+      language: 'ru', isOwner: false, onClose: vi.fn(), onStatusChange,
+    });
+    return { request, onStatusChange };
+  }
+
+  it('lets a signed-in reader use the buttons and shortcuts without granting text edits', async () => {
+    const { request, onStatusChange } = openWord();
+    const controls = within(screen.getByRole('group', { name: 'Mark status' }));
+    expect(screen.queryByRole('button', { name: 'Fix' })).toBeNull();
+    await fireEvent.click(controls.getByRole('button', { name: 'Known' }));
+    await waitFor(() => expect(onStatusChange).toHaveBeenCalledWith('word', 'known'));
+    expect(request).toHaveBeenCalledWith('/api/v1/me/known-lemmas/word', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ status: 'known' }),
+    }));
+    for (const [key, status] of [['l', 'learning'], ['i', 'ignored'], ['k', 'known']]) {
+      await fireEvent.keyDown(window, { key });
+      await waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith('word', status));
+    }
+  });
+
+  it.each(['word', null])('lets a signed-in reader mark a phrase with selected lemma %s', async (lemmaId) => {
+    const { request } = openWord(lemmaId);
+    const controls = within(screen.getByRole('group', { name: 'Mark phrase status' }));
+    await fireEvent.click(controls.getByRole('button', { name: 'Known' }));
+    expect(request).toHaveBeenCalledWith('/api/v1/me/known-phrases/phrase', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ status: 'known' }),
+    }));
+  });
+
+  it('hides study controls and ignores shortcuts for guests', async () => {
+    page.data.user = null;
+    const { request } = openWord();
+    expect(screen.queryByRole('group', { name: 'Mark status' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Mark phrase status' })).toBeNull();
+    await fireEvent.keyDown(window, { key: 'k' });
+    expect(request.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+  });
+});
 
 it('opens a counterpart and returns without changing the selected token', async () => {
   const token = makeToken({ lemmaId: 'a', surface: 'иду', status: 'known' });
