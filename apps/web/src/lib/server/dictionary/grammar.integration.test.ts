@@ -136,6 +136,14 @@ it.skipIf(!url)('round trips grammar through the workshop, dictionary, reader an
       expect(await find('читаешь')).toContain(read);
       expect(await find('читай')).not.toContain(read);
 
+      const possessive = await save({
+        ...emptyDraft('крокоди́лий', 'ADJ'), paradigm: 'ru-adj-possessive', excluded: ['крокодильею'],
+      });
+      expect((await getWorkshopWord(possessive, 'ru')).draft.paradigm).toBe('ru-adj-possessive');
+      expect(await find('крокодилья')).toContain(possessive);
+      expect(await find('крокодильими')).toContain(possessive);
+      expect(await find('крокодильею')).not.toContain(possessive);
+
       const adjective = await save({
         ...emptyDraft('поня́тный', 'ADJ'), paradigm: 'ru-adj-qualitative', other: ['понятнее'],
       });

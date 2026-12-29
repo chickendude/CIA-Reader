@@ -186,7 +186,7 @@ it('declines поня́тный and its superlative with one invariable comparat
 });
 
 it('declines во́лчий with a soft sign except in forms identical to the headword', () => {
-  const id = 'ru-adj-full';
+  const id = 'ru-adj-possessive';
   const slots = profile.inventory('во́лчий', 'ADJ', id).slots;
   expect(slots.map(slot => slot.forms.join('/'))).toEqual([
     'во́лчий', 'во́лчья', 'во́лчье', 'во́лчьи',
@@ -204,6 +204,14 @@ it('declines во́лчий with a soft sign except in forms identical to the he
 it.each([
   ['ли́сий', 'ли́сья ли́сье ли́сьи ли́сьего ли́сьей ли́сьим ли́сью'],
   ['соба́чий', 'соба́чья соба́чье соба́чьи соба́чьего соба́чьей соба́чьим соба́чью'],
+  ['крокоди́лий', 'крокоди́лья крокоди́лье крокоди́льи крокоди́льего крокоди́льей крокоди́льим крокоди́лью'],
+])('offers the possessive pattern for %s', (lemma, expected) => {
+  const slots = profile.inventory(lemma, 'ADJ', 'ru-adj-possessive').slots;
+  expect(slots).toHaveLength(24);
+  expect([1, 2, 3, 4, 5, 11, 13].map(i => slots[i]!.forms[0])).toEqual(expected.split(' '));
+});
+
+it.each([
   ['горя́чий', 'горя́чая горя́чее горя́чие горя́чего горя́чей горя́чим горя́чую'],
   ['но́вый', 'но́вая но́вое но́вые но́вого но́вой но́вым но́вую'],
   ['си́ний', 'си́няя си́нее си́ние си́него си́ней си́ним си́нюю'],
@@ -219,7 +227,11 @@ it.each([
 it('limits Russian adjective patterns to compatible dictionary forms', () => {
   const choices = (lemma: string, pos = 'ADJ') => profile.patterns(lemma, pos, '').map(p => p.id);
   expect(choices('поня́тный')).toEqual(['invariant', 'ru-adj-full', 'ru-adj-qualitative']);
-  expect(choices('хоро́ший')).toEqual(['invariant', 'ru-adj-full']);
+  for (const word of ['во́лчий', 'горя́чий', 'хоро́ший'])
+    expect(choices(word)).toEqual(['invariant', 'ru-adj-full', 'ru-adj-possessive']);
+  expect(choices('ли́сий')).toEqual(['invariant', 'ru-adj-possessive']);
+  expect(choices('ли́сий', 'NOUN')).not.toContain('ru-adj-possessive');
+  expect(choices('самый горя́чий')).toEqual(['invariant']);
   expect(choices('но́вый')).toEqual(['invariant', 'ru-adj-full']);
   expect(choices('поня́тный', 'ADV')).toEqual(['invariant']);
   for (const word of ['поня́тно', 'понятнее', 'понятная', 'самый понятный'])

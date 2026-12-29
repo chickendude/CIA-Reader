@@ -18,17 +18,8 @@ function row(name: string, ...cells: [Cell, Cell, Cell, Cell]) {
   });
 }
 
-// The ending alone cannot distinguish во́лчий (во́лчья) from горя́чий (горя́чая).
-// These adjectives keep stem stress and use ь before the agreement endings.
-const possessives = new Set([
-  'бараний', 'беличий', 'божий', 'бычий', 'волчий', 'вороний', 'девичий', 'заячий',
-  'кошачий', 'кроличий', 'лисий', 'медвежий', 'овечий', 'охотничий', 'птичий',
-  'рыбачий', 'рыбий', 'собачий', 'телячий', 'черепаший', 'щучий',
-]);
-
-function decline(lemma: string) {
+function decline(lemma: string, possessive = false) {
   const word = key(lemma);
-  const possessive = possessives.has(word);
   const stem = lemma.replace(/[ыио]\u0301?й$/iu, possessive ? 'ь' : '');
   const endingStress = word.endsWith('ой');
   const form = suffix(lemma, stem, endingStress);
@@ -80,12 +71,16 @@ export const russianAdjectivePatterns: RussianPattern[] = [
   {
     id: 'ru-adj-full',
     label: 'Full forms only (но́вый, си́ний, большо́й)',
-    applies(lemma, pos) {
-      const word = key(lemma.trim());
-      return pos.toUpperCase() === 'ADJ' &&
-        (possessives.has(word) || /^[а-яё]+(?:ый|ой|[гкхжчшщн]ий)$/u.test(word));
-    },
-    slots: decline,
+    applies: (lemma, pos) => pos.toUpperCase() === 'ADJ' &&
+      /^[а-яё]+(?:ый|ой|[гкхжчшщн]ий)$/u.test(key(lemma.trim())),
+    slots: lemma => decline(lemma),
+  },
+  {
+    // The same ending occurs in во́лчий and горя́чий. The curator chooses the declension.
+    id: 'ru-adj-possessive',
+    label: 'Possessive -ий (во́лчий, ли́сий)',
+    applies: (lemma, pos) => pos.toUpperCase() === 'ADJ' && /^[а-яё]+ий$/u.test(key(lemma.trim())),
+    slots: lemma => decline(lemma, true),
   },
   {
     id: 'ru-adj-qualitative',

@@ -166,6 +166,25 @@ it('offers a surname for m/f proper nouns and shows both genders and the family 
   expect(screen.getByRole('radio', { name: /Surname/, checked: true })).toBeTruthy();
 });
 
+it('lets a curator choose and save a possessive declension for an -ий adjective', async () => {
+  const draft = emptyDraft('во́лчий', 'ADJ');
+  const inventory = dictionaryProfile('ru').inventory(draft.lemma, draft.pos, 'ru-adj-possessive');
+  const forms = Object.fromEntries(inventory.slots.flatMap(s => s.forms).map(form => [form, [inventory.paradigm]]));
+  vi.mocked(workshop).mockImplementation(async action => action === 'patterns' ? [] : { forms, inventory, draft });
+  render(WorkshopEditor, {
+    language: 'ru', word: { draft, external: '', uses: [], group: [], evidence: [] },
+    draft, observed: 'волчья', working: false, onsaved: vi.fn(), onopen: vi.fn(),
+  });
+  expect(screen.getByRole('radio', { name: 'No generated forms', checked: true })).toBeTruthy();
+  await fireEvent.click(screen.getByRole('radio', { name: /Possessive -ий/ }));
+  const table = within(await screen.findByRole('table', { name: 'Declension' }));
+  expect(table.getByRole('row', { name: /Nominative.*во́лчья.*во́лчье.*во́лчьи/ })).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(workshop).toHaveBeenCalledWith('save', {
+    draft: expect.objectContaining({ paradigm: 'ru-adj-possessive' }),
+  }, undefined, 'ru');
+});
+
 it('shows adjective agreement and a single comparative row for an unstressed observation', async () => {
   const draft = { ...emptyDraft('поня́тный', 'ADJ'), other: ['понятнее', 'попоня́тнее'] };
   const inventory = dictionaryProfile('ru').inventory(draft.lemma, draft.pos, 'ru-adj-qualitative');
